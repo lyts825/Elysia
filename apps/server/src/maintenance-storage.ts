@@ -17,6 +17,7 @@ import {
   readFileSync,
   writeFileSync,
   mkdirSync,
+  mkdtempSync,
   closeSync,
   constants,
   copyFileSync,
@@ -28,6 +29,7 @@ import {
   lstatSync,
   statSync,
   realpathSync,
+  unlinkSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -491,13 +493,31 @@ export function discardPreparedStage(stage: string, directory: string) {
     removeStage(stage, directory);
 }
 
+const directoryItem = (name: string) => name === 'objects' || name === 'logs';
+
 function hasInstallItem(directory: string, name: string) {
   const file = path.join(directory, name);
   const stat = lstatSync(file, { throwIfNoEntry: false });
   if (!stat) return false;
-  if (name === 'objects' || name === 'logs' ? !stat.isDirectory() : !stat.isFile())
+  if (directoryItem(name) ? !stat.isDirectory() : !stat.isFile())
     throw new Error('安装数据项包含链接或文件类型不符：' + file);
   return true;
+}
+
+function restoreArchivedFile(original: string, destination: string) {
+  // 独占复制，卷支持时采用写时复制。中断后写现场副本不能改到下一次重试的归档原件。
+  // EN: Copy without replacement, using copy-on-write where available. Later live writes must never change the archive.
+  const stat = lstatSync(original, { bigint: true });
+  copyFileSync(original, destination, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+  const installed = lstatSync(destination, { bigint: true });
+  if (
+    !installed.isFile() ||
+    stat.size !== installed.size ||
+    (stat.ino !== 0n && stat.ino === installed.ino && stat.dev === installed.dev) ||
+    fileDigest(original) !== fileDigest(destination)
+  )
+    throw new Error('回滚原件发布后核验失败：' + destination);
+  unlinkSync(original);
 }
 /**
  * 先以私有权限写入并刷新临时日志，再重命名发布完整安装日志；失败保留错误供恢复流程处理。
@@ -538,8 +558,8 @@ export function acquireSurfaceLocks(directory: string) {
 }
 
 /**
- * 依据持久安装日志完成启动恢复。installing 表示替换尚未提交，逐项从原件归档回滚； committed 表示新数据已生效，只清理日志/准备目录。任何归属不明的路径都拒绝自动恢复。
- * EN: Recovers from a durable installation journal. installing rolls replacements back from original archives; committed keeps new data and cleans journal/staging. Unknown path ownership rejects automatic recovery.
+ * 依据持久安装日志完成启动恢复。未提交时先按入口保全需要让位的现场文件，再还原归档原件；已提交时保留新数据并清理暂存。记录或文件类型无效时停止恢复。
+ * EN: During rollback, preserve displaced items by surface before restoring archived originals. Committed installs keep the new data. Invalid records or file types stop recovery.
  */
 export function recoverPreparedInstall(directory: string) {
   const filename = path.join(directory, journalName);
@@ -589,17 +609,38 @@ export function recoverPreparedInstall(directory: string) {
    * EN: Rolls back from archives if uncommitted; after commit, only journal and staging cleanup remain.
    */
   if (journal.phase === 'installing') {
+    let preserved: string | undefined;
     for (const surface of journal.surfaces) {
+      const live = surfaceDirectory(directory, surface),
+        saved = surfaceDirectory(archive, surface);
       for (const name of tracked) {
-        const destination = path.join(surfaceDirectory(directory, surface), name);
-        const original = path.join(surfaceDirectory(archive, surface), name);
-        if (hasInstallItem(surfaceDirectory(archive, surface), name)) {
-          rmSync(destination, { recursive: true, force: true });
+        const archived = hasInstallItem(saved, name);
+        if (!archived && journal.originals[surface + '/' + name]) continue;
+        const destination = path.join(live, name),
+          original = path.join(saved, name);
+        // 旧记录只保存原件的存在性。桌面程序可在重启时创建日志，不能删除现场条目。
+        // EN: Legacy journals track existence only. A restarting desktop may create new logs here.
+        if (hasInstallItem(live, name)) {
+          preserved ??= mkdtempSync(path.join(archive, 'rollback-preserved-'));
+          const underSurface = surfaceDirectory(preserved, surface);
+          assertDirectory(preserved);
+          assertSurfacePath(preserved, surface);
+          mkdirSync(underSurface, { recursive: true });
+          assertDirectory(underSurface);
+          const held = path.join(underSurface, name);
+          if (lstatSync(held, { throwIfNoEntry: false })) throw new Error('回滚保全目标已存在：' + held);
+          renameSync(destination, held);
+        }
+        if (archived && !directoryItem(name)) restoreArchivedFile(original, destination);
+        else if (archived) {
+          if (lstatSync(destination, { throwIfNoEntry: false }))
+            throw new Error('回滚目录重新出现：' + destination);
           renameSync(original, destination);
-        } else if (!journal.originals[surface + '/' + name])
-          rmSync(destination, { recursive: true, force: true });
+        }
       }
     }
+    if (readdirSync(archive).some((name) => name.startsWith('rollback-preserved-')))
+      console.warn('回滚现场条目按入口保存在原件归档的 rollback-preserved-* 中：' + archive);
   }
   const stage = path.join(directory, journal.stage);
   if (lstatSync(stage, { throwIfNoEntry: false })) {

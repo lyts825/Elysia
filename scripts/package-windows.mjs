@@ -6,7 +6,7 @@
  * EN: Collect runtimes, production dependencies, and built assets with manifests and integrity digests; packaging creates a local distribution without publishing it.
  */
 import { spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   readFileSync,
@@ -18,13 +18,13 @@ import {
   copyFileSync,
   writeFileSync,
   renameSync,
-  rmSync,
 } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { buildLaunch } from './launch-build.mjs';
 import { checkWindowsVerification } from './verification.mjs';
+import { publishWindows } from './windows-publication.mjs';
 
 // 离线打包只使用当前 Windows x64 环境、锁定依赖及精确 Node 版本的许可证。
 // EN: Offline packaging uses the current Windows x64 environment, locked dependencies, and licenses
@@ -203,17 +203,37 @@ function collect(directory) {
 }
 const direct = [...externals].sort().map((name) => [name, collect(resolvePackage(name, root))]);
 for (const [name, entry] of direct) defaults.set(name, entry);
-const name = `Elysia-${appPackage.version}-win-x64`;
-mkdirSync(output, { recursive: true });
-output = realpathSync(output);
-const destination = path.join(output, name),
-  zip = destination + '.zip';
-if (existsSync(destination) || existsSync(zip)) throw new Error('分发目标已存在，拒绝覆盖：' + destination);
-// 发行目标已存在时拒绝覆盖；本次所有复制和验证先放在唯一临时目录。
-// EN: Refuse to overwrite existing release targets; stage all copying and validation in a unique
-// temporary directory.
-const stage = path.join(output, '.building-' + randomUUID());
-mkdirSync(stage);
+function gitIdentity() {
+  const options = { cwd: root, encoding: 'utf8', windowsHide: true };
+  const commit = spawnSync('git', ['rev-parse', 'HEAD'], options);
+  const status = spawnSync('git', ['--no-optional-locks', 'status', '--porcelain'], options);
+  return {
+    sourceCommit: commit.status === 0 ? commit.stdout.trim() : null,
+    sourceTreeDirty: status.status === 0 ? Boolean(status.stdout.trim()) : null,
+  };
+}
+const identity = {
+  version: appPackage.version,
+  platform: process.platform,
+  arch: process.arch,
+  nodeVersion: process.version,
+  electronVersion: electronPackage.version,
+  lockHash: sha256File(path.join(root, 'pnpm-lock.yaml')),
+  buildDigest: path.basename(build.directory),
+  sourceDigest: verification.sourceDigest,
+  manifestHash: verification.manifestHash,
+  planDigest: verification.planDigest,
+  ...gitIdentity(),
+};
+const trustedFiles = new Map([
+  ['Elysia.exe', sha256File(path.join(electronDirectory, 'electron.exe'))],
+  ['resources/app/runtime/node.exe', sha256File(process.execPath)],
+]);
+for (const [filename, bytes] of runtimeInputs)
+  trustedFiles.set(
+    'resources/app/' + filename.replaceAll('\\', '/'),
+    createHash('sha256').update(bytes).digest('hex'),
+  );
 /**
  * 复制普通目录和文件，遇到链接或特殊文件时中止打包。
  * EN: Copy ordinary files and directories, aborting on symbolic links or special entries.
@@ -234,8 +254,8 @@ function copyTree(source, target, include = () => true) {
  * 生成相对于本次发行stage的规范斜杠路径，用于清单键。
  * EN: Generate normalized slash-separated paths relative to this release stage for manifest keys.
  */
-const relative = (filename) => path.relative(stage, filename).replaceAll('\\', '/');
-try {
+function buildProgram(stage) {
+  const relative = (filename) => path.relative(stage, filename).replaceAll('\\', '/');
   copyTree(electronDirectory, stage, (filename) => filename !== 'default_app.asar');
   renameSync(path.join(stage, 'electron.exe'), path.join(stage, 'Elysia.exe'));
   const app = path.join(stage, 'resources/app');
@@ -346,12 +366,6 @@ try {
   walk(stage, (filename) => {
     files[relative(filename)] = { bytes: statSync(filename).size, sha256: sha256File(filename) };
   });
-  const commit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', windowsHide: true });
-  const status = spawnSync('git', ['status', '--porcelain'], {
-    cwd: root,
-    encoding: 'utf8',
-    windowsHide: true,
-  });
   const manifest = {
     format: 1,
     app: 'Elysia',
@@ -363,43 +377,42 @@ try {
     applicationSignature: 'not-signed-by-elysia',
     createdAt: new Date().toISOString(),
     verification,
-    sourceCommit: commit.status === 0 ? commit.stdout.trim() : null,
-    sourceTreeDirty: status.status === 0 ? Boolean(status.stdout.trim()) : null,
-    lockHash: sha256File(path.join(root, 'pnpm-lock.yaml')),
-    buildDigest: path.basename(build.directory),
+    sourceCommit: identity.sourceCommit,
+    sourceTreeDirty: identity.sourceTreeDirty,
+    lockHash: identity.lockHash,
+    buildDigest: identity.buildDigest,
     dependencies: copied,
     files,
   };
-  // 完整清单生成后使用包内校验入口复核，再发布目录；校验失败不会产生正式发行目标。
-  // EN: After writing the full manifest, run the bundled validation entry before publishing the
-  // directory. Failed validation must not create the final release target.
   writeFileSync(path.join(app, 'distribution.json'), JSON.stringify(manifest, null, 2));
-  command(process.execPath, [path.join(app, 'apps/desktop/packaged.cjs')], stage);
-  const finalVerification = checkWindowsVerification(verificationBundle, verificationReport, root);
-  if (finalVerification.manifestHash !== verification.manifestHash)
-    throw new Error('打包期间验收清单发生变化，请重新运行打包');
-  renameSync(stage, destination);
-  if (archive) {
-    command('tar.exe', ['-a', '-cf', zip, '-C', output, name]);
-    writeFileSync(zip + '.sha256', `${sha256File(zip)}  ${path.basename(zip)}\n`);
-  }
-  console.log(
-    JSON.stringify({
-      directory: destination,
-      zip: archive ? zip : null,
-      version: appPackage.version,
-      files: Object.keys(files).length,
-      productionPackages: copied.length,
-      uniqueProductionPackages: graph.size,
-      nodeVersion: process.version,
-      electronVersion: electronPackage.version,
-    }),
-  );
-} finally {
-  if (existsSync(stage)) {
-    const resolved = realpathSync(stage);
-    if (path.dirname(resolved) !== output || !path.basename(resolved).startsWith('.building-'))
-      throw new Error('拒绝清理不属于本次打包的暂存目录');
-    rmSync(resolved, { recursive: true, force: true });
-  }
 }
+
+const { directory, zip, manifest } = publishWindows({
+  output,
+  archive,
+  identity,
+  trustedFiles,
+  buildProgram,
+  recheck() {
+    const current = checkWindowsVerification(verificationBundle, verificationReport, root);
+    const source = gitIdentity();
+    if (
+      current.manifestHash !== verification.manifestHash ||
+      source.sourceCommit !== identity.sourceCommit ||
+      source.sourceTreeDirty !== identity.sourceTreeDirty
+    )
+      throw new Error('打包期间源码或验收清单发生变化，请重新运行打包');
+  },
+});
+console.log(
+  JSON.stringify({
+    directory,
+    zip,
+    version: manifest.version,
+    files: Object.keys(manifest.files).length,
+    productionPackages: manifest.dependencies.length,
+    uniqueProductionPackages: graph.size,
+    nodeVersion: manifest.nodeVersion,
+    electronVersion: manifest.electronVersion,
+  }),
+);

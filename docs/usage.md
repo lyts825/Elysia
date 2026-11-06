@@ -1,6 +1,6 @@
 # 使用指南
 
-本文适用于 v1.26.9，命令在项目根目录执行。首次阅读可先看 [项目首页](../README.md)，版本变化见 [更新记录](../CHANGELOG.md)。
+本文适用于 v1.26.10，命令在项目根目录执行。首次阅读可先看 [项目首页](../README.md)，版本变化见 [更新记录](../CHANGELOG.md)。
 
 - [启动](#启动)
 - [项目与交付](#项目与交付)
@@ -17,9 +17,9 @@
 
 使用已构建的 Windows 便携包时，将整个 ZIP 解压到独立目录，双击 `Elysia.exe`。应用数据继续保存在 `%LOCALAPPDATA%/Elysia`（或显式设置的 `ELYSIA_DATA_DIR`），程序目录中不存用户会话；日志在数据目录 `logs/desktop.log`。升级前关闭旧窗口，将新版解压到新目录再启动，保留原数据与升级前自动备份，不覆盖正在运行的程序。
 
-源码维护者可在已安装锁定依赖的 Windows x64 环境运行 `pnpm package:windows`。命令必须带 `--verification-bundle 包目录 --verification-report 报告路径`，具体步骤见 [验收包与本地交付](VERIFICATION.md)。输出为 `.elysia-runtime/releases/Elysia-<当前版本>-win-x64.zip` 及 SHA-256 文件。
+源码维护者可在已安装锁定依赖的 Windows x64 环境运行 `pnpm package:windows`，并传入 `--verification-bundle 包目录 --verification-report 报告路径`。打包器使用本机 Node 运行时、对应版本的许可证和已安装的生产依赖。默认输出在 `.elysia-runtime/releases/`，包括程序目录、`Elysia-1.26.10-win-x64.zip` 和同名的 `.zip.sha256` 文件。命令及复验步骤见 [验收包与本地交付](VERIFICATION.md)。
 
-打包器使用当前精确 Node 版本及对应许可，仅复制实际生产依赖，拒绝覆盖已有输出；`--output` 可指定新目录。该命令不安装依赖或下载运行时。解压后运行 `Verify-Elysia.cmd` 可核验完整清单；哈希核验用于发现损坏，不是数字签名。
+打包中断后，保留输出目录中的 `.publish-Elysia-1.26.10-win-x64/` 收据和已有产物。使用相同的源码、运行环境、验收输入、输出路径和归档选项，重新运行原命令。遇到归属不明的同名文件时，保留原件，用 `--output` 指定另一目录。收到便携包后，完整解压并运行 `Verify-Elysia.cmd`，核对清单所列文件的内容。
 
 需要 Node.js 24.15 或更高的 24 LTS。首次使用先执行 `pnpm install --frozen-lockfile` 安装锁定依赖，需要 pnpm 11；已配置 Corepack 时可用 `corepack pnpm install --frozen-lockfile`。**随后双击根目录 `Start-Elysia.vbs` 即可打开 Elysia 独立桌面窗口**。已安装依赖时直接用当前 Node 构建，不要求系统 PATH 中有 pnpm。对话和分屏预览均在 Elysia 桌面窗口内；ChatGPT 登录按官方要求在系统浏览器中完成授权后返回。`Start-Elysia.cmd` 是保留终端输出的备用入口。
 
@@ -362,7 +362,9 @@ pnpm objects:audit .local-qa\objects-audit.jsonl --plan .local-qa\objects-plan.j
 
 备份运行时会将已提交的 WAL 页面写入独立数据库。检查或修改备份内容前，请先另存一份副本。v1.26.5 的备份按原资源摘要核对；更早的备份继续按清单、SQLite 已提交视图和 schema 校验。
 
-安装时会把原数据库和它的 `state.db-journal` 一起归档。安装中断后，启动程序按维护记录恢复。若旧版记录显示安装已提交，但数据目录仍有归属不明的回滚日志，请保留当前数据目录和 `backups/before-restore-*` 原件，在副本中核对后再恢复。
+安装时会把原数据库和它的 `state.db-journal` 一起归档。如果安装在提交前中断，启动程序会先保全回滚时需要移开的现场文件，再还原归档原件。按日志给出的旧件归档路径，打开 `backups/before-restore-*/rollback-preserved-*/`。原生入口的文件在该目录根部，Agent 终端的文件在其 `surfaces/terminal/` 子目录。
+
+若旧版维护记录显示安装已提交，但数据目录仍有归属不明的回滚日志，请保留当前数据目录和 `backups/before-restore-*` 原件，在副本中核对后再恢复。
 
 ### 对象维护
 
@@ -406,10 +408,12 @@ pnpm cache:preview --keep 2
 ```powershell
 pnpm typecheck
 pnpm build
-pnpm verify:local --bundle C:/delivery/acceptance-current --output .local-qa/release-check
+pnpm verify:local --bundle .local-qa/acceptance-v1.26.10 --output .local-qa/windows-recheck-v1.26.10
 ```
 
-`verify:local` 导入独立验收包，再执行类型检查、生产构建和包内用例。v1.26.9 的 Windows 完整离线包包含 29 个入口。普通专项报告可用 `verify:check` 核对，Windows 打包前可用 `node scripts/verification.mjs check-windows` 核对发行资格。复验命令见 [验收包与本地交付](VERIFICATION.md)。无参数入口仍读取 `.local-tests/verify.ts`。
+`verify:local` 先独占创建报告目录，再导入缺失的验收材料。每次复验都应给 `--output` 指定新的末级目录。v1.26.10 的 Windows 完整离线包包含 32 个入口和 57 份材料，运行器先执行前后端类型检查和生产构建，再运行包内入口。
+
+普通专项报告用 `pnpm verify:check` 核对。Windows 打包前用 `node scripts/verification.mjs check-windows` 核对发行资格。无参数的 `pnpm verify:local` 仍读取本地 `.local-tests/verify.ts`。完整命令见 [验收包与本地交付](VERIFICATION.md)。
 
 ## 数据格式与升级
 

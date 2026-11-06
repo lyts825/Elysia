@@ -16,9 +16,9 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const MAX_BYTES = 64 * 1024 * 1024;
-// 与本地发行材料分开维护。调整用例时先核对材料，再更新源码中的放行摘要。
-// EN: Review changes to the external release materials before updating this source-controlled pin.
-const WINDOWS_RELEASE_PLAN = 'd1aa64bc2610de2792e12e63e21cffcf9d586f9ab57d9be1dfc2f0b71d91a474';
+// v1.26.9 的源码将唯一发行摘要直接写在运行器中。按当时的材料复验该标签。
+// EN: v1.26.9 embedded its release pin in the runner. Retain it for that checkout only.
+const V1269_RELEASE_PLAN = 'd1aa64bc2610de2792e12e63e21cffcf9d586f9ab57d9be1dfc2f0b71d91a474';
 const assert = (condition, message) => {
   if (!condition) throw new Error(message);
 };
@@ -96,6 +96,27 @@ function planDigest(manifest) {
   return digest(JSON.stringify(['elysia-verification-plan-v1', files, commands]));
 }
 
+function approvedWindowsPlan(directory, version) {
+  const filename = plainFile(directory, 'scripts/windows-release-plan.json', true);
+  const stat = fs.lstatSync(filename, { throwIfNoEntry: false });
+  if (!stat) return version === '1.26.9' ? V1269_RELEASE_PLAN : null;
+  assert(stat.isFile() && !stat.isSymbolicLink() && stat.size <= 4096, 'Windows 发行验收配置文件无效');
+  const policy = json(filename);
+  assert(
+    policy?.format === 1 && typeof policy.planDigest === 'string' && /^[a-f0-9]{64}$/.test(policy.planDigest),
+    'Windows 发行验收配置摘要无效',
+  );
+  return policy.planDigest;
+}
+
+function checkedMaterial(directory, file, message) {
+  const filename = plainFile(directory, file.path);
+  assert(fs.statSync(filename).size === file.bytes, message + file.path);
+  const bytes = fs.readFileSync(filename);
+  assert(bytes.length === file.bytes && digest(bytes) === file.sha256, message + file.path);
+  return bytes;
+}
+
 /**
  * 核对完整清单和文件摘要后才允许安装或执行，校验和不代表发布者身份。
  * EN: Verify the complete manifest and file digests before installation or execution; hashes do not
@@ -129,11 +150,7 @@ export function inspectBundle(bundle, directory = root) {
     );
     total += file.bytes;
     assert(total <= MAX_BYTES, '验收包超过 64 MiB 上限');
-    const filename = plainFile(bundle, relative);
-    assert(
-      fs.statSync(filename).size === file.bytes && digest(fs.readFileSync(filename)) === file.sha256,
-      '验收文件校验失败：' + relative,
-    );
+    checkedMaterial(bundle, file, '验收文件校验失败：');
   }
   manifest.suites = suites(manifest.suites, entries);
   const plan = planDigest(manifest);
@@ -142,15 +159,26 @@ export function inspectBundle(bundle, directory = root) {
     manifestHash: digest(bytes),
     bundle: fs.realpathSync(bundle),
     planDigest: plan,
-    scope: plan === WINDOWS_RELEASE_PLAN ? 'windows-release' : 'focused',
+    scope: plan === approvedWindowsPlan(directory, manifest.version) ? 'windows-release' : 'focused',
   };
+}
+
+function createOutputDirectory(output, conflictMessage) {
+  fs.mkdirSync(path.dirname(output), { recursive: true });
+  try {
+    fs.mkdirSync(output);
+  } catch (error) {
+    if (error.code === 'EEXIST') throw new Error(conflictMessage, { cause: error });
+    throw error;
+  }
 }
 
 export function createBundle(specFile, output, directory = root) {
   const spec = json(specFile);
   assert(Array.isArray(spec.files) && spec.files.length > 0 && spec.files.length <= 512, '验收文件清单无效');
   const names = new Set(),
-    files = [];
+    files = [],
+    contents = new Map();
   let total = 0;
   for (const value of spec.files) {
     const relative = relativeFile(value);
@@ -161,6 +189,8 @@ export function createBundle(specFile, output, directory = root) {
     total += size;
     assert(total <= MAX_BYTES, '验收包超过 64 MiB 上限');
     const bytes = fs.readFileSync(source);
+    assert(bytes.length === size, '制包期间材料大小发生变化：' + relative);
+    contents.set(relative, bytes);
     files.push({ path: relative, bytes: bytes.length, sha256: digest(bytes) });
   }
   const manifest = {
@@ -169,12 +199,11 @@ export function createBundle(specFile, output, directory = root) {
     files,
     suites: suites(spec.suites, new Set(files.map((f) => f.path))),
   };
-  assert(!fs.existsSync(output), '验收包目标已存在，拒绝覆盖');
-  fs.mkdirSync(output, { recursive: true });
+  createOutputDirectory(output, '验收包目标已存在，拒绝覆盖');
   for (const file of files) {
     const destination = plainFile(output, file.path, true);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
-    fs.copyFileSync(plainFile(directory, file.path), destination, fs.constants.COPYFILE_EXCL);
+    fs.writeFileSync(destination, contents.get(file.path), { flag: 'wx' });
   }
   fs.writeFileSync(path.join(output, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', {
     flag: 'wx',
@@ -248,6 +277,67 @@ function atomicReport(filename, report) {
   fs.renameSync(temporary, filename);
 }
 
+function verificationCommands(directory, bundledSuites) {
+  const tsc = binary(directory, 'typescript', 'tsc');
+  return [
+    {
+      id: 'server-types',
+      args: [tsc, '-p', 'tsconfig.server.json', '--noEmit'],
+      timeoutMs: 120000,
+    },
+    {
+      id: 'web-types',
+      args: [tsc, '-p', 'apps/web/tsconfig.json', '--noEmit'],
+      timeoutMs: 120000,
+    },
+    {
+      id: 'server-build',
+      args: [tsc, '-p', 'tsconfig.server.json'],
+      timeoutMs: 120000,
+    },
+    {
+      id: 'web-build',
+      args: [binary(directory, 'vite', 'vite'), 'build', '--config', 'apps/web/vite.config.ts'],
+      timeoutMs: 120000,
+    },
+    ...bundledSuites.map((suite) => ({
+      ...suite,
+      args: [...(/\.tsx?$/.test(suite.entry) ? ['--import', 'tsx'] : []), suite.entry, ...suite.args],
+    })),
+  ];
+}
+
+function importMaterial(directory, bundle, file) {
+  const target = plainFile(directory, file.path, true);
+  if (fs.existsSync(target)) return;
+  const bytes = checkedMaterial(bundle, file, '验收文件校验失败：');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const temporary = target + '.' + randomUUID() + '.tmp';
+  const fd = fs.openSync(temporary, 'wx', 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, bytes);
+    } finally {
+      fs.closeSync(fd);
+    }
+    // 完整写入后才独占发布。另一个进程先到时，由调用方核对赢家的实际内容。
+    // EN: Offer complete bytes without replacement. The caller checks the winner after concurrent imports.
+    try {
+      fs.linkSync(temporary, target);
+    } catch (error) {
+      if (error.code === 'EEXIST') return;
+      if (!['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS'].includes(error.code)) throw error;
+      try {
+        fs.copyFileSync(temporary, target, fs.constants.COPYFILE_EXCL);
+      } catch (copyError) {
+        if (copyError.code !== 'EEXIST') throw copyError;
+      }
+    }
+  } finally {
+    fs.unlinkSync(temporary);
+  }
+}
+
 export async function runBundle(bundle, output, directory = root) {
   const { manifest, manifestHash, planDigest, scope } = inspectBundle(bundle, directory);
   assert(
@@ -259,19 +349,8 @@ export async function runBundle(bundle, output, directory = root) {
   // EN: Validate all existing targets before copying missing files; never overwrite differing data.
   for (const file of manifest.files) {
     const target = plainFile(directory, file.path, true);
-    if (fs.existsSync(target))
-      assert(digest(fs.readFileSync(target)) === file.sha256, '本地验收材料与包不一致：' + file.path);
+    if (fs.existsSync(target)) checkedMaterial(directory, file, '本地验收材料与包不一致：');
   }
-  for (const file of manifest.files) {
-    const target = plainFile(directory, file.path, true);
-    if (!fs.existsSync(target)) {
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.copyFileSync(plainFile(bundle, file.path), target, fs.constants.COPYFILE_EXCL);
-    }
-  }
-  assert(!fs.existsSync(output), '验收报告目录已存在，拒绝覆盖');
-  fs.mkdirSync(output, { recursive: true });
-  fs.mkdirSync(path.join(directory, '.local-qa'), { recursive: true });
   const report = {
     format: 1,
     ...identity(directory),
@@ -283,35 +362,19 @@ export async function runBundle(bundle, output, directory = root) {
     checks: [],
   };
   const filename = path.join(output, 'verification.json');
-  const commands = [
-    {
-      id: 'server-types',
-      args: [binary(directory, 'typescript', 'tsc'), '-p', 'tsconfig.server.json', '--noEmit'],
-      timeoutMs: 120000,
-    },
-    {
-      id: 'web-types',
-      args: [binary(directory, 'typescript', 'tsc'), '-p', 'apps/web/tsconfig.json', '--noEmit'],
-      timeoutMs: 120000,
-    },
-    {
-      id: 'server-build',
-      args: [binary(directory, 'typescript', 'tsc'), '-p', 'tsconfig.server.json'],
-      timeoutMs: 120000,
-    },
-    {
-      id: 'web-build',
-      args: [binary(directory, 'vite', 'vite'), 'build', '--config', 'apps/web/vite.config.ts'],
-      timeoutMs: 120000,
-    },
-    ...manifest.suites.map((suite) => ({
-      ...suite,
-      args: [...(/\.tsx?$/.test(suite.entry) ? ['--import', 'tsx'] : []), suite.entry, ...suite.args],
-    })),
-  ];
+  createOutputDirectory(output, '验收报告目录已存在，拒绝覆盖');
   atomicReport(filename, report);
   try {
+    const commands = verificationCommands(directory, manifest.suites);
+    fs.mkdirSync(path.join(directory, '.local-qa'), { recursive: true });
+    for (const file of manifest.files) importMaterial(directory, bundle, file);
+    const verifyLocalMaterials = () => {
+      for (const file of manifest.files) checkedMaterial(directory, file, '本地验收材料与包不一致：');
+    };
+    verifyLocalMaterials();
+    const suiteIds = new Set(manifest.suites.map((suite) => suite.id));
     for (const command of commands) {
+      if (suiteIds.has(command.id)) verifyLocalMaterials();
       const result = await execute(
         directory,
         command.args,
@@ -324,11 +387,7 @@ export async function runBundle(bundle, output, directory = root) {
       assert(result.status === 'passed', '验收失败：' + command.id);
     }
     assert(inspectBundle(bundle, directory).manifestHash === manifestHash, '验收期间清单发生变化');
-    for (const file of manifest.files)
-      assert(
-        digest(fs.readFileSync(plainFile(directory, file.path))) === file.sha256,
-        '验收期间测试材料发生变化',
-      );
+    verifyLocalMaterials();
     sameIdentity(report, identity(directory));
     report.status = 'passed';
   } catch (error) {
