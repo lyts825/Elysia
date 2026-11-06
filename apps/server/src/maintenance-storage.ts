@@ -6,6 +6,7 @@
 import {
   Store,
   acquireLock,
+  hash,
   now,
   stable,
   STORAGE_SCHEMA_VERSION,
@@ -16,7 +17,11 @@ import {
   readFileSync,
   writeFileSync,
   mkdirSync,
-  cpSync,
+  closeSync,
+  constants,
+  copyFileSync,
+  openSync,
+  readSync,
   renameSync,
   readdirSync,
   rmSync,
@@ -31,16 +36,19 @@ import { validateDeliveryArchiveObjects } from '../../../packages/storage/src/de
 
 export type Surface = 'native' | 'terminal';
 export type Selection = Surface | 'all';
+export const BACKUP_RESOURCE_INTEGRITY = 'sha256-tree-v1';
 export type DataFormat = { name: 'elysia-sqlite'; version: number; minimumReaderVersion: string };
 export type SurfaceBackup = {
   path: string;
   schemaVersion: number;
   dataFormat?: DataFormat;
   includes: string[];
+  resourcesSha256?: string;
 };
 export type BackupMetadata = {
   appVersion: string;
   backupFormatVersion: 1;
+  resourceIntegrity?: typeof BACKUP_RESOURCE_INTEGRITY;
   schemaVersion: number;
   createdAt: string;
   includes: string[];
@@ -205,29 +213,60 @@ export async function snapshotDatabase(source: string, target: string, expectedV
 }
 
 /**
- * 递归复制普通对象/日志文件并在复制前后核对 SHA-256，来源变化或链接使备份失败。
- * EN: Recursively copies regular object/log files and verifies SHA-256 around copying; source changes or links fail the backup.
+ * 复制普通文件并核对复制前后的字节。返回按名称、类型和内容计算的目录摘要。
+ * EN: Copy ordinary files, verify their bytes and return a tree digest over names, types and contents.
  */
-export function copyDirectory(source: string, target: string) {
-  assertDirectory(source);
-  mkdirSync(target, { recursive: true });
-  for (const name of readdirSync(source)) {
-    const from = path.join(source, name);
-    const to = path.join(target, name);
-    const stat = lstatSync(from);
-    if (stat.isSymbolicLink()) throw new Error('备份对象和日志不能包含链接：' + from);
-    if (stat.isDirectory()) copyDirectory(from, to);
-    else if (stat.isFile()) {
-      /**
-       * 同步读取维护文件并计算 SHA-256，供快照/清单完整性比对；文件错误直接传播。
-       * EN: Synchronously hashes a maintenance file with SHA-256 for snapshot/manifest integrity, propagating I/O failures.
-       */
-      const digest = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
-      const before = digest(from);
-      cpSync(from, to);
-      if (digest(to) !== before || digest(from) !== before) throw new Error('备份文件发生变化：' + from);
-    } else throw new Error('备份对象和日志不能包含特殊文件：' + from);
+export function copyDirectory(source: string, target: string, objectTree = false): string {
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  function fileDigest(file: string) {
+    const digest = createHash('sha256');
+    const descriptor = openSync(file, 'r');
+    try {
+      let length: number;
+      while ((length = readSync(descriptor, buffer, 0, buffer.length, null)) > 0)
+        digest.update(buffer.subarray(0, length));
+      return digest.digest('hex');
+    } finally {
+      closeSync(descriptor);
+    }
   }
+  function copy(fromDirectory: string, toDirectory: string): string {
+    assertDirectory(fromDirectory);
+    mkdirSync(toDirectory, { recursive: true });
+    assertDirectory(toDirectory);
+    const tree = createHash('sha256');
+    const names = readdirSync(fromDirectory).sort();
+    for (const name of names) {
+      const from = path.join(fromDirectory, name),
+        to = path.join(toDirectory, name);
+      const stat = lstatSync(from);
+      if (stat.isSymbolicLink()) throw new Error('备份对象和日志不能包含链接：' + from);
+      let digest: string;
+      if (stat.isDirectory()) digest = copy(from, to);
+      else if (stat.isFile()) {
+        digest = fileDigest(from);
+        if (
+          objectTree &&
+          /^[a-f0-9]{2}[\\/][a-f0-9]{64}$/.test(path.relative(source, from)) &&
+          digest !== name
+        )
+          throw new Error('备份对象内容与引用摘要不一致：' + from);
+        copyFileSync(from, to, constants.COPYFILE_EXCL);
+        if (fileDigest(to) !== digest || fileDigest(from) !== digest)
+          throw new Error('备份文件发生变化：' + from);
+      } else throw new Error('备份对象和日志不能包含特殊文件：' + from);
+      // 按名称排序，分别编码文件与目录，空文件和空目录也有不同的树条目。
+      // EN: Sort by name and encode the type so an empty file and directory have distinct tree entries.
+      tree.update(JSON.stringify([name, stat.isDirectory() ? 'directory' : 'file', digest]) + '\n');
+    }
+    for (const directory of [fromDirectory, toDirectory]) {
+      const actual = readdirSync(directory).sort();
+      if (actual.length !== names.length || actual.some((name, i) => name !== names[i]))
+        throw new Error('备份目录内容发生变化：' + directory);
+    }
+    return tree.digest('hex');
+  }
+  return copy(source, target);
 }
 
 /**
@@ -251,12 +290,20 @@ export async function prepareSurface(
     path.join(target, 'state.db'),
     typeof expected === 'number' ? expected : expected?.schemaVersion,
   );
-  copyDirectory(path.join(source, 'objects'), path.join(target, 'objects'));
+  const objectsDigest = copyDirectory(path.join(source, 'objects'), path.join(target, 'objects'), true);
   const includes = ['state.db', 'objects'];
+  let logsDigest: string | null = null;
   if (hasLogs) {
-    copyDirectory(logs, path.join(target, 'logs'));
+    logsDigest = copyDirectory(logs, path.join(target, 'logs'));
     includes.push('logs');
   }
+  const resourcesSha256 = hash(stable({ objects: objectsDigest, logs: logsDigest }));
+  if (
+    typeof expected === 'object' &&
+    expected.resourcesSha256 !== undefined &&
+    resourcesSha256 !== expected.resourcesSha256
+  )
+    throw new Error('备份对象或日志与清单摘要不一致：' + source);
   if (migrate) {
     /**
      * 只迁移及验证准备副本，第二入口损坏不能改变第一入口。
@@ -282,7 +329,14 @@ export async function prepareSurface(
   } finally {
     archiveValidation.close();
   }
-  return { schemaVersion, dataFormat: dataFormat(schemaVersion), includes };
+  // 旧库迁移可能移动对象和日志；只有原样备份的资源树使用复制时的摘要。
+  // EN: Migrations can move objects and logs. Only unmodified snapshots publish the copy-time digest.
+  return {
+    schemaVersion,
+    dataFormat: dataFormat(schemaVersion),
+    includes,
+    ...(!migrate && { resourcesSha256 }),
+  };
 }
 
 /**
@@ -304,11 +358,14 @@ export function backupSurfaces(source: string): Partial<Record<Surface, SurfaceB
   )
     throw new Error('备份封装格式或应用版本无效');
   if (!modern && metadata.schemaVersion >= 4) throw new Error('备份缺少封装格式与应用版本');
+  if (metadata.resourceIntegrity !== undefined && metadata.resourceIntegrity !== BACKUP_RESOURCE_INTEGRITY)
+    throw new Error('备份资源摘要格式不相容');
   /**
    * 旧备份仅含原生根目录，不按文件名推断终端备份。
    * EN: Legacy backups have only the native root. Never infer a terminal backup from its filename.
    */
   if (!modern && metadata.surface === undefined && metadata.surfaces === undefined) {
+    if (metadata.resourceIntegrity !== undefined) throw new Error('备份缺少入口资源摘要');
     const includes = metadata.includes ?? ['state.db', 'objects'];
     if (!Array.isArray(includes)) throw new Error('备份入口元数据不一致');
     return { native: { path: '.', schemaVersion: metadata.schemaVersion, includes } };
@@ -327,6 +384,8 @@ export function backupSurfaces(source: string): Partial<Record<Surface, SurfaceB
       !Array.isArray(entry.includes) ||
       !entry.includes.includes('state.db') ||
       !entry.includes.includes('objects') ||
+      ((metadata.resourceIntegrity !== undefined || entry.resourcesSha256 !== undefined) &&
+        (typeof entry.resourcesSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.resourcesSha256))) ||
       (metadata.surface !== 'all' && name !== metadata.surface)
     )
       throw new Error('备份入口元数据不一致');

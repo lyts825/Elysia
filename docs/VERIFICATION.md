@@ -1,6 +1,17 @@
 # 验收包与本地交付
 
-v1.26.4 已完成对象读写、旧日志清理、备份恢复和数据迁移回归。完整验收包及 Windows 便携包仍待制作。下文以 v1.26.0 的交付路径为例。当前版本的验证结果见 [项目状态与验收](EXECUTION.md)。
+v1.26.5 提供存储专项验收包，覆盖对象读写、旧日志清理和备份恢复。完整发行验收和 Windows 便携包仍待制作。当前版本的验证结果见 [项目状态与验收](EXECUTION.md)。
+
+## 复验 v1.26.5 存储修复
+
+本机已准备 `.local-qa/storage-acceptance-v1.26.5` 目录及同名 ZIP。换机时，将 ZIP 解压到同名目录，再运行下列命令。报告须写入新目录。验收包使用 Windows x64、Node.js 24.15.0 和当前源码的锁定依赖。
+
+```powershell
+pnpm verify:local --bundle .local-qa/storage-acceptance-v1.26.5 --output .local-qa/storage-recheck-v1.26.5
+pnpm verify:check --bundle .local-qa/storage-acceptance-v1.26.5 --report .local-qa/storage-recheck-v1.26.5/verification.json
+```
+
+包内含 3 个入口，共 23 组存储检查。运行器还会执行前后端类型检查和生产构建。下文的 v1.26.0 路径是完整验收包的历史示例。
 
 ## 取得并运行验收包
 

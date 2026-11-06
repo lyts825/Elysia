@@ -34,6 +34,7 @@ import {
   type Selection,
   type SurfaceBackup,
   type BackupMetadata,
+  BACKUP_RESOURCE_INTEGRITY,
   assertSurfacePath,
   surfaceDirectory,
   assertDirectory,
@@ -452,6 +453,7 @@ if (action === 'objects-audit') {
         const metadata: BackupMetadata = {
           appVersion: VERSION,
           backupFormatVersion: 1,
+          resourceIntegrity: BACKUP_RESOURCE_INTEGRITY,
           schemaVersion: primary.schemaVersion,
           createdAt: now(),
           includes: primary.includes,
@@ -467,7 +469,11 @@ if (action === 'objects-audit') {
          * EN: Publish metadata last so incomplete copies are never valid restore sources.
          */
         copyDirectory(stage, target);
-        writeFileSync(path.join(target, 'backup.json'), stable(metadata));
+        writeFileSync(path.join(target, 'backup.json'), stable(metadata), {
+          flag: 'wx',
+          mode: 0o600,
+          flush: true,
+        });
         console.log('备份完成（' + surfaces.join('、') + '）：' + target);
       } finally {
         removeStage(stage, directory);

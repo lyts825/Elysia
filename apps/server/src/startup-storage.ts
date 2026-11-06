@@ -12,6 +12,7 @@ import {
   type Surface,
   type SurfaceBackup,
   type BackupMetadata,
+  BACKUP_RESOURCE_INTEGRITY,
   acquireSurfaceLocks,
   assertDirectory,
   assertSurfacePath,
@@ -80,6 +81,7 @@ export async function prepareStartupUpgrade(directory: string, surfaces: Surface
     const metadata: BackupMetadata = {
       appVersion: VERSION,
       backupFormatVersion: 1,
+      resourceIntegrity: BACKUP_RESOURCE_INTEGRITY,
       schemaVersion: primary.schemaVersion,
       createdAt: now(),
       includes: primary.includes,
@@ -87,7 +89,11 @@ export async function prepareStartupUpgrade(directory: string, surfaces: Surface
       surface: selection,
       surfaces: entries,
     };
-    writeFileSync(path.join(backupDirectory, 'backup.json'), stable(metadata), { mode: 0o600, flush: true });
+    writeFileSync(path.join(backupDirectory, 'backup.json'), stable(metadata), {
+      flag: 'wx',
+      mode: 0o600,
+      flush: true,
+    });
   }
   const stage = mkdtempSync(path.join(directory, '.maintenance-'));
   try {
