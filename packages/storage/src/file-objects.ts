@@ -50,7 +50,7 @@ const version = (stat: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint
 const byteVersion = (stat: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint }) =>
   `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`;
 
-function plainSync(filename: string, directory = false) {
+export function plainStoragePath(filename: string, directory = false) {
   const stat = lstatSync(filename, { bigint: true });
   if (
     !(directory ? stat.isDirectory() : stat.isFile()) ||
@@ -63,7 +63,7 @@ function plainSync(filename: string, directory = false) {
 /** 只从已核对的文件句柄读取指定大小，返回前再次核对路径身份和引用摘要。
  * EN: Read a bounded snapshot from the checked handle, then verify path identity and the requested digest. */
 export function readFileObject(filename: string, digest: string, maxBytes?: number) {
-  const before = plainSync(filename);
+  const before = plainStoragePath(filename);
   if (maxBytes !== undefined && Number(before.size) > maxBytes)
     throw new AppError('OBJECT_LIMIT', '对象超过本次读取上限');
   const descriptor = openSync(filename, 'r');
@@ -78,7 +78,7 @@ export function readFileObject(filename: string, digest: string, maxBytes?: numb
     }
     if (
       byteVersion(fstatSync(descriptor, { bigint: true })) !== expected ||
-      byteVersion(plainSync(filename)) !== expected ||
+      byteVersion(plainStoragePath(filename)) !== expected ||
       hash(bytes) !== digest
     )
       throw new AppError('OBJECT_CORRUPT', '对象哈希或文件状态不匹配');
@@ -108,9 +108,9 @@ export function storeBufferObject(directory: string, content: Buffer) {
   const ref = path.join('objects', digest.slice(0, 2), digest);
   const target = path.join(directory, ref);
   const parent = path.dirname(target);
-  plainSync(path.join(directory, 'objects'), true);
+  plainStoragePath(path.join(directory, 'objects'), true);
   mkdirSync(parent, { recursive: true });
-  plainSync(parent, true);
+  plainStoragePath(parent, true);
   if (!lstatSync(target, { throwIfNoEntry: false })) {
     const temporary = target + '.' + randomUUID() + '.tmp';
     const descriptor = openSync(temporary, 'wx', 0o600);
@@ -121,7 +121,7 @@ export function storeBufferObject(directory: string, content: Buffer) {
       } finally {
         closeSync(descriptor);
       }
-      plainSync(parent, true);
+      plainStoragePath(parent, true);
       try {
         publishExclusive(temporary, target);
       } catch (error) {
@@ -131,7 +131,7 @@ export function storeBufferObject(directory: string, content: Buffer) {
       unlinkSync(temporary);
     }
   }
-  if (plainSync(target).size !== BigInt(content.length))
+  if (plainStoragePath(target).size !== BigInt(content.length))
     throw new AppError('OBJECT_CORRUPT', '保存对象大小不匹配');
   readFileObject(target, digest, content.length);
   return { hash: digest, objectRef: ref };

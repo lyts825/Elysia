@@ -40,6 +40,12 @@ import {
 import { projectionReads } from './projection-reads.js';
 import { ExecutionRecovery, initializeExecutionRecovery } from './execution-recovery.js';
 import { publishFileObject, readFileObject, storeBufferObject } from './file-objects.js';
+import {
+  cleanCommittedStreams,
+  existingLegacyFile,
+  legacyStreamPattern,
+  queueStreamCleanup,
+} from './legacy-files.js';
 import { ObjectReferenceProjection } from './object-reference-projection.js';
 import { initializeBackgroundJobs } from './background-jobs.js';
 import { initializeAutomationSchema, automationObjectReferences } from './automation.js';
@@ -302,6 +308,7 @@ export class Store {
   db: DatabaseSync;
   directory: string;
   private depth = 0;
+  private streamCleanupQueued = false;
   private searchWork = new SearchWork();
   private statements: StatementCache;
   private requestStreams: RequestStreams;
@@ -368,6 +375,7 @@ export class Store {
       this.db.exec(
         "CREATE INDEX IF NOT EXISTS messages_run_session ON messages(run_id,json_extract(data,'$.sessionId'));",
       );
+      this.finishStreamCleanup();
     } catch (error) {
       this.db.close();
       throw error;
@@ -448,17 +456,9 @@ export class Store {
                   : null;
               if (legacyStream) {
                 const ref = legacyStream as string;
-                const file = path.resolve(this.directory, ref),
-                  logsRoot = path.resolve(this.directory, 'logs');
-                if (
-                  !/^logs[\\/][a-f0-9-]+\.stream\.jsonl$/.test(ref) ||
-                  !file.startsWith(logsRoot + path.sep)
-                )
-                  throw new AppError('INVALID_OBJECT', '旧对话流日志越界');
-                if (existsSync(file)) {
-                  if (!realpathSync(file).startsWith(realpathSync(logsRoot) + path.sep))
-                    throw new AppError('INVALID_OBJECT', '旧对话流日志越界');
-                  const rawStream = readFileSync(file, 'utf8');
+                const file = existingLegacyFile(this.directory, ref, legacyStreamPattern);
+                if (file) {
+                  const rawStream = readFileSync(file.filename, 'utf8');
                   const fragments: string[] = [];
                   for (const line of rawStream.split(/\r?\n/).filter(Boolean)) {
                     try {
@@ -588,22 +588,15 @@ export class Store {
       this.db.exec('PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);');
       const cleanup = JSON.parse(pending.value) as { objects: string[]; streams: string[] };
       for (const ref of cleanup.objects) {
-        const file = path.resolve(this.directory, ref);
-        const objectRoot = path.resolve(this.directory, 'objects');
-        if (!legacyObjectPattern.test(ref) || !file.startsWith(objectRoot + path.sep))
-          throw new AppError('INVALID_OBJECT', '迁移清理对象越界');
-        if (existsSync(file)) {
-          if (hash(readFileSync(file)) !== path.basename(ref))
-            throw new AppError('OBJECT_CORRUPT', '迁移清理对象哈希不匹配');
-          rmSync(file);
+        const file = existingLegacyFile(this.directory, ref, legacyObjectPattern);
+        if (file) {
+          readFileObject(file.filename, ref.slice(-64));
+          rmSync(file.filename);
         }
       }
       for (const ref of cleanup.streams) {
-        const file = path.resolve(this.directory, ref),
-          logsRoot = path.resolve(this.directory, 'logs');
-        if (!/^logs[\\/][a-f0-9-]+\.stream\.jsonl$/.test(ref) || !file.startsWith(logsRoot + path.sep))
-          throw new AppError('INVALID_OBJECT', '迁移清理日志越界');
-        if (existsSync(file)) rmSync(file);
+        const file = existingLegacyFile(this.directory, ref, legacyStreamPattern);
+        if (file) rmSync(file.filename);
       }
       this.db.prepare("DELETE FROM storage_meta WHERE key='migration_cleanup'").run();
     }
@@ -621,15 +614,35 @@ export class Store {
     if (this.depth) return fn();
     this.db.exec('BEGIN IMMEDIATE');
     this.depth++;
+    let result: T, cleanStreams: boolean;
     try {
-      const result = fn();
+      result = fn();
       this.db.exec('COMMIT');
-      return result;
+      cleanStreams = this.streamCleanupQueued;
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
     } finally {
       this.depth--;
+      this.streamCleanupQueued = false;
+    }
+    if (cleanStreams) this.finishStreamCleanup();
+    return result;
+  }
+
+  private finishStreamCleanup() {
+    try {
+      this.tx(() => cleanCommittedStreams(this.db, this.directory, expand));
+    } catch (error) {
+      const pending = new AppError(
+        'STREAM_CLEANUP_PENDING',
+        '删除已提交，旧日志清理中断。请核对数据目录并重启重试。',
+        false,
+        null,
+        500,
+      );
+      pending.cause = error;
+      throw pending;
     }
   }
   /**
@@ -2040,7 +2053,7 @@ export class Store {
     const run = this.get<any>('runs', runId);
     if (!run) return;
     const identifiers = new Set<string>([runId]);
-    const streams: string[] = [];
+    const streams = new Set<string>();
     this.tx(() => {
       // 只有选中的旧格式或已失效指针需要展开其权威正文。
       // EN: Only selected legacy or invalidated pointers require expansion of their authoritative body.
@@ -2051,7 +2064,7 @@ export class Store {
         )
         .iterate(runId) as Iterable<{ content: Uint8Array }>) {
         const ref = expand(row.content)?.manifest?.partialStreamRef;
-        if (typeof ref === 'string') streams.push(ref);
+        if (typeof ref === 'string') streams.add(ref);
       }
       for (const table of tables.filter((t) => !unscopedTables.has(t))) {
         for (const row of this.db
@@ -2065,9 +2078,10 @@ export class Store {
           .all(runId) as { id: string; partialStreamRef?: unknown }[]) {
           identifiers.add(row.id);
           if (table === 'requests' && typeof row.partialStreamRef === 'string')
-            streams.push(row.partialStreamRef);
+            streams.add(row.partialStreamRef);
         }
       }
+      if (queueStreamCleanup(this.db, this.directory, streams)) this.streamCleanupQueued = true;
       this.db
         .prepare(
           'DELETE FROM task_edges WHERE task_id IN (SELECT id FROM tasks WHERE run_id=?) OR dependency_id IN (SELECT id FROM tasks WHERE run_id=?)',
@@ -2110,15 +2124,6 @@ export class Store {
       this.db.prepare('DELETE FROM runs WHERE id=?').run(runId);
       this.collectObjects();
     });
-    for (const ref of streams) {
-      const file = path.resolve(this.directory, ref);
-      if (
-        /^logs[\\/][a-f0-9-]+\.stream\.jsonl$/.test(ref) &&
-        file.startsWith(path.resolve(this.directory, 'logs') + path.sep) &&
-        existsSync(file)
-      )
-        rmSync(file);
-    }
   }
   /**
    * 投影仅用于缩小候选范围，删除前仍检查命令正文或运行引用。

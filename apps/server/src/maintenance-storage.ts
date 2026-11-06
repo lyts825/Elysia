@@ -237,20 +237,24 @@ export function copyDirectory(source: string, target: string) {
 export async function prepareSurface(
   source: string,
   target: string,
-  expectedVersion?: number,
+  expected?: number | SurfaceBackup,
   migrate = false,
 ) {
   assertDirectory(source);
+  const logs = path.join(source, 'logs');
+  const hasLogs = Boolean(lstatSync(logs, { throwIfNoEntry: false }));
+  if (!hasLogs && typeof expected === 'object' && expected.includes.includes('logs'))
+    throw new Error('备份声明包含 logs，但日志目录缺失：' + source);
   mkdirSync(target, { recursive: true });
   let schemaVersion = await snapshotDatabase(
     path.join(source, 'state.db'),
     path.join(target, 'state.db'),
-    expectedVersion,
+    typeof expected === 'number' ? expected : expected?.schemaVersion,
   );
   copyDirectory(path.join(source, 'objects'), path.join(target, 'objects'));
   const includes = ['state.db', 'objects'];
-  if (existsSync(path.join(source, 'logs'))) {
-    copyDirectory(path.join(source, 'logs'), path.join(target, 'logs'));
+  if (hasLogs) {
+    copyDirectory(logs, path.join(target, 'logs'));
     includes.push('logs');
   }
   if (migrate) {
@@ -286,7 +290,10 @@ export async function prepareSurface(
  * EN: Parses the backup envelope and checks surface directories and minimum format. A legacy root backup is native only; terminal data is not guessed.
  */
 export function backupSurfaces(source: string): Partial<Record<Surface, SurfaceBackup>> {
-  const metadata = JSON.parse(readFileSync(path.join(source, 'backup.json'), 'utf8'));
+  const filename = path.join(source, 'backup.json');
+  const stat = lstatSync(filename);
+  if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error('备份清单须为不超过 1 MiB 的普通文件');
+  const metadata = JSON.parse(readFileSync(filename, 'utf8'));
   if (!supportedSchema(metadata.schemaVersion)) throw new Error('备份 schema 不相容');
   const modern = metadata.backupFormatVersion !== undefined;
   if (
@@ -301,8 +308,11 @@ export function backupSurfaces(source: string): Partial<Record<Surface, SurfaceB
    * 旧备份仅含原生根目录，不按文件名推断终端备份。
    * EN: Legacy backups have only the native root. Never infer a terminal backup from its filename.
    */
-  if (!modern && metadata.surface === undefined && metadata.surfaces === undefined)
-    return { native: { path: '.', schemaVersion: metadata.schemaVersion, includes: metadata.includes } };
+  if (!modern && metadata.surface === undefined && metadata.surfaces === undefined) {
+    const includes = metadata.includes ?? ['state.db', 'objects'];
+    if (!Array.isArray(includes)) throw new Error('备份入口元数据不一致');
+    return { native: { path: '.', schemaVersion: metadata.schemaVersion, includes } };
+  }
   if (!['native', 'terminal', 'all'].includes(metadata.surface) || !metadata.surfaces)
     throw new Error('备份入口元数据无效');
   const selected: Partial<Record<Surface, SurfaceBackup>> = {};

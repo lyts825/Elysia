@@ -3,15 +3,7 @@
  * 双方服务锁内恢复安装、核验升级副本并最后发布，成功返回的释放器贯穿服务生命周期；失败逆序释放，未来格式拒绝降级打开。
  * EN: Checks storage versions, prepares upgrades and opens stores at startup. Recovers/verifies/publishes upgrades under both locks, returning lifetime release ownership and reverse cleanup on failure while rejecting future-schema downgrades.
  */
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Store, id, now, stable, STORAGE_SCHEMA_VERSION } from '../../../packages/storage/src/index.js';
@@ -23,6 +15,7 @@ import {
   acquireSurfaceLocks,
   assertDirectory,
   assertSurfacePath,
+  backupSurfaces,
   surfaceDirectory,
   prepareSurface,
   removeStage,
@@ -98,6 +91,7 @@ export async function prepareStartupUpgrade(directory: string, surfaces: Surface
   }
   const stage = mkdtempSync(path.join(directory, '.maintenance-'));
   try {
+    const entries = backupDirectory ? backupSurfaces(backupDirectory) : {};
     for (let index = 0; index < surfaces.length; index++) {
       const surface = surfaces[index],
         target = surfaceDirectory(stage, surface);
@@ -105,15 +99,9 @@ export async function prepareStartupUpgrade(directory: string, surfaces: Surface
         const empty = new Store(target);
         empty.close();
       } else {
-        const metadata = JSON.parse(
-          readFileSync(path.join(backupDirectory!, 'backup.json'), 'utf8'),
-        ) as BackupMetadata;
-        await prepareSurface(
-          path.join(backupDirectory!, metadata.surfaces[surface]!.path),
-          target,
-          versions[index],
-          true,
-        );
+        const entry = entries[surface];
+        if (!entry || entry.schemaVersion !== versions[index]) throw new Error('升级前备份与入口版本不一致');
+        await prepareSurface(path.join(backupDirectory!, entry.path), target, entry, true);
       }
     }
     installPrepared(directory, stage, surfaces);

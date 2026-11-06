@@ -488,7 +488,7 @@ if (action === 'objects-audit') {
           const entry = entries[surface]!;
           const surfaceSource = path.join(source, entry.path);
           if (surface === 'terminal' && entry.path !== '.') assertSurfacePath(source, surface);
-          await prepareSurface(surfaceSource, surfaceDirectory(stage, surface), entry.schemaVersion, true);
+          await prepareSurface(surfaceSource, surfaceDirectory(stage, surface), entry, true);
         }
         const archive = installPrepared(directory, stage, surfaces);
         console.log('恢复完成（' + surfaces.join('、') + '）；替换前数据保留：' + archive);
