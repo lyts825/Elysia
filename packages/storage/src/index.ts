@@ -9,16 +9,7 @@ import { AsyncScheduling } from './async-scheduling.js';
 import { DatabaseSync } from 'node:sqlite';
 import { id, now, hash, stable } from '../../contracts/src/identity.js';
 export { id, now, hash, stable } from '../../contracts/src/identity.js';
-import {
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-  renameSync,
-  existsSync,
-  realpathSync,
-  rmSync,
-  statSync,
-} from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { gzipSync, gunzipSync } from 'node:zlib';
@@ -48,7 +39,7 @@ import {
 } from '../../contracts/src/reasoning.js';
 import { projectionReads } from './projection-reads.js';
 import { ExecutionRecovery, initializeExecutionRecovery } from './execution-recovery.js';
-import { publishFileObject } from './file-objects.js';
+import { publishFileObject, readFileObject, storeBufferObject } from './file-objects.js';
 import { ObjectReferenceProjection } from './object-reference-projection.js';
 import { initializeBackgroundJobs } from './background-jobs.js';
 import { initializeAutomationSchema, automationObjectReferences } from './automation.js';
@@ -2197,11 +2188,7 @@ export class Store {
         throw new AppError('OBJECT_CORRUPT', '引用对象正文损坏，已停止回收');
       }
       const digest = hash(bytes);
-      if (
-        bytes.length !== row.raw_size ||
-        digest !== row.hash ||
-        digest !== (sqliteObjectPattern.test(queue[i]) ? queue[i].slice(7) : path.basename(queue[i]))
-      )
+      if (bytes.length !== row.raw_size || digest !== row.hash || digest !== queue[i].slice(-64))
         throw new AppError('OBJECT_CORRUPT', '引用对象完整性检查失败，已停止回收');
       let value: unknown;
       try {
@@ -2238,16 +2225,7 @@ export class Store {
           .run(ref, digest, bytes.length, gzipSync(bytes, { level: 6 }));
       return { hash: digest, objectRef: ref };
     }
-    const digest = hash(content),
-      ref = path.join('objects', digest.slice(0, 2), digest);
-    const target = path.join(this.directory, ref);
-    mkdirSync(path.dirname(target), { recursive: true });
-    if (!existsSync(target)) {
-      const tmp = target + '.' + id() + '.tmp';
-      writeFileSync(tmp, content, { flag: 'wx' });
-      renameSync(tmp, target);
-    }
-    return { hash: digest, objectRef: ref };
+    return storeBufferObject(this.directory, content);
   }
   /**
    * 以调用方给出的摘要和大小发布来源文件，流式核验和原子发布由文件对象模块执行。
@@ -2269,6 +2247,7 @@ export class Store {
   readObject(ref: string, maxBytes?: number): Buffer {
     if (!legacyObjectPattern.test(ref) && !sqliteObjectPattern.test(ref))
       throw new AppError('INVALID_OBJECT', '无效对象引用');
+    const digest = ref.slice(-64);
     const compressed = this.statements
       .prepare(
         'SELECT hash,raw_size,CASE WHEN ? IS NULL OR (raw_size<=? AND length(content)<=?) THEN content END content FROM compressed_objects WHERE ref=?',
@@ -2280,21 +2259,13 @@ export class Store {
         compressed.content,
         maxBytes === undefined ? undefined : { maxOutputLength: maxBytes },
       );
-      if (data.length !== compressed.raw_size || hash(data) !== compressed.hash)
+      if (compressed.hash !== digest || data.length !== compressed.raw_size || hash(data) !== digest)
         throw new AppError('OBJECT_CORRUPT', '对象哈希不匹配');
       return data;
     }
     if (sqliteObjectPattern.test(ref))
       throw new AppError('OBJECT_NOT_FOUND', '压缩对象不存在', false, null, 404);
-    const file = path.join(this.directory, ref),
-      real = realpathSync(file),
-      root = realpathSync(path.join(this.directory, 'objects'));
-    if (!real.startsWith(root + path.sep)) throw new AppError('INVALID_OBJECT', '对象越界');
-    if (maxBytes !== undefined && statSync(real).size > maxBytes)
-      throw new AppError('OBJECT_LIMIT', '对象超过本次读取上限');
-    const data = readFileSync(real);
-    if (hash(data) !== path.basename(ref)) throw new AppError('OBJECT_CORRUPT', '对象哈希不匹配');
-    return data;
+    return readFileObject(path.join(this.directory, ...ref.split(/[\\/]/)), digest, maxBytes);
   }
   /**
    * 注册同步释放回调并返回取消注册函数；Store 已关闭时立即调用该回调。

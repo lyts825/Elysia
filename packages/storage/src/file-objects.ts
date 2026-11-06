@@ -6,9 +6,25 @@
  * EN: Coordinate reading, hashing, and object publication around file-state checks, rejecting changed or unverifiable sources as stable evidence.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  copyFileSync,
+  fstatSync,
+  fsyncSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  promises as fs,
+  readSync,
+  realpathSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { AppError } from '../../contracts/src/index.js';
+import { hash } from '../../contracts/src/identity.js';
 
 const MAX_BYTES = 64 * 1024 * 1024;
 /**
@@ -33,6 +49,93 @@ const version = (stat: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint
 // target through inode, size, mtime, and the full expected SHA-256.
 const byteVersion = (stat: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint }) =>
   `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`;
+
+function plainSync(filename: string, directory = false) {
+  const stat = lstatSync(filename, { bigint: true });
+  if (
+    !(directory ? stat.isDirectory() : stat.isFile()) ||
+    !samePath(realpathSync(filename), path.resolve(filename))
+  )
+    throw invalid();
+  return stat;
+}
+
+/** 只从已核对的文件句柄读取指定大小，返回前再次核对路径身份和引用摘要。
+ * EN: Read a bounded snapshot from the checked handle, then verify path identity and the requested digest. */
+export function readFileObject(filename: string, digest: string, maxBytes?: number) {
+  const before = plainSync(filename);
+  if (maxBytes !== undefined && Number(before.size) > maxBytes)
+    throw new AppError('OBJECT_LIMIT', '对象超过本次读取上限');
+  const descriptor = openSync(filename, 'r');
+  try {
+    const expected = byteVersion(before);
+    if (byteVersion(fstatSync(descriptor, { bigint: true })) !== expected) throw invalid();
+    const bytes = Buffer.allocUnsafe(Number(before.size));
+    for (let offset = 0; offset < bytes.length; ) {
+      const count = readSync(descriptor, bytes, offset, bytes.length - offset, offset);
+      if (!count) throw new AppError('OBJECT_CORRUPT', '对象读取不完整');
+      offset += count;
+    }
+    if (
+      byteVersion(fstatSync(descriptor, { bigint: true })) !== expected ||
+      byteVersion(plainSync(filename)) !== expected ||
+      hash(bytes) !== digest
+    )
+      throw new AppError('OBJECT_CORRUPT', '对象哈希或文件状态不匹配');
+    return bytes;
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+function publishExclusive(temporary: string, target: string) {
+  try {
+    linkSync(temporary, target);
+    return;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== 'ENOTSUP' && code !== 'EOPNOTSUPP' && code !== 'EPERM' && code !== 'ENOSYS') throw error;
+  }
+  // 不支持硬链接的卷只允许独占复制。调用方在返回引用前核对最终文件。
+  // EN: Use exclusive copy on volumes without hard links. The caller verifies the file before returning.
+  copyFileSync(temporary, target, constants.COPYFILE_EXCL);
+}
+
+/** 同目录准备完整字节，新建目标时拒绝覆盖，并核对并发写入者已经发布的对象。
+ * EN: Stage complete bytes beside the object, publish without replacement, and check concurrent winners. */
+export function storeBufferObject(directory: string, content: Buffer) {
+  const digest = hash(content);
+  const ref = path.join('objects', digest.slice(0, 2), digest);
+  const target = path.join(directory, ref);
+  const parent = path.dirname(target);
+  plainSync(path.join(directory, 'objects'), true);
+  mkdirSync(parent, { recursive: true });
+  plainSync(parent, true);
+  if (!lstatSync(target, { throwIfNoEntry: false })) {
+    const temporary = target + '.' + randomUUID() + '.tmp';
+    const descriptor = openSync(temporary, 'wx', 0o600);
+    try {
+      try {
+        writeFileSync(descriptor, content);
+        fsyncSync(descriptor);
+      } finally {
+        closeSync(descriptor);
+      }
+      plainSync(parent, true);
+      try {
+        publishExclusive(temporary, target);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      }
+    } finally {
+      unlinkSync(temporary);
+    }
+  }
+  if (plainSync(target).size !== BigInt(content.length))
+    throw new AppError('OBJECT_CORRUPT', '保存对象大小不匹配');
+  readFileObject(target, digest, content.length);
+  return { hash: digest, objectRef: ref };
+}
 /**
  * 通过 lstat 与 realpath 同时检查末端类型和整条路径，返回 bigint 文件身份供前后比较。
  * EN: Use lstat and realpath to validate both the final entry type and the complete path, returning
