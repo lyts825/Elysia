@@ -9,7 +9,8 @@ import { AsyncScheduling } from './async-scheduling.js';
 import { DatabaseSync } from 'node:sqlite';
 import { id, now, hash, stable } from '../../contracts/src/identity.js';
 export { id, now, hash, stable } from '../../contracts/src/identity.js';
-import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+export { acquireLock, consumeStopRequest, requestServiceStop, SERVICE_GUARD_FILE } from './service-lock.js';
 import path from 'node:path';
 import os from 'node:os';
 import { gzipSync, gunzipSync } from 'node:zlib';
@@ -2314,36 +2315,4 @@ export class Store {
     }
     if (failure) throw failure;
   }
-}
-/**
- * 用独占锁文件保护一个数据目录。只在旧 PID 明确不存在时移除旧锁，读取损坏或权限不明时保留。
- * 返回释放函数只删除本次 token 对应的锁，避免误删后来进程建立的锁。
- * EN: Protect a data directory with an exclusively created lock file. Remove an old lock only when
- * its PID is definitely absent, retaining damaged or uncertain locks. The release function removes
- * only its own token so it cannot delete a replacement lock.
- */
-export function acquireLock(directory: string) {
-  mkdirSync(directory, { recursive: true });
-  const file = path.join(directory, 'service.lock');
-  const token = id();
-  if (existsSync(file)) {
-    let previous: any;
-    try {
-      previous = JSON.parse(readFileSync(file, 'utf8'));
-    } catch {
-      throw new AppError('LOCK_UNCERTAIN', '服务锁损坏，请核验后移走 service.lock');
-    }
-    let alive = true;
-    try {
-      process.kill(previous.pid, 0);
-    } catch (e: any) {
-      if (e.code === 'ESRCH') alive = false;
-    }
-    if (alive) throw new AppError('SERVICE_RUNNING', `数据目录已被进程 ${previous.pid} 锁定`);
-    rmSync(file);
-  }
-  writeFileSync(file, stable({ pid: process.pid, token, startedAt: now() }), { flag: 'wx', mode: 0o600 });
-  return () => {
-    if (existsSync(file) && JSON.parse(readFileSync(file, 'utf8')).token === token) rmSync(file);
-  };
 }

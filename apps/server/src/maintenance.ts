@@ -6,6 +6,7 @@
 import {
   Store,
   dataDirectory,
+  requestServiceStop,
   id,
   now,
   stable,
@@ -284,18 +285,7 @@ if (action === 'objects-audit') {
   if (!audit.available || audit.binding.status === 'mismatch' || audit.binding.status === 'invalid')
     process.exitCode = 1;
 } else if (action === 'stop') {
-  if (!existsSync(path.join(configuredDirectory, 'service.lock')))
-    throw new Error('未找到正在运行的 Elysia 服务');
-  const lock = JSON.parse(readFileSync(path.join(configuredDirectory, 'service.lock'), 'utf8'));
-  try {
-    process.kill(lock.pid, 0);
-  } catch {
-    throw new Error('服务锁已过期，请先核验进程');
-  }
-  writeFileSync(
-    path.join(configuredDirectory, 'stop.request'),
-    stable({ requestedAt: now(), token: lock.token }),
-  );
+  requestServiceStop(configuredDirectory);
   console.log('已请求服务在安全边界停止（两个入口整体停止）');
 } else {
   /**

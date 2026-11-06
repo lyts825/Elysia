@@ -1,17 +1,17 @@
 # 验收包与本地交付
 
-v1.26.6 提供存储专项验收包，覆盖对象读写、旧日志清理、快照校验和中断恢复。完整发行验收和 Windows 便携包仍待制作。当前版本的验证结果见 [项目状态与验收](EXECUTION.md)。
+v1.26.7 提供存储专项验收包，覆盖对象读写、备份恢复及服务目录独占。完整发行验收和 Windows 便携包仍待制作。当前版本的验证结果见 [项目状态与验收](EXECUTION.md)。
 
-## 复验 v1.26.6 存储修复
+## 复验 v1.26.7 存储修复
 
-本机已准备 `.local-qa/storage-acceptance-v1.26.6` 目录及同名 ZIP。换机时，将 ZIP 解压到同名目录，再运行下列命令。报告须写入新目录。验收包使用 Windows x64、Node.js 24.15.0 和当前源码的锁定依赖。
+本机已准备 `.local-qa/storage-acceptance-v1.26.7` 目录及同名 ZIP。换机时，将 ZIP 解压到同名目录，再运行下列命令。报告须写入新目录。验收包使用 Windows x64、Node.js 24.15.0 和当前源码的锁定依赖。
 
 ```powershell
-pnpm verify:local --bundle .local-qa/storage-acceptance-v1.26.6 --output .local-qa/storage-recheck-v1.26.6
-pnpm verify:check --bundle .local-qa/storage-acceptance-v1.26.6 --report .local-qa/storage-recheck-v1.26.6/verification.json
+pnpm verify:local --bundle .local-qa/storage-acceptance-v1.26.7 --output .local-qa/storage-recheck-v1.26.7
+pnpm verify:check --bundle .local-qa/storage-acceptance-v1.26.7 --report .local-qa/storage-recheck-v1.26.7/verification.json
 ```
 
-包内含 4 个入口，共 35 组存储检查。运行器还会执行前后端类型检查和生产构建。下文的 v1.26.0 路径是完整验收包的历史示例。
+包内含 5 个入口，共 47 组存储检查。运行器还会执行前后端类型检查和生产构建。下文的 v1.26.0 路径是完整验收包的历史示例。
 
 ## 取得并运行验收包
 

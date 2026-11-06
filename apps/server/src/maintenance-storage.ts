@@ -516,21 +516,22 @@ function saveJournal(directory: string, journal: InstallJournal) {
  */
 export function acquireSurfaceLocks(directory: string) {
   const release = acquireLock(directory);
-  let releaseTerminal: (() => void) | undefined;
   try {
     assertDirectory(directory);
     assertSurfacePath(directory, 'native');
     assertSurfacePath(directory, 'terminal');
-    releaseTerminal = acquireLock(surfaceDirectory(directory, 'terminal'));
-    return () => {
-      try {
-        releaseTerminal!();
-      } finally {
-        release();
-      }
-    };
+    const releaseTerminal = acquireLock(surfaceDirectory(directory, 'terminal'));
+    return Object.assign(
+      () => {
+        try {
+          releaseTerminal();
+        } finally {
+          release();
+        }
+      },
+      { token: release.token },
+    );
   } catch (error) {
-    releaseTerminal?.();
     release();
     throw error;
   }

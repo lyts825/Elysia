@@ -3,9 +3,8 @@
  * 协调环境、存储恢复、双界面注册和实际监听，恢复后才显式启动执行器；进程信号触发幂等收尾。
  * EN: Starts the service process and connects runtime components. Coordinates environment, recovery, dual-surface registration and listening; execution starts explicitly after recovery and signals trigger idempotent shutdown.
  */
-import { existsSync, rmSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { Store, dataDirectory } from '../../../packages/storage/src/index.js';
+import { Store, consumeStopRequest, dataDirectory } from '../../../packages/storage/src/index.js';
 import { VERSION } from '../../../packages/contracts/src/index.js';
 import { createServer } from './server.js';
 import { listenLocal } from './listen.js';
@@ -55,6 +54,7 @@ try {
    * EN: Opens and migrates both surface stores and recovers unfinished operations before listening publicly.
    */
   const opened = await openStartupStores(directory);
+  const stopToken = opened.release.token;
   release = opened.release;
   store = opened.native;
   terminalStore = opened.terminal;
@@ -138,20 +138,19 @@ try {
     }
   });
   process.on('disconnect', requestClose);
+  let lastStopError: string | undefined;
   interval = setInterval(() => {
     /**
      * 停止文件需匹配当前服务锁随机 token，过期锁或其他实例留下的文件不能停止本次服务。
      * EN: Stop files must match this service lock's random token; stale locks or another instance's files cannot stop this service.
      */
-    const stop = path.join(directory, 'stop.request');
-    if (!existsSync(stop)) return;
     try {
-      const request = JSON.parse(readFileSync(stop, 'utf8'));
-      const lock = JSON.parse(readFileSync(path.join(directory, 'service.lock'), 'utf8'));
-      rmSync(stop);
-      if (request.token === lock.token) requestClose();
+      if (consumeStopRequest(opened.native.directory, stopToken)) requestClose();
+      lastStopError = undefined;
     } catch (error) {
-      console.error('停止请求无效：', (error as Error).message);
+      const message = (error as Error).message;
+      if (message !== lastStopError) console.error('停止请求无效：', message);
+      lastStopError = message;
     }
   }, 500);
 } catch (error) {

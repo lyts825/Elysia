@@ -22,7 +22,14 @@ import {
   TerminalBackupEligibility,
 } from '../../../packages/contracts/src/terminal-maintenance.js';
 import { TerminalBackupIndex } from './terminal-backup-index.js';
-import { type Store, hash, id, now, stable } from '../../../packages/storage/src/index.js';
+import {
+  type Store,
+  hash,
+  id,
+  now,
+  stable,
+  SERVICE_GUARD_FILE,
+} from '../../../packages/storage/src/index.js';
 import {
   TerminalSessionRecordSchema,
   TerminalStateOwnerSchema,
@@ -870,6 +877,7 @@ export class TerminalMaintenance {
       'state.db-shm',
       'credentials',
       'service.lock',
+      SERVICE_GUARD_FILE,
       'backups',
     ]);
     for (const name of fs.readdirSync(this.store.directory))
@@ -1147,6 +1155,7 @@ export class TerminalMaintenance {
       'state.db-shm',
       'credentials',
       'service.lock',
+      SERVICE_GUARD_FILE,
       'backups',
     ]);
     for (const name of await namesAsync(this.store.directory, options))

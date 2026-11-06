@@ -88,7 +88,7 @@ export function readFileObject(filename: string, digest: string, maxBytes?: numb
   }
 }
 
-function publishExclusive(temporary: string, target: string) {
+export function publishExclusive(temporary: string, target: string) {
   try {
     linkSync(temporary, target);
     return;
