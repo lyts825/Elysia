@@ -24,7 +24,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { buildLaunch } from './launch-build.mjs';
-import { checkVerification } from './verification.mjs';
+import { checkWindowsVerification } from './verification.mjs';
 
 // 离线打包只使用当前 Windows x64 环境、锁定依赖及精确 Node 版本的许可证。
 // EN: Offline packaging uses the current Windows x64 environment, locked dependencies, and licenses
@@ -58,13 +58,7 @@ if (!verificationBundle || !verificationReport)
   throw new Error(
     '打包需要当前源码的验收包和通过报告；先运行 pnpm verify:local --bundle 目录 --output 报告目录',
   );
-const verification = checkVerification(verificationBundle, verificationReport, root);
-if (
-  process.platform !== 'win32' ||
-  process.arch !== 'x64' ||
-  !/^v24\.(?:1[5-9]|[2-9]\d)\./.test(process.version)
-)
-  throw new Error('Windows x64 分发包须使用本机 Node.js 24.15 或更高的 24 LTS x64 构建');
+const verification = checkWindowsVerification(verificationBundle, verificationReport, root);
 const appPackage = json(path.join(root, 'package.json'));
 const electronPackage = json(require.resolve('electron/package.json'));
 const electronDirectory = path.dirname(require('electron'));
@@ -380,8 +374,10 @@ try {
   // EN: After writing the full manifest, run the bundled validation entry before publishing the
   // directory. Failed validation must not create the final release target.
   writeFileSync(path.join(app, 'distribution.json'), JSON.stringify(manifest, null, 2));
-  checkVerification(verificationBundle, verificationReport, root);
   command(process.execPath, [path.join(app, 'apps/desktop/packaged.cjs')], stage);
+  const finalVerification = checkWindowsVerification(verificationBundle, verificationReport, root);
+  if (finalVerification.manifestHash !== verification.manifestHash)
+    throw new Error('打包期间验收清单发生变化，请重新运行打包');
   renameSync(stage, destination);
   if (archive) {
     command('tar.exe', ['-a', '-cf', zip, '-C', output, name]);

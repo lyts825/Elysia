@@ -1,6 +1,6 @@
 # 使用指南
 
-本文适用于 v1.26.8，命令在项目根目录执行。首次阅读可先看 [项目首页](../README.md)，版本变化见 [更新记录](../CHANGELOG.md)。
+本文适用于 v1.26.9，命令在项目根目录执行。首次阅读可先看 [项目首页](../README.md)，版本变化见 [更新记录](../CHANGELOG.md)。
 
 - [启动](#启动)
 - [项目与交付](#项目与交付)
@@ -409,7 +409,7 @@ pnpm build
 pnpm verify:local --bundle C:/delivery/acceptance-current --output .local-qa/release-check
 ```
 
-`verify:local` 导入独立验收包，再执行类型检查、生产构建和包内用例。v1.26.8 的构建专项包覆盖缓存和验收工具。示例路径需替换为实际包目录。使用该入口时，前两条命令已包含在验收中。新检出目录的导入步骤见 [验收包与本地交付](VERIFICATION.md)。无参数入口仍读取 `.local-tests/verify.ts`。
+`verify:local` 导入独立验收包，再执行类型检查、生产构建和包内用例。v1.26.9 的 Windows 完整离线包包含 29 个入口。普通专项报告可用 `verify:check` 核对，Windows 打包前可用 `node scripts/verification.mjs check-windows` 核对发行资格。复验命令见 [验收包与本地交付](VERIFICATION.md)。无参数入口仍读取 `.local-tests/verify.ts`。
 
 ## 数据格式与升级
 

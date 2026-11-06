@@ -2,7 +2,7 @@
 
 本机多 Agent 协作应用，用统一的项目与任务入口处理代码、资料和办公产物。原生入口接入 OpenAI Responses 与 DeepSeek Chat，Agent 终端入口管理 CLI 任务。
 
-当前源码版本为 **v1.26.8**，在 `main` 维护。本版修复了启动器误用旧构建和损坏缓存的问题。版本变化见 [更新记录](CHANGELOG.md)，验收范围与发行状态见 [项目状态与验收](docs/EXECUTION.md)。
+当前源码版本为 **v1.26.9**，在 `main` 维护。Windows 打包前会核对完整离线验收材料和通过报告。版本变化见 [更新记录](CHANGELOG.md)，验收范围与发行状态见 [项目状态与验收](docs/EXECUTION.md)。
 
 ## 快速启动
 
@@ -46,7 +46,7 @@ pnpm build
 pnpm verify:local --bundle C:/delivery/acceptance-current --output .local-qa/release-check
 ```
 
-`verify:local` 会核对验收材料与源码，并生成报告。v1.26.8 提供构建专项包，覆盖缓存复用、成品完整性和验收报告失效条件。Windows 便携包仍待完整发行验收。复验步骤见 [验收包与本地交付](docs/VERIFICATION.md)。
+`verify:local` 会核对验收材料与源码，并生成报告。v1.26.9 的 Windows 完整离线包覆盖 29 个入口。专项报告也可以复验，打包时另行核对发行资格。复验步骤见 [验收包与本地交付](docs/VERIFICATION.md)。
 
 | 目录                                      | 职责                                     |
 | ----------------------------------------- | ---------------------------------------- |

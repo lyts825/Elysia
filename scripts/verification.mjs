@@ -16,6 +16,9 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const MAX_BYTES = 64 * 1024 * 1024;
+// 与本地发行材料分开维护。调整用例时先核对材料，再更新源码中的放行摘要。
+// EN: Review changes to the external release materials before updating this source-controlled pin.
+const WINDOWS_RELEASE_PLAN = 'd1aa64bc2610de2792e12e63e21cffcf9d586f9ab57d9be1dfc2f0b71d91a474';
 const assert = (condition, message) => {
   if (!condition) throw new Error(message);
 };
@@ -85,6 +88,14 @@ function sameIdentity(expected, actual) {
     assert(expected[field] === actual[field], '验收输入不匹配：' + field);
 }
 
+function planDigest(manifest) {
+  const files = manifest.files
+    .map(({ path, bytes, sha256 }) => [path, bytes, sha256])
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const commands = manifest.suites.map(({ id, entry, timeoutMs, args }) => [id, entry, timeoutMs, args]);
+  return digest(JSON.stringify(['elysia-verification-plan-v1', files, commands]));
+}
+
 /**
  * 核对完整清单和文件摘要后才允许安装或执行，校验和不代表发布者身份。
  * EN: Verify the complete manifest and file digests before installation or execution; hashes do not
@@ -125,7 +136,14 @@ export function inspectBundle(bundle, directory = root) {
     );
   }
   manifest.suites = suites(manifest.suites, entries);
-  return { manifest, manifestHash: digest(bytes), bundle: fs.realpathSync(bundle) };
+  const plan = planDigest(manifest);
+  return {
+    manifest,
+    manifestHash: digest(bytes),
+    bundle: fs.realpathSync(bundle),
+    planDigest: plan,
+    scope: plan === WINDOWS_RELEASE_PLAN ? 'windows-release' : 'focused',
+  };
 }
 
 export function createBundle(specFile, output, directory = root) {
@@ -231,7 +249,7 @@ function atomicReport(filename, report) {
 }
 
 export async function runBundle(bundle, output, directory = root) {
-  const { manifest, manifestHash } = inspectBundle(bundle, directory);
+  const { manifest, manifestHash, planDigest, scope } = inspectBundle(bundle, directory);
   assert(
     fs.readFileSync(path.join(directory, 'node_modules/.pnpm/lock.yaml'), 'utf8') ===
       fs.readFileSync(path.join(directory, 'pnpm-lock.yaml'), 'utf8'),
@@ -258,6 +276,8 @@ export async function runBundle(bundle, output, directory = root) {
     format: 1,
     ...identity(directory),
     manifestHash,
+    planDigest,
+    scope,
     status: 'running',
     startedAt: new Date().toISOString(),
     checks: [],
@@ -303,7 +323,7 @@ export async function runBundle(bundle, output, directory = root) {
       atomicReport(filename, report);
       assert(result.status === 'passed', '验收失败：' + command.id);
     }
-    inspectBundle(bundle, directory);
+    assert(inspectBundle(bundle, directory).manifestHash === manifestHash, '验收期间清单发生变化');
     for (const file of manifest.files)
       assert(
         digest(fs.readFileSync(plainFile(directory, file.path))) === file.sha256,
@@ -324,13 +344,15 @@ export async function runBundle(bundle, output, directory = root) {
  * EN: Require a complete passing report for current inputs, never a stale or partial result.
  */
 export function checkVerification(bundle, reportFile, directory = root) {
-  const { manifest, manifestHash } = inspectBundle(bundle, directory),
+  const { manifest, manifestHash, planDigest, scope } = inspectBundle(bundle, directory),
     report = json(reportFile);
   sameIdentity(report, identity(directory));
+  const legacyFocused = scope === 'focused' && report.planDigest === undefined && report.scope === undefined;
   assert(
     report.format === 1 &&
       report.status === 'passed' &&
       report.manifestHash === manifestHash &&
+      (legacyFocused || (report.planDigest === planDigest && report.scope === scope)) &&
       typeof report.finishedAt === 'string' &&
       Number.isFinite(Date.parse(report.finishedAt)),
     '缺少匹配当前验收包的通过报告',
@@ -358,9 +380,23 @@ export function checkVerification(bundle, reportFile, directory = root) {
     version: manifest.version,
     sourceDigest: manifest.sourceDigest,
     manifestHash,
+    planDigest,
+    scope,
     verifiedAt: report.finishedAt,
     status: 'passed',
   };
+}
+
+export function checkWindowsVerification(bundle, reportFile, directory = root) {
+  const verified = checkVerification(bundle, reportFile, directory);
+  assert(verified.scope === 'windows-release', 'Windows 打包需要源码认可的完整离线验收包及通过报告');
+  assert(
+    process.platform === 'win32' &&
+      process.arch === 'x64' &&
+      /^v24\.(?:1[5-9]|[2-9]\d)\./.test(process.version),
+    'Windows x64 分发包须使用本机 Node.js 24.15 或更高的 24 LTS x64 构建',
+  );
+  return verified;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -378,17 +414,24 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
     const directory = options['--root'] ?? root;
     let result;
-    if (action === 'bundle' && options['--spec'] && options['--output'])
-      result = createBundle(options['--spec'], options['--output'], directory).manifest;
-    else if (action === 'inspect' && options['--bundle'])
-      result = inspectBundle(options['--bundle'], directory).manifest;
-    else if (action === 'run' && options['--bundle'] && options['--output'])
+    if (
+      (action === 'bundle' && options['--spec'] && options['--output']) ||
+      (action === 'inspect' && options['--bundle'])
+    ) {
+      const inspected =
+        action === 'bundle'
+          ? createBundle(options['--spec'], options['--output'], directory)
+          : inspectBundle(options['--bundle'], directory);
+      result = { ...inspected.manifest, planDigest: inspected.planDigest, scope: inspected.scope };
+    } else if (action === 'run' && options['--bundle'] && options['--output'])
       result = await runBundle(options['--bundle'], options['--output'], directory);
     else if (action === 'check' && options['--bundle'] && options['--report'])
       result = checkVerification(options['--bundle'], options['--report'], directory);
+    else if (action === 'check-windows' && options['--bundle'] && options['--report'])
+      result = checkWindowsVerification(options['--bundle'], options['--report'], directory);
     else
       throw new Error(
-        '用法：verification.mjs bundle --spec 文件 --output 目录 | inspect --bundle 目录 | run --bundle 目录 --output 报告目录 | check --bundle 目录 --report verification.json；可加 --root 源码目录',
+        '用法：verification.mjs bundle --spec 文件 --output 目录 | inspect --bundle 目录 | run --bundle 目录 --output 报告目录 | check 或 check-windows --bundle 目录 --report verification.json；可加 --root 源码目录',
       );
     console.log(JSON.stringify(result, null, 2));
     if (result.status === 'failed') process.exitCode = 1;
