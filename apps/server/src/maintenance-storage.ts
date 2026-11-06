@@ -37,6 +37,7 @@ import { validateDeliveryArchiveObjects } from '../../../packages/storage/src/de
 export type Surface = 'native' | 'terminal';
 export type Selection = Surface | 'all';
 export const BACKUP_RESOURCE_INTEGRITY = 'sha256-tree-v1';
+export const BACKUP_SNAPSHOT_INTEGRITY = 'sha256-standalone-v1';
 export type DataFormat = { name: 'elysia-sqlite'; version: number; minimumReaderVersion: string };
 export type SurfaceBackup = {
   path: string;
@@ -44,11 +45,13 @@ export type SurfaceBackup = {
   dataFormat?: DataFormat;
   includes: string[];
   resourcesSha256?: string;
+  snapshotSha256?: string;
 };
 export type BackupMetadata = {
   appVersion: string;
   backupFormatVersion: 1;
   resourceIntegrity?: typeof BACKUP_RESOURCE_INTEGRITY;
+  snapshotIntegrity?: typeof BACKUP_SNAPSHOT_INTEGRITY;
   schemaVersion: number;
   createdAt: string;
   includes: string[];
@@ -56,7 +59,8 @@ export type BackupMetadata = {
   surface: Selection;
   surfaces: Partial<Record<Surface, SurfaceBackup>>;
 };
-export const fileNames = ['state.db', 'state.db-wal', 'state.db-shm', 'objects', 'logs'];
+const v1InstallFiles = ['state.db', 'state.db-wal', 'state.db-shm', 'objects', 'logs'];
+export const fileNames = [...v1InstallFiles, 'state.db-journal'];
 /**
  * 判断存储版本是否为当前可处理的整数范围；未知未来版本不能进入维护升级。
  * EN: Checks the integer range supported by this build; unknown future schemas cannot enter maintenance upgrades.
@@ -178,8 +182,7 @@ export function assertSurfacePath(root: string, surface: Surface) {
  * EN: Uses SQLite backup to capture committed WAL pages, then converts the copy to standalone DELETE journal mode. Schema/integrity checks affect only the copy; expectedVersion prevents declared and actual schema mismatch.
  */
 export async function snapshotDatabase(source: string, target: string, expectedVersion?: number) {
-  if (!lstatSync(source).isFile() || lstatSync(source).isSymbolicLink())
-    throw new Error('数据库不能是链接或特殊文件');
+  checkDatabaseFiles(source, false);
   /**
    * SQLite备份包含已提交WAL页，不升级或改变来源数据库。
    * EN: SQLite backup includes committed WAL pages without upgrading or changing its source.
@@ -197,8 +200,24 @@ export async function snapshotDatabase(source: string, target: string, expectedV
   } finally {
     snapshot.close();
   }
-  const validation = new DatabaseSync(target, { readOnly: true });
+  return validateStandaloneDatabase(target, expectedVersion);
+}
+
+function checkDatabaseFiles(filename: string, standalone: boolean) {
+  if (!lstatSync(filename).isFile()) throw new Error('数据库不能是链接或特殊文件');
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    const companion = lstatSync(filename + suffix, { throwIfNoEntry: false });
+    if (!companion) continue;
+    if (standalone) throw new Error('已绑定的独立数据库备份含有额外的 SQLite 文件：' + filename + suffix);
+    if (!companion.isFile()) throw new Error('数据库日志不能是链接或特殊文件：' + filename + suffix);
+  }
+}
+
+function validateStandaloneDatabase(filename: string, expectedVersion?: number) {
+  const validation = new DatabaseSync(filename, { readOnly: true });
   try {
+    if (validation.prepare('PRAGMA journal_mode').get()?.journal_mode !== 'delete')
+      throw new Error('备份数据库不是独立的 DELETE 模式快照');
     const version = Number((validation.prepare('PRAGMA user_version').get() as any).user_version);
     if (!supportedSchema(version)) throw new Error('备份 schema 不相容');
     if (expectedVersion !== undefined && version !== expectedVersion)
@@ -212,24 +231,25 @@ export async function snapshotDatabase(source: string, target: string, expectedV
   }
 }
 
+function fileDigest(file: string, buffer: Buffer = Buffer.allocUnsafe(64 * 1024)) {
+  const digest = createHash('sha256');
+  const descriptor = openSync(file, 'r');
+  try {
+    let length: number;
+    while ((length = readSync(descriptor, buffer, 0, buffer.length, null)) > 0)
+      digest.update(buffer.subarray(0, length));
+    return digest.digest('hex');
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
 /**
  * 复制普通文件并核对复制前后的字节。返回按名称、类型和内容计算的目录摘要。
  * EN: Copy ordinary files, verify their bytes and return a tree digest over names, types and contents.
  */
 export function copyDirectory(source: string, target: string, objectTree = false): string {
   const buffer = Buffer.allocUnsafe(64 * 1024);
-  function fileDigest(file: string) {
-    const digest = createHash('sha256');
-    const descriptor = openSync(file, 'r');
-    try {
-      let length: number;
-      while ((length = readSync(descriptor, buffer, 0, buffer.length, null)) > 0)
-        digest.update(buffer.subarray(0, length));
-      return digest.digest('hex');
-    } finally {
-      closeSync(descriptor);
-    }
-  }
   function copy(fromDirectory: string, toDirectory: string): string {
     assertDirectory(fromDirectory);
     mkdirSync(toDirectory, { recursive: true });
@@ -244,7 +264,7 @@ export function copyDirectory(source: string, target: string, objectTree = false
       let digest: string;
       if (stat.isDirectory()) digest = copy(from, to);
       else if (stat.isFile()) {
-        digest = fileDigest(from);
+        digest = fileDigest(from, buffer);
         if (
           objectTree &&
           /^[a-f0-9]{2}[\\/][a-f0-9]{64}$/.test(path.relative(source, from)) &&
@@ -252,7 +272,7 @@ export function copyDirectory(source: string, target: string, objectTree = false
         )
           throw new Error('备份对象内容与引用摘要不一致：' + from);
         copyFileSync(from, to, constants.COPYFILE_EXCL);
-        if (fileDigest(to) !== digest || fileDigest(from) !== digest)
+        if (fileDigest(to, buffer) !== digest || fileDigest(from, buffer) !== digest)
           throw new Error('备份文件发生变化：' + from);
       } else throw new Error('备份对象和日志不能包含特殊文件：' + from);
       // 按名称排序，分别编码文件与目录，空文件和空目录也有不同的树条目。
@@ -269,6 +289,47 @@ export function copyDirectory(source: string, target: string, objectTree = false
   return copy(source, target);
 }
 
+function copyResources(source: string, target: string, expected?: SurfaceBackup) {
+  const logs = path.join(source, 'logs');
+  const hasLogs = Boolean(lstatSync(logs, { throwIfNoEntry: false }));
+  if (!hasLogs && expected?.includes.includes('logs'))
+    throw new Error('备份声明包含 logs，但日志目录缺失：' + source);
+  if (!hasLogs && lstatSync(path.join(target, 'logs'), { throwIfNoEntry: false }))
+    throw new Error('备份目标包含额外的日志目录');
+  const objects = copyDirectory(path.join(source, 'objects'), path.join(target, 'objects'), true);
+  const logsDigest = hasLogs ? copyDirectory(logs, path.join(target, 'logs')) : null;
+  const resourcesSha256 = hash(stable({ objects, logs: logsDigest }));
+  if (expected?.resourcesSha256 !== undefined && resourcesSha256 !== expected.resourcesSha256)
+    throw new Error('备份对象或日志与清单摘要不一致：' + source);
+  return { includes: hasLogs ? ['state.db', 'objects', 'logs'] : ['state.db', 'objects'], resourcesSha256 };
+}
+
+function snapshotDigest(filename: string, resourcesSha256: string) {
+  return hash(stable({ database: fileDigest(filename), resources: resourcesSha256 }));
+}
+
+const validDigest = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+/** 已绑定的文件是由备份程序生成的独立数据库。先核对实际复制的字节，再允许 SQLite 打开副本。
+ * EN: A bound backup contains a standalone database. Verify the installed bytes before SQLite opens the copy. */
+export function copyBoundSurface(source: string, target: string, expected: SurfaceBackup) {
+  if (!expected.snapshotSha256 || !expected.resourcesSha256)
+    throw new Error('备份缺少数据库与资源的快照摘要');
+  assertDirectory(source);
+  mkdirSync(target, { recursive: true });
+  assertDirectory(target);
+  const from = path.join(source, 'state.db'),
+    to = path.join(target, 'state.db');
+  checkDatabaseFiles(from, true);
+  copyFileSync(from, to, constants.COPYFILE_EXCL);
+  const resources = copyResources(source, target, expected);
+  checkDatabaseFiles(from, true);
+  checkDatabaseFiles(to, true);
+  if (snapshotDigest(to, resources.resourcesSha256) !== expected.snapshotSha256)
+    throw new Error('备份数据库与资源不属于清单记录的同一快照：' + source);
+  return resources;
+}
+
 /**
  * 将单入口数据库、对象和日志准备到目标目录。migrate 只升级准备副本，随后再次快照为 独立数据库，并验证交付归档引用；所有入口准备完成前不改写当前运行数据。
  * EN: Prepares one surface's database, objects, and logs in a destination. migrate upgrades only the prepared copy, then resnapshots a standalone database and validates delivery references. Live data is untouched until every surface is prepared.
@@ -279,31 +340,23 @@ export async function prepareSurface(
   expected?: number | SurfaceBackup,
   migrate = false,
 ) {
-  assertDirectory(source);
-  const logs = path.join(source, 'logs');
-  const hasLogs = Boolean(lstatSync(logs, { throwIfNoEntry: false }));
-  if (!hasLogs && typeof expected === 'object' && expected.includes.includes('logs'))
-    throw new Error('备份声明包含 logs，但日志目录缺失：' + source);
-  mkdirSync(target, { recursive: true });
-  let schemaVersion = await snapshotDatabase(
-    path.join(source, 'state.db'),
-    path.join(target, 'state.db'),
-    typeof expected === 'number' ? expected : expected?.schemaVersion,
-  );
-  const objectsDigest = copyDirectory(path.join(source, 'objects'), path.join(target, 'objects'), true);
-  const includes = ['state.db', 'objects'];
-  let logsDigest: string | null = null;
-  if (hasLogs) {
-    logsDigest = copyDirectory(logs, path.join(target, 'logs'));
-    includes.push('logs');
+  const database = path.join(target, 'state.db');
+  const entry = typeof expected === 'object' ? expected : undefined;
+  let schemaVersion: number, resources: ReturnType<typeof copyResources>;
+  if (entry?.snapshotSha256 !== undefined) {
+    resources = copyBoundSurface(source, target, entry);
+    schemaVersion = validateStandaloneDatabase(database, entry.schemaVersion);
+  } else {
+    assertDirectory(source);
+    mkdirSync(target, { recursive: true });
+    assertDirectory(target);
+    schemaVersion = await snapshotDatabase(
+      path.join(source, 'state.db'),
+      database,
+      typeof expected === 'number' ? expected : entry?.schemaVersion,
+    );
+    resources = copyResources(source, target, entry);
   }
-  const resourcesSha256 = hash(stable({ objects: objectsDigest, logs: logsDigest }));
-  if (
-    typeof expected === 'object' &&
-    expected.resourcesSha256 !== undefined &&
-    resourcesSha256 !== expected.resourcesSha256
-  )
-    throw new Error('备份对象或日志与清单摘要不一致：' + source);
   if (migrate) {
     /**
      * 只迁移及验证准备副本，第二入口损坏不能改变第一入口。
@@ -329,14 +382,16 @@ export async function prepareSurface(
   } finally {
     archiveValidation.close();
   }
-  // 旧库迁移可能移动对象和日志；只有原样备份的资源树使用复制时的摘要。
-  // EN: Migrations can move objects and logs. Only unmodified snapshots publish the copy-time digest.
-  return {
-    schemaVersion,
-    dataFormat: dataFormat(schemaVersion),
-    includes,
-    ...(!migrate && { resourcesSha256 }),
-  };
+  const result = { schemaVersion, dataFormat: dataFormat(schemaVersion), includes: resources.includes };
+  // 迁移会改写数据库和资源。只有原样导出的备份才声明可用于下一次恢复的摘要。
+  // EN: Migration can rewrite the database and resources. Publish bindings only for unmodified snapshots.
+  return migrate
+    ? result
+    : {
+        ...result,
+        resourcesSha256: resources.resourcesSha256,
+        snapshotSha256: entry?.snapshotSha256 ?? snapshotDigest(database, resources.resourcesSha256),
+      };
 }
 
 /**
@@ -360,6 +415,13 @@ export function backupSurfaces(source: string): Partial<Record<Surface, SurfaceB
   if (!modern && metadata.schemaVersion >= 4) throw new Error('备份缺少封装格式与应用版本');
   if (metadata.resourceIntegrity !== undefined && metadata.resourceIntegrity !== BACKUP_RESOURCE_INTEGRITY)
     throw new Error('备份资源摘要格式不相容');
+  if (
+    metadata.snapshotIntegrity !== undefined &&
+    (!modern ||
+      metadata.snapshotIntegrity !== BACKUP_SNAPSHOT_INTEGRITY ||
+      metadata.resourceIntegrity !== BACKUP_RESOURCE_INTEGRITY)
+  )
+    throw new Error('备份数据库快照摘要格式不相容');
   /**
    * 旧备份仅含原生根目录，不按文件名推断终端备份。
    * EN: Legacy backups have only the native root. Never infer a terminal backup from its filename.
@@ -384,8 +446,12 @@ export function backupSurfaces(source: string): Partial<Record<Surface, SurfaceB
       !Array.isArray(entry.includes) ||
       !entry.includes.includes('state.db') ||
       !entry.includes.includes('objects') ||
-      ((metadata.resourceIntegrity !== undefined || entry.resourcesSha256 !== undefined) &&
-        (typeof entry.resourcesSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.resourcesSha256))) ||
+      ((metadata.resourceIntegrity !== undefined ||
+        entry.resourcesSha256 !== undefined ||
+        entry.snapshotSha256 !== undefined) &&
+        !validDigest(entry.resourcesSha256)) ||
+      ((metadata.snapshotIntegrity !== undefined || entry.snapshotSha256 !== undefined) &&
+        !validDigest(entry.snapshotSha256)) ||
       (metadata.surface !== 'all' && name !== metadata.surface)
     )
       throw new Error('备份入口元数据不一致');
@@ -411,7 +477,7 @@ export function removeStage(stage: string, directory: string) {
 }
 
 type InstallJournal = {
-  version: 1;
+  version: 1 | 2;
   phase: 'installing' | 'committed';
   stage: string;
   archive: string;
@@ -419,14 +485,29 @@ type InstallJournal = {
   originals: Record<string, boolean>;
 };
 const journalName = '.maintenance-install.json';
+
+export function discardPreparedStage(stage: string, directory: string) {
+  if (!lstatSync(path.join(directory, journalName), { throwIfNoEntry: false }) && existsSync(stage))
+    removeStage(stage, directory);
+}
+
+function hasInstallItem(directory: string, name: string) {
+  const file = path.join(directory, name);
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return false;
+  if (name === 'objects' || name === 'logs' ? !stat.isDirectory() : !stat.isFile())
+    throw new Error('安装数据项包含链接或文件类型不符：' + file);
+  return true;
+}
 /**
  * 先以私有权限写入并刷新临时日志，再重命名发布完整安装日志；失败保留错误供恢复流程处理。
  * EN: Writes and flushes a private temporary journal before renaming it into place, propagating failures for recovery handling.
  */
 function saveJournal(directory: string, journal: InstallJournal) {
   const target = path.join(directory, journalName);
-  writeFileSync(target + '.tmp', stable(journal), { mode: 0o600, flush: true });
-  renameSync(target + '.tmp', target);
+  const temporary = path.join(directory, journal.stage, 'install-journal.tmp');
+  writeFileSync(temporary, stable(journal), { flag: 'wx', mode: 0o600, flush: true });
+  renameSync(temporary, target);
 }
 
 /**
@@ -461,13 +542,13 @@ export function acquireSurfaceLocks(directory: string) {
  */
 export function recoverPreparedInstall(directory: string) {
   const filename = path.join(directory, journalName);
-  if (!existsSync(filename)) return;
-  const stat = lstatSync(filename);
+  const stat = lstatSync(filename, { throwIfNoEntry: false });
+  if (!stat) return;
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 16384)
     throw new Error('维护恢复记录无效；请保留数据并手动核验');
   const journal = JSON.parse(readFileSync(filename, 'utf8')) as InstallJournal;
   if (
-    journal.version !== 1 ||
+    (journal.version !== 1 && journal.version !== 2) ||
     !['installing', 'committed'].includes(journal.phase) ||
     !/^\.maintenance-[a-zA-Z0-9_-]+$/.test(journal.stage) ||
     journal.archive !== 'before-restore-' + journal.stage ||
@@ -483,12 +564,24 @@ export function recoverPreparedInstall(directory: string) {
   const archive = path.join(directory, 'backups', journal.archive);
   assertDirectory(path.join(directory, 'backups'));
   assertDirectory(archive);
+  const tracked = journal.version === 1 ? v1InstallFiles : fileNames;
   for (const surface of journal.surfaces) {
     assertSurfacePath(directory, surface);
     assertSurfacePath(archive, surface);
-    for (const name of fileNames)
-      if (typeof journal.originals[surface + '/' + name] !== 'boolean')
-        throw new Error('维护恢复原始清单不完整');
+    const live = surfaceDirectory(directory, surface),
+      saved = surfaceDirectory(archive, surface);
+    // v1 没有归档回滚日志。回滚时留给原数据库；提交后仍有日志则无法确认归属。
+    // EN: v1 left rollback journals beside the original DB. Never replay an unowned journal on a committed replacement.
+    if (hasInstallItem(live, 'state.db-journal') && journal.phase === 'committed')
+      throw new Error('已提交安装仍有来源不明的 SQLite 回滚日志，请保留数据目录并核验');
+    for (const name of tracked) {
+      const existed = journal.originals[surface + '/' + name];
+      if (typeof existed !== 'boolean') throw new Error('维护恢复原始清单不完整');
+      const archived = hasInstallItem(saved, name),
+        present = hasInstallItem(live, name);
+      if (journal.phase === 'installing' && ((archived && !existed) || (existed && !archived && !present)))
+        throw new Error('维护恢复原件与清单不一致：' + name);
+    }
   }
   /**
    * 安装未提交时用归档回滚；已提交时只清理日志和暂存目录。
@@ -496,13 +589,10 @@ export function recoverPreparedInstall(directory: string) {
    */
   if (journal.phase === 'installing') {
     for (const surface of journal.surfaces) {
-      for (const name of fileNames) {
+      for (const name of tracked) {
         const destination = path.join(surfaceDirectory(directory, surface), name);
         const original = path.join(surfaceDirectory(archive, surface), name);
-        if (existsSync(destination) && lstatSync(destination).isSymbolicLink())
-          throw new Error('维护恢复目标不能是链接');
-        if (existsSync(original)) {
-          if (lstatSync(original).isSymbolicLink()) throw new Error('维护恢复原件不能是链接');
+        if (hasInstallItem(surfaceDirectory(archive, surface), name)) {
           rmSync(destination, { recursive: true, force: true });
           renameSync(original, destination);
         } else if (!journal.originals[surface + '/' + name])
@@ -510,9 +600,13 @@ export function recoverPreparedInstall(directory: string) {
       }
     }
   }
-  rmSync(filename);
   const stage = path.join(directory, journal.stage);
-  if (existsSync(stage)) removeStage(stage, directory);
+  if (lstatSync(stage, { throwIfNoEntry: false })) {
+    assertDirectory(stage);
+    removeStage(stage, directory);
+  }
+  rmSync(filename);
+  return journal.phase;
 }
 
 /**
@@ -522,23 +616,29 @@ export function recoverPreparedInstall(directory: string) {
 export function installPrepared(directory: string, stage: string, surfaces: Surface[]) {
   if (path.dirname(stage) !== directory || !/^\.maintenance-[a-zA-Z0-9_-]+$/.test(path.basename(stage)))
     throw new Error('维护安装暂存路径越界');
-  if (existsSync(path.join(directory, journalName))) throw new Error('有尚未恢复的维护操作');
+  if (lstatSync(path.join(directory, journalName), { throwIfNoEntry: false }))
+    throw new Error('有尚未恢复的维护操作');
+  assertDirectory(stage);
   const backupsDirectory = path.join(directory, 'backups');
-  if (existsSync(backupsDirectory)) assertDirectory(backupsDirectory);
   const archive = path.join(backupsDirectory, 'before-restore-' + path.basename(stage));
   const originals: Record<string, boolean> = {};
+  const preparedLogs = new Set<Surface>();
   for (const surface of surfaces) {
     assertSurfacePath(directory, surface);
+    assertSurfacePath(stage, surface);
+    const prepared = surfaceDirectory(stage, surface);
+    checkDatabaseFiles(path.join(prepared, 'state.db'), true);
+    assertDirectory(path.join(prepared, 'objects'));
+    if (hasInstallItem(prepared, 'logs')) preparedLogs.add(surface);
     for (const name of fileNames) {
-      const file = path.join(surfaceDirectory(directory, surface), name);
-      originals[surface + '/' + name] = existsSync(file);
-      if (existsSync(file) && lstatSync(file).isSymbolicLink())
-        throw new Error('当前数据不能是链接：' + file);
+      originals[surface + '/' + name] = hasInstallItem(surfaceDirectory(directory, surface), name);
     }
   }
-  mkdirSync(archive, { recursive: true });
+  mkdirSync(backupsDirectory, { recursive: true });
+  assertDirectory(backupsDirectory);
+  mkdirSync(archive);
   const journal: InstallJournal = {
-    version: 1,
+    version: 2,
     phase: 'installing',
     stage: path.basename(stage),
     archive: path.basename(archive),
@@ -563,9 +663,8 @@ export function installPrepared(directory: string, stage: string, surfaces: Surf
     for (const surface of surfaces) {
       const prepared = surfaceDirectory(stage, surface);
       const destination = surfaceDirectory(directory, surface);
-      for (const name of ['state.db', 'objects', 'logs'])
-        if (existsSync(path.join(prepared, name)))
-          renameSync(path.join(prepared, name), path.join(destination, name));
+      const names = preparedLogs.has(surface) ? ['state.db', 'objects', 'logs'] : ['state.db', 'objects'];
+      for (const name of names) renameSync(path.join(prepared, name), path.join(destination, name));
     }
     writeFileSync(path.join(archive, 'archive.json'), stable({ createdAt: now(), surfaces }), {
       flush: true,
@@ -575,9 +674,11 @@ export function installPrepared(directory: string, stage: string, surfaces: Surf
     return archive;
   } catch (error) {
     try {
-      recoverPreparedInstall(directory);
+      if (recoverPreparedInstall(directory) === 'committed') return archive;
     } catch (rollbackError) {
-      throw new Error('恢复及回滚失败；下次启动将重试，原数据保留于 ' + archive, { cause: rollbackError });
+      throw new Error('维护恢复尚未收尾；下次启动将重试，请保留原件归档 ' + archive, {
+        cause: rollbackError,
+      });
     }
     throw error;
   }

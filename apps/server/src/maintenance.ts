@@ -20,6 +20,7 @@ import { z } from 'zod';
 import { TerminalMaintenancePlan } from '../../../packages/contracts/src/terminal-maintenance.js';
 import {
   existsSync,
+  mkdirSync,
   readFileSync,
   writeFileSync,
   mkdtempSync,
@@ -35,14 +36,16 @@ import {
   type SurfaceBackup,
   type BackupMetadata,
   BACKUP_RESOURCE_INTEGRITY,
+  BACKUP_SNAPSHOT_INTEGRITY,
   assertSurfacePath,
   surfaceDirectory,
   assertDirectory,
   canonicalDestination,
   isWithin,
   prepareSurface,
-  copyDirectory,
+  copyBoundSurface,
   removeStage,
+  discardPreparedStage,
   backupSurfaces,
   installPrepared,
   acquireSurfaceLocks,
@@ -454,6 +457,7 @@ if (action === 'objects-audit') {
           appVersion: VERSION,
           backupFormatVersion: 1,
           resourceIntegrity: BACKUP_RESOURCE_INTEGRITY,
+          snapshotIntegrity: BACKUP_SNAPSHOT_INTEGRITY,
           schemaVersion: primary.schemaVersion,
           createdAt: now(),
           includes: primary.includes,
@@ -468,7 +472,14 @@ if (action === 'objects-audit') {
          * 最后发布元数据，使未完成副本不能成为有效恢复来源。
          * EN: Publish metadata last so incomplete copies are never valid restore sources.
          */
-        copyDirectory(stage, target);
+        mkdirSync(target, { recursive: true });
+        assertDirectory(target);
+        if (readdirSync(target).length) throw new Error('备份目标不是空目录');
+        for (const surface of surfaces) {
+          const entry = entries[surface]!;
+          if (entry.path !== '.') assertSurfacePath(target, surface);
+          copyBoundSurface(path.join(stage, entry.path), path.join(target, entry.path), entry);
+        }
         writeFileSync(path.join(target, 'backup.json'), stable(metadata), {
           flag: 'wx',
           mode: 0o600,
@@ -499,7 +510,7 @@ if (action === 'objects-audit') {
         const archive = installPrepared(directory, stage, surfaces);
         console.log('恢复完成（' + surfaces.join('、') + '）；替换前数据保留：' + archive);
       } finally {
-        removeStage(stage, directory);
+        discardPreparedStage(stage, directory);
       }
     } else throw new Error('未知维护操作');
   } finally {

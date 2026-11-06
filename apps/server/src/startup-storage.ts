@@ -13,13 +13,14 @@ import {
   type SurfaceBackup,
   type BackupMetadata,
   BACKUP_RESOURCE_INTEGRITY,
+  BACKUP_SNAPSHOT_INTEGRITY,
   acquireSurfaceLocks,
   assertDirectory,
   assertSurfacePath,
   backupSurfaces,
   surfaceDirectory,
   prepareSurface,
-  removeStage,
+  discardPreparedStage,
   installPrepared,
   recoverPreparedInstall,
 } from './maintenance-storage.js';
@@ -82,6 +83,7 @@ export async function prepareStartupUpgrade(directory: string, surfaces: Surface
       appVersion: VERSION,
       backupFormatVersion: 1,
       resourceIntegrity: BACKUP_RESOURCE_INTEGRITY,
+      snapshotIntegrity: BACKUP_SNAPSHOT_INTEGRITY,
       schemaVersion: primary.schemaVersion,
       createdAt: now(),
       includes: primary.includes,
@@ -117,8 +119,7 @@ export async function prepareStartupUpgrade(directory: string, surfaces: Surface
      * 回滚失败时必须保留准备文件以便恢复。
      * EN: A failed rollback must retain its prepared files for recovery.
      */
-    if (!existsSync(path.join(directory, '.maintenance-install.json')) && existsSync(stage))
-      removeStage(stage, directory);
+    discardPreparedStage(stage, directory);
   }
 }
 
