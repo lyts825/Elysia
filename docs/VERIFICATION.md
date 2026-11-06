@@ -1,10 +1,21 @@
 # 验收包与本地交付
 
-v1.26.7 提供存储专项验收包，覆盖对象读写、备份恢复及服务目录独占。完整发行验收和 Windows 便携包仍待制作。当前版本的验证结果见 [项目状态与验收](EXECUTION.md)。
+v1.26.8 提供构建专项验收包，覆盖启动缓存和验收报告。完整发行验收和 Windows 便携包仍待制作。当前版本的验证结果见 [项目状态与验收](EXECUTION.md)。
+
+## 复验 v1.26.8 构建修复
+
+本机材料为 `.local-qa/build-acceptance-v1.26.8` 目录及同名 ZIP。换机时，将 ZIP 解压到同名目录，在 v1.26.8 源码根目录安装锁定依赖后运行以下命令。使用 Windows x64、Node.js 24.15.0 和一个新的报告目录。
+
+```powershell
+pnpm verify:local --bundle .local-qa/build-acceptance-v1.26.8 --output .local-qa/build-recheck-v1.26.8
+pnpm verify:check --bundle .local-qa/build-acceptance-v1.26.8 --report .local-qa/build-recheck-v1.26.8/verification.json
+```
+
+包内有 11 组构建检查和 2 组验收工具检查。用例包括真实编译、并发启动、缓存成品损坏，以及源码变化后拒绝旧报告。工作区配置、应用模块配置、分发许可证和 Windows 启动脚本均计入源码摘要。
 
 ## 复验 v1.26.7 存储修复
 
-本机已准备 `.local-qa/storage-acceptance-v1.26.7` 目录及同名 ZIP。换机时，将 ZIP 解压到同名目录，再运行下列命令。报告须写入新目录。验收包使用 Windows x64、Node.js 24.15.0 和当前源码的锁定依赖。
+历史包 `.local-qa/storage-acceptance-v1.26.7` 及同名 ZIP 对应标签 `v1.26.7`。复验该版本时，将 ZIP 解压到同名目录，在 v1.26.7 源码根目录运行下列命令。报告须写入新目录。验收包使用 Windows x64、Node.js 24.15.0 和该版本的锁定依赖。
 
 ```powershell
 pnpm verify:local --bundle .local-qa/storage-acceptance-v1.26.7 --output .local-qa/storage-recheck-v1.26.7

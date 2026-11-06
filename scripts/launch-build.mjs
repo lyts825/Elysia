@@ -7,9 +7,21 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync, renameSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  realpathSync,
+  readFileSync,
+  mkdirSync,
+  writeFileSync,
+  renameSync,
+  rmSync,
+} from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import tree from './build-tree.cjs';
+import cache from './launch-cache.cjs';
+import fileHash from '../apps/desktop/file-hash.cjs';
 
 /**
  * 优先使用当前 Node 自带的 Corepack；失败时向启动流程传递明确错误。
@@ -67,44 +79,42 @@ function packageCommand(root, packageName, binary, args) {
  * with this build.
  */
 export function captureBuildInputs(root) {
-  const fingerprint = createHash('sha256');
+  const fingerprint = createHash('sha256').update('elysia-build-inputs-v2\n');
   const resources = new Map();
-  /**
-   * 按稳定顺序递归收集构建输入，拒绝内置资源链接并跳过依赖与构建输出目录。
-   * EN: Collect build inputs recursively in stable order, rejecting links for built-in resources and skipping dependencies/build outputs.
-   */
-  function add(relative) {
-    for (const entry of readdirSync(path.join(root, relative), { withFileTypes: true }).sort((a, b) =>
-      a.name.localeCompare(b.name),
-    )) {
-      const builtin = /^(prompts|skills)(?:[\\/]|$)/.test(relative);
-      if (entry.isSymbolicLink()) {
-        if (builtin) throw new Error('内置运行资源不能使用链接：' + path.join(relative, entry.name));
-        continue;
-      }
-      if (['dist', 'node_modules'].includes(entry.name)) continue;
-      const child = path.join(relative, entry.name);
-      if (entry.isDirectory()) add(child);
-      else {
-        const bytes = readFileSync(path.join(root, child));
-        fingerprint.update(child).update(bytes);
-        if (builtin) resources.set(child.replaceAll('\\', '/'), bytes);
-      }
-    }
-  }
-  for (const directory of [
-    'apps/server/src',
-    'apps/web',
-    'apps/desktop',
+  const roots = [
+    'apps',
+    'assets',
     'packages',
     'prompts',
-    'skills',
-    'assets/brand',
     'scripts',
+    'skills',
+    'package.json',
+    'pnpm-lock.yaml',
+    'tsconfig.server.json',
+  ];
+  for (const name of [
+    'pnpm-workspace.yaml',
+    '.npmrc',
+    '.pnpmfile.cjs',
+    'tsconfig.json',
+    'Start-Elysia.cmd',
+    'Start-Elysia.vbs',
   ])
-    add(directory);
-  for (const name of ['package.json', 'pnpm-lock.yaml', 'tsconfig.server.json'])
-    fingerprint.update(readFileSync(path.join(root, name)));
+    if (lstatSync(path.join(root, name), { throwIfNoEntry: false })) roots.push(name);
+  const generated = (name) =>
+    /^(?:apps|packages)\/[^/]+\/node_modules$/.test(name) ||
+    /^(?:apps\/(?:server|web)|packages\/[^/]+)\/dist$/.test(name);
+  for (const { relative, filename, stat } of tree.treeEntries(root, roots, generated)) {
+    let hash = null;
+    if (stat.isFile()) {
+      if (/^(prompts|skills)\//.test(relative)) {
+        const bytes = readFileSync(filename);
+        resources.set(relative, bytes);
+        hash = createHash('sha256').update(bytes).digest('hex');
+      } else hash = fileHash.sha256File(filename);
+    }
+    tree.record(fingerprint, relative, hash);
+  }
   return { digest: fingerprint.digest('hex'), resources };
 }
 
@@ -118,62 +128,59 @@ export function captureBuildInputs(root) {
  * runners.
  */
 export function buildLaunch(root, mark = () => {}, commands = { pnpm, packageCommand }) {
-  if (
-    !existsSync(path.join(root, 'node_modules/.pnpm/lock.yaml')) ||
-    readFileSync(path.join(root, 'node_modules/.pnpm/lock.yaml'), 'utf8') !==
-      readFileSync(path.join(root, 'pnpm-lock.yaml'), 'utf8')
-  )
+  root = realpathSync(root);
+  const installedLock = path.join(root, 'node_modules/.pnpm/lock.yaml');
+  const dependenciesMatch = () =>
+    existsSync(installedLock) &&
+    readFileSync(installedLock).equals(readFileSync(path.join(root, 'pnpm-lock.yaml')));
+  if (!dependenciesMatch()) {
     commands.pnpm(root, 'install --frozen-lockfile');
+    if (!dependenciesMatch()) throw new Error('安装后本地依赖仍与锁文件不一致，请检查 pnpm 安装结果');
+  }
   mark('dependencies-ready');
-  const { digest, resources } = captureBuildInputs(root);
+  const { digest: sourceDigest, resources } = captureBuildInputs(root);
+  const digest = createHash('sha256')
+    .update(JSON.stringify([sourceDigest, process.version, process.platform, process.arch]))
+    .digest('hex');
   mark('fingerprint-ready');
-  const builds = path.join(root, '.elysia-runtime', 'builds'),
-    destination = path.join(builds, digest);
+  const runtime = path.join(root, '.elysia-runtime');
+  const builds = path.join(runtime, 'builds');
+  for (const directory of [runtime, builds]) {
+    mkdirSync(directory, { recursive: true });
+    const stat = lstatSync(directory);
+    if (!stat.isDirectory() || stat.isSymbolicLink())
+      throw new Error('启动缓存目录不能是链接或特殊文件：' + directory);
+  }
+  const destination = path.join(builds, digest);
   const resourceHashes = Object.fromEntries(
     [...resources].map(([name, bytes]) => [name, createHash('sha256').update(bytes).digest('hex')]),
   );
-  /**
-   * 逐条核对已捕获资源的实际摘要，防止缓存清单与发布字节不一致。
-   * EN: Verify captured-resource digests against actual bytes so cache metadata and published resources agree.
-   */
-  const resourcesMatch = (directory) =>
-    Object.entries(resourceHashes).every(
-      ([name, hash]) =>
-        createHash('sha256')
-          .update(readFileSync(path.join(directory, 'resources', name)))
-          .digest('hex') === hash,
-    );
-  /**
-   * 同时核对构建协议、输入摘要、入口和资源完整性，异常视为缓存不完整。
-   * EN: Check build protocol, input digest, entry points, and resource integrity; treat exceptions as an incomplete cache.
-   */
-  const complete = () => {
+  const unchanged = () => {
+    if (captureBuildInputs(root).digest !== sourceDigest || !dependenciesMatch())
+      throw new Error('构建期间源文件或依赖已变化，请重试启动');
+  };
+  const acceptExisting = () => {
+    if (!lstatSync(destination, { throwIfNoEntry: false })) return false;
     try {
-      const manifest = JSON.parse(readFileSync(path.join(destination, 'build.json'), 'utf8'));
-      return (
-        manifest.formatVersion === 2 &&
-        manifest.leaseProtocol === 1 &&
-        manifest.digest === digest &&
-        JSON.stringify(manifest.resources) === JSON.stringify(resourceHashes) &&
-        existsSync(path.join(destination, 'web/index.html')) &&
-        existsSync(path.join(destination, 'server/apps/server/src/index.js')) &&
-        resourcesMatch(destination)
-      );
-    } catch {
-      return false;
+      cache.readBuild(destination, digest, resourceHashes);
+      return true;
+    } catch (error) {
+      throw new Error('启动构建缓存不完整，请保留日志并核验：' + destination + '（' + error.message + '）', {
+        cause: error,
+      });
     }
   };
   let mode = 'cached';
-  if (!complete()) {
-    if (existsSync(destination)) throw new Error('启动构建缓存不完整，请保留日志并核验：' + destination);
+  if (acceptExisting()) unchanged();
+  else {
     mode = 'rebuilt';
-    mkdirSync(builds, { recursive: true });
     const stage = path.join(builds, '.building-' + randomUUID());
     mkdirSync(stage);
     try {
       // 发布与本次指纹完全相同的资源字节，即使之后工作区内容发生变化。
       // EN: Publish the exact resource bytes included in this fingerprint, even if the checkout changes
       // afterwards.
+      mkdirSync(path.join(stage, 'resources'));
       for (const [name, bytes] of resources) {
         const target = path.join(stage, 'resources', name);
         mkdirSync(path.dirname(target), { recursive: true });
@@ -192,35 +199,31 @@ export function buildLaunch(root, mark = () => {}, commands = { pnpm, packageCom
         '--outDir',
         path.join(stage, 'web'),
       ]);
-      if (
-        !existsSync(path.join(stage, 'web/index.html')) ||
-        !existsSync(path.join(stage, 'server/apps/server/src/index.js'))
-      )
-        throw new Error('启动构建缺少服务或页面入口');
-      if (captureBuildInputs(root).digest !== digest)
-        throw new Error('构建期间源文件已变化，未发布此次构建，请重试启动');
-      if (!resourcesMatch(stage)) throw new Error('构建资源校验失败，未发布此次构建，请重试启动');
       writeFileSync(
         path.join(stage, 'build.json'),
         JSON.stringify({
-          formatVersion: 2,
+          formatVersion: 3,
           leaseProtocol: 1,
           digest,
           createdAt: new Date().toISOString(),
           resources: resourceHashes,
+          outputDigest: tree.outputDigest(stage, resourceHashes),
         }),
+        { flag: 'wx' },
       );
+      cache.readBuild(stage, digest, resourceHashes);
+      unchanged();
       for (let attempt = 0; ; attempt++) {
+        if (acceptExisting()) break;
         try {
           renameSync(stage, destination);
           break;
         } catch (error) {
-          if (complete()) break;
+          if (acceptExisting()) break;
           // Windows扫描程序可能短暂占用新文件，因此有限重试重命名，但绝不替换已有构建。
           // EN: Windows scanners may briefly hold new files, so retry rename within bounds without ever
           // replacing an existing build.
-          if (existsSync(destination) || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= 5)
-            throw error;
+          if (!['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= 5) throw error;
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 * 2 ** attempt);
         }
       }
@@ -228,7 +231,8 @@ export function buildLaunch(root, mark = () => {}, commands = { pnpm, packageCom
       // 只清理本次尚未发布的临时stage，已发布构建可能仍被窗口使用。
       // EN: Only this invocation unpublished stage is disposable; published builds may still serve live
       // windows.
-      if (existsSync(stage)) rmSync(stage, { recursive: true, force: true });
+      if (existsSync(stage) && realpathSync(stage) === stage && path.dirname(stage) === builds)
+        rmSync(stage, { recursive: true, force: true });
     }
   }
   mark('build-ready');

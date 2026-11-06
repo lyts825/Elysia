@@ -79,6 +79,7 @@ walk(path.join(root, 'apps/desktop'), (filename) =>
 );
 for (const filename of [
   'scripts/launch-cache.cjs',
+  'scripts/build-tree.cjs',
   'assets/brand/app-icon.ico',
   'assets/brand/app-icon.png',
   'apps/web/src/Startup.css',

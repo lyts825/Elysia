@@ -8,6 +8,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { outputDigest } = require('./build-tree.cjs');
 
 /**
  * 仅接受真实目录；create 只创建当前一级，不能把链接或特殊文件当作缓存容器。
@@ -149,6 +150,52 @@ function readJson(file, limit = 64 * 1024) {
     throw new Error('缓存元数据不可核验');
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
+
+/**
+ * 启动时还须核对当前源码的资源清单。旧清单只供只读盘点。
+ * EN: Match source resources when launching. Legacy manifests are for inventory only.
+ */
+function readBuild(target, name, expectedResources) {
+  directory(target);
+  const manifest = readJson(path.join(target, 'build.json'), 1024 * 1024);
+  if (
+    !/^[a-f0-9]{64}$/.test(name) ||
+    manifest.digest !== name ||
+    manifest.leaseProtocol !== 1 ||
+    !Number.isFinite(Date.parse(manifest.createdAt))
+  )
+    throw new Error('构建清单无效');
+  if (manifest.formatVersion === 3) {
+    if (
+      expectedResources &&
+      (!manifest.resources ||
+        Object.keys(manifest.resources).length !== Object.keys(expectedResources).length ||
+        Object.entries(expectedResources).some(([key, value]) => manifest.resources[key] !== value))
+    )
+      throw new Error('缓存资源清单与源码不一致');
+    if (outputDigest(target, manifest.resources) !== manifest.outputDigest)
+      throw new Error('缓存成品与发布时的摘要不一致');
+  } else if (manifest.formatVersion === 2 && !expectedResources) {
+    for (const required of ['web/index.html', 'server/apps/server/src/index.js']) {
+      const stat = fs.lstatSync(path.join(target, required));
+      if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('incomplete');
+    }
+    directory(path.join(target, 'resources'));
+    if (!manifest.resources || typeof manifest.resources !== 'object' || Array.isArray(manifest.resources))
+      throw new Error('unknown resources');
+    for (const [resource, digest] of Object.entries(manifest.resources)) {
+      if (
+        !/^(prompts|skills)\/[a-zA-Z0-9_./-]+$/.test(resource) ||
+        resource.split('/').includes('..') ||
+        !/^[a-f0-9]{64}$/.test(digest)
+      )
+        throw new Error('unknown resource');
+      const stat = fs.lstatSync(path.join(target, 'resources', resource));
+      if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('incomplete resource');
+    }
+  } else throw new Error('构建清单格式不受支持');
+  return manifest;
+}
 /**
  * 只在租约格式可核验、进程已退出且登记正常关闭时返回 closed。
  * EN: Return closed only for verifiable leases with exited processes and an explicit normal-close
@@ -213,37 +260,7 @@ function inspectBuildCache(root, keep = 2) {
         recommendation: 'retain',
       };
       try {
-        directory(target);
-        const manifest = readJson(path.join(target, 'build.json'));
-        if (
-          !/^[a-f0-9]{64}$/.test(name) ||
-          manifest.digest !== name ||
-          manifest.formatVersion !== 2 ||
-          manifest.leaseProtocol !== 1 ||
-          !Number.isFinite(Date.parse(manifest.createdAt))
-        )
-          throw new Error('legacy');
-        for (const required of ['web/index.html', 'server/apps/server/src/index.js']) {
-          const stat = fs.lstatSync(path.join(target, required));
-          if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('incomplete');
-        }
-        directory(path.join(target, 'resources'));
-        if (
-          !manifest.resources ||
-          typeof manifest.resources !== 'object' ||
-          Array.isArray(manifest.resources)
-        )
-          throw new Error('unknown resources');
-        for (const [resource, digest] of Object.entries(manifest.resources)) {
-          if (
-            !/^(prompts|skills)\/[a-zA-Z0-9_./-]+$/.test(resource) ||
-            resource.split('/').includes('..') ||
-            !/^[a-f0-9]{64}$/.test(digest)
-          )
-            throw new Error('unknown resource');
-          const stat = fs.lstatSync(path.join(target, 'resources', resource));
-          if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('incomplete resource');
-        }
+        const manifest = readBuild(target, name);
         entry.createdAt = manifest.createdAt;
         entry.lease = leaseState(path.join(runtime, 'build-leases'), name);
       } catch {
@@ -284,4 +301,4 @@ function inspectBuildCache(root, keep = 2) {
     entries,
   };
 }
-module.exports = { createBuildLease, inspectBuildCache };
+module.exports = { createBuildLease, inspectBuildCache, readBuild };

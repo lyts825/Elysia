@@ -1,6 +1,6 @@
 # 使用指南
 
-适用源码版本：v1.26.7。命令在项目根目录执行。首次阅读可先看 [项目首页](../README.md)，版本变化见 [更新记录](../CHANGELOG.md)。
+本文适用于 v1.26.8，命令在项目根目录执行。首次阅读可先看 [项目首页](../README.md)，版本变化见 [更新记录](../CHANGELOG.md)。
 
 - [启动](#启动)
 - [项目与交付](#项目与交付)
@@ -376,6 +376,8 @@ pnpm objects:audit .local-qa\objects-audit.jsonl --plan .local-qa\objects-plan.j
 
 ### 启动缓存
 
+从 v1.26.8 起，启动器首次启动会按当前源码和 Node 运行环境建立新缓存。再次启动时，会核对服务端、网页和内置资源的文件名与内容。遇到“启动构建缓存不完整”，请保留日志和报错中的目录，关闭使用该构建的所有窗口及服务。将报错指明的单个构建目录移出缓存后，重新启动即可生成新副本。
+
 启动缓存可在应用运行时只读盘点与预览保留范围：
 
 ```powershell
@@ -407,7 +409,7 @@ pnpm build
 pnpm verify:local --bundle C:/delivery/acceptance-current --output .local-qa/release-check
 ```
 
-`verify:local` 导入独立验收包，再执行类型检查、生产构建和包内用例。v1.26.7 的存储专项包包含 47 组检查。示例路径需替换为实际包目录。使用该入口时，前两条命令已包含在验收中。新检出目录的导入步骤见 [验收包与本地交付](VERIFICATION.md)。无参数入口仍读取 `.local-tests/verify.ts`。
+`verify:local` 导入独立验收包，再执行类型检查、生产构建和包内用例。v1.26.8 的构建专项包覆盖缓存和验收工具。示例路径需替换为实际包目录。使用该入口时，前两条命令已包含在验收中。新检出目录的导入步骤见 [验收包与本地交付](VERIFICATION.md)。无参数入口仍读取 `.local-tests/verify.ts`。
 
 ## 数据格式与升级
 
