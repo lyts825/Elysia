@@ -7,6 +7,7 @@
  */
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { AppError } from '../../contracts/src/index.js';
 /**
  * 仅传递启动程序和定位用户目录所需的环境变量，不继承其他变量。
@@ -110,17 +111,20 @@ export class Processes {
         bytes = 0,
         truncated = false,
         timedOut = false;
+      const stdoutDecoder = new StringDecoder('utf8'),
+        stderrDecoder = new StringDecoder('utf8');
       if (child.pid) this.children.set(child.pid, { taskId, child });
       /**
-       * 按两个输出流的共享预算截取原始字节，再分别累积解码文本。
-       * EN: Retain raw bytes under the shared stdout/stderr budget and accumulate decoded text by stream.
+       * 按共享预算截取原始字节，各流独立保留未完成的 UTF-8 字符，避免数据块边界损坏文本。
+       * EN: Retain raw bytes under the shared budget and preserve incomplete UTF-8 characters separately for each stream across chunk boundaries.
        */
       const record = (target: 'stdout' | 'stderr', data: Buffer) => {
         // 两个输出流共用上限，以实际到达顺序分配剩余字节。
         // EN: Both streams share one budget, allocating remaining bytes in actual arrival order.
         const remaining = Math.max(0, outputLimit - bytes);
         bytes += data.length;
-        const chunk = data.subarray(0, remaining).toString('utf8');
+        const decoder = target === 'stdout' ? stdoutDecoder : stderrDecoder;
+        const chunk = decoder.write(data.subarray(0, remaining));
         if (target === 'stdout') stdout += chunk;
         else stderr += chunk;
         if (bytes > outputLimit) truncated = true;
@@ -156,6 +160,10 @@ export class Processes {
         reject(new AppError('PROCESS_START', error.message));
       });
       child.on('close', (exitCode) => {
+        // 流关闭后结算尾部；超限或中断留下的不完整编码仍按 UTF-8 替换字符呈现。
+        // EN: Flush trailing bytes after closure, retaining UTF-8 replacement semantics for incomplete output after limits or interruption.
+        stdout += stdoutDecoder.end();
+        stderr += stderrDecoder.end();
         cleanup();
         resolve({ exitCode, stdout, stderr, truncated, timedOut });
       });

@@ -79,7 +79,7 @@ export function SessionSidebar({
   setValue: (key: string, value: string | boolean) => void;
   selectProject: (id: string) => void;
   selectRun: (run: RunListItem) => void;
-  create: (projectId: string, objective?: string) => void;
+  create: (projectId: string, loadObjective?: () => Promise<Run>) => void;
   files: (project: Project) => void;
   manage: (tab: string) => void;
   update: (
@@ -336,9 +336,10 @@ export function SessionSidebar({
    * 列表目标可能被截断；复制目标或据此新建前先读取完整运行头信息。
    * EN: List targets may be truncated; read complete run header before copying or deriving a new task.
    */
+  const readFullObjective = (run: RunListItem) => api<Run>(`/runs/${run.id}/header`);
   async function fullObjective(run: RunListItem, action: (run: Run) => void | Promise<void>) {
     try {
-      const full = await api<Run>(`/runs/${run.id}/header`);
+      const full = await readFullObjective(run);
       await action(full);
     } catch (issue) {
       setClipboardError(issue instanceof Error ? issue.message : '无法读取完整目标，请重试。');
@@ -381,10 +382,10 @@ export function SessionSidebar({
           label: '以此目标新建',
           icon: 'plus',
           /**
-           * 先读取完整目标再创建同项目的新会话，避免从列表截断摘要复制任务意图。
-           * EN: Load the full objective before creating another run in the same project, avoiding truncated list projections.
+           * 点击时交由父级建立新建意图，再读取完整目标；等待期间的新导航和输入可使旧结果失效。
+           * EN: Let the parent acquire creation intent before reading the full objective, so later navigation and typing retire stale results.
            */
-          action: () => void fullObjective(run, (full) => create(full.projectId || '', full.objective)),
+          action: () => create(run.projectId || '', () => readFullObjective(run)),
         },
         { label: '复制名称', icon: 'copy', /** 复制当前会话标题或其目标回退文本，复用统一剪贴板错误处理。 EN: Copy the run title or objective fallback using the shared clipboard error handling. */ action: () => void copy(title(target)) },
         {

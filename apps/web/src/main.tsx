@@ -546,11 +546,21 @@ function App({
     typeof cacheState.entries[draftKey]?.value === 'string'
       ? (cacheState.entries[draftKey].value as string)
       : '';
+  /** 实际输入和入口退出使派生新建失效；普通重渲染不改变代次。
+   * EN: Typing and surface exit retire derived creation; ordinary rerenders keep the generation. */
+  const draftChanges = useRef(0);
+  React.useLayoutEffect(
+    () => () => {
+      draftChanges.current++;
+    },
+    [],
+  );
   /**
    * 首次编辑即固定当前导航，避免异步恢复的上次选择覆盖用户正在输入的新草稿。
    * EN: First editing fixes current navigation so late restored selection cannot replace a new draft.
    */
   const setDraft = (value: string) => {
+    if (cache.get(draftKey) !== value) draftChanges.current++;
     if (!navigationInitialized.current) {
       navigationInitialized.current = true;
       savedNavigation.current = undefined;
@@ -2523,13 +2533,17 @@ function App({
    * 根据项目归属选择空间并清空会话标识，经过统一离开保护后清理旧详情，再调用后续动作。
    * EN: Select the project ownership space and clear run selection through shared leave protection, then reset prior details and run the continuation.
    */
-  const selectProject = (id: string, after?: () => void, bypass = false) => {
+  const selectProject = (
+    id: string,
+    after?: () => void,
+    options: { intent?: number; bypass?: boolean } = {},
+  ) => {
     const owner = projects.find((p) => p.id === id);
     return navigate(
       { spaceId: owner?.spaceId || navigation.current.spaceId, projectId: id, runId: '' },
       true,
       {
-        bypass,
+        ...options,
         label: owner ? `项目「${owner.name}」` : '新建独立对话',
         /**
          * 项目切换成功后清除旧详情及预览，再执行调用方动作，避免在导航被取消时提前清空界面。
@@ -2544,6 +2558,57 @@ function App({
     );
   };
   /**
+   * 在点击新建时固定导航意图和目标草稿。完整目标返回前的新输入、新导航或入口卸载
+   * 会使旧结果及错误失效；导航确认通过后再次核对草稿，保留等待期间已经保存的编辑。
+   * EN: Capture navigation intent and target draft on create. Typing, navigation and surface teardown retire late results/errors; recheck the draft after leave confirmation to preserve edits saved while waiting.
+   */
+  const createConversation = async (id: string, loadObjective?: () => Promise<Run>) => {
+    if (terminalSurface && !id) return;
+    setError('');
+    const intent = projectLeaveGuard.begin(),
+      epoch = navigationEpoch.current,
+      change = draftChanges.current,
+      key = newDraftKey(id),
+      value = cache.get(key),
+      ownsDraft = cache.captureKeyOwner(key, client.workbenchScope());
+    const unchanged = () =>
+      ownsDraft() && draftChanges.current === change && (!loadObjective || cache.get(key) === value);
+    const current = () =>
+      projectLeaveGuard.current(intent) && navigationEpoch.current === epoch && unchanged();
+    try {
+      const full = loadObjective ? await loadObjective() : undefined;
+      if (!current() || (full && (full.projectId || '') !== id)) return;
+      selectProject(
+        id,
+        () => {
+          if (!unchanged()) return;
+          if (full) cache.set(key, full.objective);
+          if (id && !terminalSurface) {
+            const selectedEpoch = navigationEpoch.current,
+              selectedValue = cache.get(key);
+            const selected = () =>
+              projectLeaveGuard.current(intent) &&
+              navigationEpoch.current === selectedEpoch &&
+              draftChanges.current === change &&
+              ownsDraft() &&
+              (!full || cache.get(key) === selectedValue);
+            void cache
+              .ensureKey(projectBoardKey(id))
+              .then(() => {
+                if (selected()) writeProjectBoardDraft(cache, id, (draft) => ({ ...draft, freeOpen: true }));
+              })
+              .catch((issue) => {
+                if (selected()) setError(issue instanceof Error ? issue.message : '项目草稿无法读取');
+              });
+          }
+        },
+        { intent },
+      );
+    } catch (issue) {
+      if (current()) setError(issue instanceof Error ? issue.message : '无法读取完整目标，请重试。');
+    }
+  };
+  /**
    * 管理操作完成后协调当前选择、阅读位置和关联草稿。删除运行或项目时只清理其明确
    * 所属的缓存键，其余草稿保留；最后重新读取列表并返回读取结果。
    * EN: After management reconcile selection/reading/cache. Delete only keys explicitly owned by removed run/project, preserve others, then reread lists and return result.
@@ -2554,7 +2619,7 @@ function App({
       (deleted?.kind === 'run' && deleted.id === runId) ||
       (deleted?.kind === 'project' && deleted.id === projectId)
     ) {
-      if (deleted.kind === 'project') selectProject('', undefined, true);
+      if (deleted.kind === 'project') selectProject('', undefined, { bypass: true });
       else newRun(true);
     } else if (runId) await refreshDetail();
     const refreshed = await refresh();
@@ -2861,19 +2926,7 @@ function App({
           setValue={(key, value) => cache.set(key, value)}
           selectProject={selectProject}
           selectRun={selectRun}
-          create={(id, objective) => {
-            if (terminalSurface && !id) return;
-            selectProject(id, () => {
-              if (objective !== undefined) cache.set(newDraftKey(id), objective);
-              if (id && !terminalSurface)
-                void cache
-                  .ensureKey(projectBoardKey(id))
-                  .then(() => {
-                    writeProjectBoardDraft(cache, id, (value) => ({ ...value, freeOpen: true }));
-                  })
-                  .catch((issue) => setError(issue instanceof Error ? issue.message : '项目草稿无法读取'));
-            });
-          }}
+          create={createConversation}
           files={(target) => {
             selectProject(target.id, () => setModal('project-files'));
           }}

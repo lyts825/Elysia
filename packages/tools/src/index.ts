@@ -1086,11 +1086,16 @@ export class ToolGateway {
     return this.store.tx(() => {
       task = this.store.require<Task>('tasks', task.id);
       invariant(task.status === 'RUNNING', 'STOPPED', '任务已停止');
-      // 证据读取包含异步边界，最终状态提交前重新检查任务；评分未通过时不会执行后续完成流程。
-      // EN: Evidence reads cross asynchronous boundaries. Recheck task status before terminal persistence;
-      // pending peer review prevents the completion path.
+      // 证据读取期间可能收到新要求；最终事务检查任务和收件箱，保留评审自身的门禁。
+      // EN: Requirements may arrive during evidence reads. Recheck task and inbox in the final transaction,
+      // preserving the peer-review gate before completion.
       const review = gatePeerReview(this.kernel, task, args);
       if (review) return review;
+      invariant(
+        !this.store.hasPendingInbox(task.runId),
+        'ACCEPTANCE_INBOX_PENDING',
+        '尚有未应用的用户要求，请先处理新要求再提交结果',
+      );
       this.kernel.updateTask(task, 'VERIFYING');
       const result = {
         summary: args.summary,
