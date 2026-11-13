@@ -679,7 +679,7 @@ export class PreviewService {
       resourceUrl,
       renderUrl:
         kind === 'html' && !deleted
-          ? `${this.prefix}/preview/${this.capability(runId, taskId, scope, name)}/${encodeURIComponent(path.posix.basename(name))}`
+          ? `${this.prefix}/preview/${this.capability(runId, taskId, scope, name)}/${encodeURIComponent(path.posix.basename(name))}?encoding=${resolvedEncoding || 'auto'}`
           : null,
     };
   }
@@ -691,7 +691,7 @@ export class PreviewService {
     token: string,
     input: string,
     document = false,
-    options: { range?: string; version?: string; signal?: AbortSignal } = {},
+    options: { range?: string; version?: string; encoding?: TextFileEncoding; signal?: AbortSignal } = {},
   ) {
     const capability = this.capabilities.get(token);
     invariant(
@@ -750,17 +750,23 @@ export class PreviewService {
     }
     const result = await streamFile(filename, fileMediaType(filename), {
       ...options,
+      // 手选编码属于当前主文档；独立子资源继续使用自己的 BOM 或默认编码。
+      // EN: A selected encoding belongs to the main document, not to independently encoded resources.
+      encoding: name === capability.page ? options.encoding : undefined,
       rewritePrefix: `${this.prefix}/preview/${token}/`,
+    });
+    // 路径复核等待期间流可能已失败；先接住错误，复核后继续抛给 HTTP 层。
+    // EN: Streams may fail while path validation awaits; observe errors now and propagate them afterward.
+    result.stream.once('error', () => {
+      if (capability.page) this.observe(capability, name, version, observation, false, 'unreadable');
     });
     try {
       invariant((await this.filename(task, name)) === filename, 'PREVIEW_PATH', '文件路径在读取时改变');
+      if (result.stream.errored) throw result.stream.errored;
     } catch (error) {
       result.stream.destroy();
       throw error;
     }
-    result.stream.once('error', () => {
-      if (capability.page) this.observe(capability, name, version, observation, false, 'unreadable');
-    });
     return result;
   }
 }

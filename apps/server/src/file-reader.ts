@@ -395,6 +395,7 @@ export async function streamFile(
     version?: string;
     signal?: AbortSignal;
     rewritePrefix?: string;
+    encoding?: TextFileEncoding;
     verifyHash?: string;
   } = {},
 ): Promise<FileResource> {
@@ -440,7 +441,7 @@ export async function streamFile(
       ? new ScopedResourceTransform(
           options.rewritePrefix!,
           mediaType.split(';')[0] === 'text/css',
-          resolveEncoding(prefix!).encoding,
+          resolveEncoding(prefix!, options.encoding).encoding,
         )
       : null;
     const source = opened.handle.createReadStream({
@@ -560,8 +561,8 @@ class ScopedResourceTransform extends Transform {
   private wordOverflow = false;
   private state: 'none' | 'name' | 'equals' | 'open' | 'quote' | 'slash' = 'none';
   /**
-   * 保存 URL 前缀与 HTML/CSS 模式并创建跨块解码器，状态机初始为空。
-   * EN: Stores URL prefix and HTML/CSS mode and creates a streaming decoder with an initially empty state machine.
+   * 保存 URL 前缀与 HTML/CSS 模式并严格跨块解码，拒绝用替代字符掩盖损坏或错误编码。
+   * EN: Stores URL prefix and HTML/CSS mode and strictly decodes across chunks without substituting corrupt or wrongly encoded bytes.
    */
   constructor(
     private prefix: string,
@@ -569,7 +570,7 @@ class ScopedResourceTransform extends Transform {
     encoding: ResolvedTextEncoding,
   ) {
     super();
-    this.decoder = new TextDecoder(encoding);
+    this.decoder = new TextDecoder(encoding, { fatal: true });
   }
   /**
    * 逐字符维护短属性名、引号和斜杠状态，只为 src/href/poster 或 CSS url 的根相对地址补前缀；协议相对 // 保持原样，状态跨块保留且缓存有界。
@@ -630,7 +631,7 @@ class ScopedResourceTransform extends Transform {
     try {
       callback(null, this.rewrite(this.decoder.decode(chunk, { stream: true })));
     } catch (error) {
-      callback(error as Error);
+      callback(error instanceof TypeError ? encodingError() : (error as Error));
     }
   }
   /**
@@ -641,7 +642,7 @@ class ScopedResourceTransform extends Transform {
     try {
       callback(null, this.rewrite(this.decoder.decode()) + (this.state === 'slash' ? '/' : ''));
     } catch (error) {
-      callback(error as Error);
+      callback(error instanceof TypeError ? encodingError() : (error as Error));
     }
   }
 }

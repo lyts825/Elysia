@@ -587,6 +587,10 @@ export function createServer(
       ['iframe', 'document'].includes(String(request.headers['sec-fetch-dest'] || '')),
       {
         range: request.headers.range,
+        encoding: z
+          .enum(projectTextEncodings)
+          .optional()
+          .parse((request.query as { encoding?: string }).encoding),
         version: z
           .string()
           .regex(/^[a-f0-9]{64}$/)

@@ -2,22 +2,51 @@
 
 ## 当前迭代
 
-2026-11-13，v1.26.15 → v1.26.16，基线为 `bb21adf`。内部 Git 过滤器、合并驱动、文件监控与配置式 hooks 修复已完成本地交付，通过独立完整验收 56 项和实际便携检查 6 项。另一个签名审计分支已停止，缺口见下表。沿用 schema12、最低读取版本 1.26.0，依赖与锁文件不变。
+2026-11-13，v1.26.16 → v1.26.17，基线为 `bd3be7d`，工作区起点干净。本轮修复 HTML 页面编码、迟到定位覆盖阅读操作，以及后台命令在等待子任务时漏启动三项问题。独立源码副本的 59 项完整验收已通过，Windows 程序交付进行中。数据库沿用 schema12，最低读取版本为 1.26.0。
 
 ## 范围与验收
 
 | 优先级 | 事项 | 状态 | 负责人及验收依据 |
 | --- | --- | --- | --- |
-| P1 | Git 内容过滤器、监控程序与实际命令授权 | 已完成 | 最终源码在完整包中通过 21 组，内部操作拒绝外部转换，不静默跳过。 |
-| P1 | 自定义 Git 合并驱动器的执行边界 | 已完成 | 最终源码在完整包中同次通过 21 组，包括歧义属性的冲突核验。 |
-| P1 | 终端工作区签名与实际字节变化 | 阻塞 | 自动内容检查以 possible cybersecurity risk 中断子任务；尚无错误验收证据，停止该方向复现并保留现场，未修改正式源码。 |
-| P2 | 独立完整验收与 Windows 本地交付 | 已完成 | 完整验收 56 项、实际便携检查 6 项通过；ZIP 的 4183 个文件逐项核对。 |
+| P1 | HTML 手选编码与流错误传递 | 已完成 | 服务端代理；11 组真实 HTTP 回归在完整包中通过。 |
+| P1 | 迟到定位响应与阅读操作归属 | 已完成 | 界面代理；实际组件 8 组、37 个案例在完整包中通过。 |
+| P1 | 后台命令在等待子任务时启动 | 已完成 | 运行代理；6 组在完整包中通过，暂停、取消及未知状态门禁保持。 |
+| P1 | 项目计划任务与运行恢复审视 | 已完成 | 主代理；当前服务组成下 7 组通过，未确认产品缺陷。 |
+| P2 | 独立整包验收与本地交付 | 进行中 | 59 项完整验收通过；Windows 包、实际便携运行及版本标签待交付。 |
 
-## 本轮审视证据
+上一轮终端签名字节审计因自动内容检查中止，仍无缺陷结论，不恢复或变相重试。此前被自动审批拒绝删除的目录继续保留，包括 `.local-qa/release-repro-v12616-kFZytl`；本轮不再尝试清理这些路径。
+
+## v1.26.17 审视证据
+
+HTML 源码按手选 GB18030 正常读取，但页面地址丢失编码，真实 HTTP 返回替代字符。超过首段检查范围的非法字节也会静默替换并完成响应。3 组基线证据为 `.local-qa/preview-encoding-audit-v12617-YdHEcn/result.json`。修复将主文档编码传入页面资源，并对改写流严格解码；独立 CSS 等资源保留自身编码，原始下载与 Range 保留原始字节。
+
+严格解码还暴露了流交接窗口：路径复核尚未完成时，短坏文件已发出未处理错误，原始证据为 `.local-qa/preview-handoff-before-v12617-EVIvIC/uncaught.json`。现提前观察流错误，并在路径复核后向 HTTP 层传递失败。最终 11 组、41 次真实本地 HTTP 请求通过，报告为 `.local-qa/preview-encoding-v12617-n6lLzc/result.json`。短坏资源返回 `400 FILE_ENCODING`；长坏尾部在已发出 200 后中断，未完成响应，不能把状态码单独当作读取成功。文件句柄和客户端均已关闭，外网、凭据、模型与命令执行计数为 0。
+
+真实组件中，锚点定位响应迟到会覆盖用户刚选择的下一页；切文件后旧请求虽取消，定位等待提示仍可能残留。2 组原始证据为 `.local-qa/preview-navigation-audit-v12617-hDstXs/result.json`。夹具只延迟已经完成的真实定位响应，不替换响应内容。修复将结果、错误和等待状态绑定当前定位请求，后续明确阅读操作撤销旧意图。
+
+独立复核另确认过期检查点提示会遮住新的定位结果，失败证据为 `.local-qa/preview-navigation-v12617-ztjQNL/result.json`。当前定位完成时清除旧文件提示，后续 Markdown 渲染提示仍可显示。最终 8 组、37 个真实组件案例通过，报告为 `.local-qa/preview-navigation-v12617-yyFC6s/result.json`；覆盖迟到成功及真实错误、正常与继续定位、旧检查点、任务切换和卸载。原 34 案例报告及失败现场均保留。
+
+后台命令返回已接收后，异步工作区准备可能晚于 `join_tasks`。任务进入等待子任务状态后，旧启动检查拒绝命令，作业进入未知状态并继续占用槽位。legacy 与 async 的真实执行证据分别为 `.local-qa/background-start-wait-audit-v12617-P8t259/result.json` 和 `.local-qa/background-start-wait-audit-v12617-pOKpDU/result.json`。修复仅补充任务等待原因 `children`，运行级门禁、暂停和取消规则保持。
+
+后台启动 6 组回归通过，证据为 `.local-qa/background-start-wait-v12617-YkxuTU/result.json`。legacy 与 async 的四组正向场景各启动一次真实本地命令；async 暂停和取消窗口均未启动命令，保留未知副作用核验，真实恢复动作返回 `BACKGROUND_JOB_UNSETTLED`。每组请求与结果投递均只有一次，工具调用和结果完整配对。旧夹具 `OA15vr` 把暂停后的任务等待原因误写为 `paused`，保留该失败记录，未计入通过数。
+
+项目计划任务在当前服务组成下 7 组通过，报告为 `.local-qa/project-schedules-audit-v12617-iM8Xqo/result.json`。覆盖重复时段、创建回滚、配置变化、恢复、授权和真实 HTTP 范围检查，未修改正式调度代码。历史夹具直接创建 Kernel，因缺少当前能力组合而失败；该结果记录在 `.local-qa/project-schedules-v1100-cnIuOu/audit-setup-failure.json`，不计为产品缺陷。
+
+## v1.26.17 本地验收与交付
+
+本版包含 87 份材料、55 个入口，连同类型检查和生产构建共 59 项。上一版的 80 份业务材料字节不变，门禁和规格更新，新增编码、定位和后台启动三个入口。材料核对记录为 `.local-qa/release-materials-v1.26.17.json`。
+
+验收包为 `.local-qa/acceptance-v1.26.17` 及同名 ZIP。ZIP 的 88 个文件逐项核对通过，大小 504,701 字节，SHA-256 为 `7862330c37b4b7b8f910ed0ee5e345151e489f0cdfc940f0618c705da10f46b3`；证明为 `.local-qa/acceptance-archive-v1.26.17.json`。
+
+独立源码副本首次导入材料后，59 项完整验收与 Windows 发行门禁通过，进程正常退出。报告为 `.local-qa/release-report-v1.26.17/verification.json`，源码输入摘要为 `fb3dafa071f2ffad49904f9b1eafe262b4ee8bb96716b18ec97d8969bdafe7d6`。九个相关入口的 94 组明细保存在 `.local-qa/release-specific-v1.26.17.json`，原始报告另存于 `.local-qa/release-details-v1.26.17/`，内容摘要逐项一致。
+
+临时源码副本的依赖链接已解除。本轮成功运行目录待程序验证后清理，原始失败现场及跨盘证据保留；此前被拒绝的清理未重试。Windows 便携包和本地版本标签尚未交付，未推送远端。
+
+## v1.26.16 审视证据
 
 内部 Git 在 exec=false、规划阶段，以及冻结 Docker 命令后端的任务中，仍可在宿主执行 clean/smudge/process 与 fsmonitor。真实隔离复现 5 组通过，原始报告为 `.local-qa/git-autoexec-audit-v12616-T0LJ5A/result.json`。自定义合并驱动器另有 2 组真实父子集成证据，报告为 `.local-qa/git-merge-driver-audit-v12616-QsSJE7/result.json`；显式命令后端未被调用。原文件和配置保持，外网及真实模型未调用。
 
-目录 hooks 限制不能阻止配置式 hooks，基线复现在 `.local-qa/git-config-hooks-audit-v12616-402RiE/result.json`。内部命令补充 reference-transaction、post-index-change 与 post-checkout 事件开关；升级材料保留原有四组断言，并确认显式授权 exec 仍执行原 hooks。候选检查 4 组通过，本版完整包还将验证最终源码。
+目录 hooks 限制不能阻止配置式 hooks，基线复现在 `.local-qa/git-config-hooks-audit-v12616-402RiE/result.json`。内部命令补充 reference-transaction、post-index-change 与 post-checkout 事件开关；升级材料保留原有四组断言，并确认显式授权 exec 仍执行原 hooks。候选检查及最终完整包中的 4 组均通过，最终明细见本版专项汇总。
 
 内部操作在实际工作区读取有效配置、冻结基线或当前文件属性，按转换方向拒绝外部驱动，并设置命令级后备限制；不修改配置、不静默跳过转换。条件配置对照证明源仓库判断不能代替目标工作区：所有平台统一先登记空工作区，再核对目标配置并检出基线；既有目录继续只核验。外部驱动没有独立授权入口，任务 exec 权限也不作为隐式放行依据。
 

@@ -1,6 +1,6 @@
 # 使用指南
 
-本文适用于 v1.26.16，命令在项目根目录执行。首次阅读可先看 [项目首页](../README.md)，版本变化见 [更新记录](../CHANGELOG.md)。
+本文适用于 v1.26.17，命令在项目根目录执行。首次阅读可先看 [项目首页](../README.md)，版本变化见 [更新记录](../CHANGELOG.md)。
 
 - [启动](#启动)
 - [项目与交付](#项目与交付)
@@ -17,9 +17,9 @@
 
 使用已构建的 Windows 便携包时，将整个 ZIP 解压到独立目录，双击 `Elysia.exe`。应用数据继续保存在 `%LOCALAPPDATA%/Elysia`（或显式设置的 `ELYSIA_DATA_DIR`），程序目录中不存用户会话；日志在数据目录 `logs/desktop.log`。升级前关闭旧窗口，将新版解压到新目录再启动，保留原数据与升级前自动备份，不覆盖正在运行的程序。
 
-源码维护者可在已安装锁定依赖的 Windows x64 环境运行 `pnpm package:windows`，并传入 `--verification-bundle 包目录 --verification-report 报告路径`。打包器使用本机 Node 运行时、对应版本的许可证和已安装的生产依赖。默认输出在 `.elysia-runtime/releases/`，包括程序目录、`Elysia-1.26.16-win-x64.zip` 和同名的 `.zip.sha256` 文件。命令及复验步骤见 [验收包与本地交付](VERIFICATION.md)。
+源码维护者可在已安装锁定依赖的 Windows x64 环境运行 `pnpm package:windows`，并传入 `--verification-bundle 包目录 --verification-report 报告路径`。打包器使用本机 Node 运行时、对应版本的许可证和已安装的生产依赖。默认输出在 `.elysia-runtime/releases/`，包括程序目录、`Elysia-1.26.17-win-x64.zip` 和同名的 `.zip.sha256` 文件。命令及复验步骤见 [验收包与本地交付](VERIFICATION.md)。
 
-打包中断后，保留输出目录中的 `.publish-Elysia-1.26.16-win-x64/` 收据和已有产物。使用相同的源码、运行环境、验收输入、输出路径和归档选项，重新运行原命令。遇到归属不明的同名文件时，保留原件，用 `--output` 指定另一目录。收到便携包后，完整解压并运行 `Verify-Elysia.cmd`，核对清单所列文件的内容。
+打包中断后，保留输出目录中的 `.publish-Elysia-1.26.17-win-x64/` 收据和已有产物。使用相同的源码、运行环境、验收输入、输出路径和归档选项，重新运行原命令。遇到归属不明的同名文件时，保留原件，用 `--output` 指定另一目录。收到便携包后，完整解压并运行 `Verify-Elysia.cmd`，核对清单所列文件的内容。
 
 需要 Node.js 24.15 或更高的 24 LTS。首次使用先执行 `pnpm install --frozen-lockfile` 安装锁定依赖，需要 pnpm 11；已配置 Corepack 时可用 `corepack pnpm install --frozen-lockfile`。**随后双击根目录 `Start-Elysia.vbs` 即可打开 Elysia 独立桌面窗口**。已安装依赖时直接用当前 Node 构建，不要求系统 PATH 中有 pnpm。对话和分屏预览均在 Elysia 桌面窗口内；ChatGPT 登录按官方要求在系统浏览器中完成授权后返回。`Start-Elysia.cmd` 是保留终端输出的备用入口。
 
@@ -182,6 +182,10 @@ Git 子工作区集成禁用仓库自定义的 textconv 和外部差异展示，
 已请求的本地资源缺失或无法读取时，面板显示安全的相对路径或受限路径提示、原因和 **刷新页面** 入口，最多列出 10 项并说明其余数量。修复后可手动刷新；开启自动更新时，可观察到的文件变化会触发页面重载。仅恢复读取权限而文件元数据未变时，需手动刷新。读取成功后清除对应提示；JavaScript 执行错误和被沙箱拦截的外部请求不在这类提示范围内。
 
 HTML 在无 Node 权限的沙箱内运行，只加载当前授权目录的本地资源，不能读应用会话、访问外网或打开外部窗口。大文本支持上一段、下一段及按位置跳转；Markdown 每段 64 KiB，普通代理源码每段最多 256 KiB。分页保持字符完整，文件变化后重新读取开头；大 Markdown 的跨段代码块、表格和引用需切换源码核对，不承诺整份同时排版。超过 8 MiB 的 HTML 默认显示源码片段，明确点击 **加载页面** 后才加载整页。
+
+手动选择文本编码后，HTML 页面沿用主文档编码，独立样式等资源继续按自身编码读取。HTML/CSS 无法按当前编码解码时，读取会明确失败；若页面已开始接收，响应会中断。可核对文件编码后重新选择，原始下载保留文件字节。
+
+点击文档锚点后可等待定位，分批扫描时点击 **继续定位**。分页、回到开头、切换文件或任务、改编码、刷新和手动切换视图会撤销当前定位，旧响应不会再跳转页面或显示错误。
 
 图片、PDF 和 HTML/CSS 资源以有界流读取，不再因旧 12 MiB 上限直接拒绝；实际整页渲染仍受浏览器内存约束。当前文件或 Git 基线超过 1 MiB 时跳过自动完整 diff。文件列表最多 1,500 项；符号链接、junction、`.git`、`.env*` 和常见私钥文件不开放预览。Markdown 禁用原始 HTML，外部图片默认不自动请求。
 
@@ -440,10 +444,10 @@ pnpm cache:preview --keep 2
 ```powershell
 pnpm typecheck
 pnpm build
-pnpm verify:local --bundle .local-qa/acceptance-v1.26.16 --output .local-qa/windows-recheck-v1.26.16
+pnpm verify:local --bundle .local-qa/acceptance-v1.26.17 --output .local-qa/windows-recheck-v1.26.17
 ```
 
-`verify:local` 先独占创建报告目录，再导入缺失的验收材料。每次复验都应给 `--output` 指定新的末级目录。v1.26.16 的 Windows 完整离线包保留运行控制、恢复、存储和界面检查，并覆盖工作区准备、Git 驱动与 hooks 边界。运行器先执行前后端类型检查和生产构建，再运行包内入口。
+`verify:local` 先独占创建报告目录，再导入缺失的验收材料。每次复验都应给 `--output` 指定新的末级目录。v1.26.17 的 Windows 完整离线包保留运行控制、恢复、存储和界面检查，并覆盖工作区准备、Git 驱动与 hooks、页面编码、迟到定位和后台命令启动。运行器先执行前后端类型检查和生产构建，再运行包内入口。
 
 普通专项报告用 `pnpm verify:check` 核对。Windows 打包前用 `node scripts/verification.mjs check-windows` 核对发行资格。无参数的 `pnpm verify:local` 仍读取本地 `.local-tests/verify.ts`。完整命令见 [验收包与本地交付](VERIFICATION.md)。
 

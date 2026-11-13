@@ -279,9 +279,38 @@ export function PreviewPanel({
     null,
   );
   const [locationCursor, setLocationCursor] = useState('');
-  const [locating, setLocating] = useState(false);
+  const [locationStatus, setLocationStatus] = useState<{
+    key: string;
+    busy: boolean;
+    notice?: string;
+  } | null>(null);
+  const locationRequest = useRef<AbortController | null>(null);
+  const locationKey =
+    pendingAnchor?.taskId === taskId && pendingAnchor.path === selected && selectedEntry && current?.workspace
+      ? JSON.stringify([pendingAnchor.requestId, readScope, position.encoding, locationCursor])
+      : '';
+  const currentLocationStatus = locationStatus?.key === locationKey ? locationStatus : null;
+  const locating = !!currentLocationStatus?.busy;
+  const readingNotice = fileNotice || currentLocationStatus?.notice;
   const completedLocation = useRef('');
   const restoredFileView = useRef('');
+  /**
+   * 后续明确阅读操作立即撤销定位意图，结果、错误和等待状态都不能越过该边界。
+   * EN: A later explicit reading action immediately retires the location intent, including its result, error, and pending status.
+   */
+  const cancelLocation = useCallback(() => {
+    locationRequest.current?.abort();
+    locationRequest.current = null;
+    setPendingAnchor(null);
+    setLocation(null);
+    setLocationCursor('');
+    setLocationStatus(null);
+    setFileNotice('');
+  }, []);
+  const refreshPreview = () => {
+    cancelLocation();
+    setRefresh((value) => value + 1);
+  };
   useEffect(() => {
     saveReadingCheckpoint(client, selectionKey, Object.fromEntries(Object.entries(filesByTask).slice(-64)));
   }, [client, selectionKey, filesByTask]);
@@ -307,6 +336,7 @@ export function PreviewPanel({
     offset: number,
     history = [...position.history, content?.page?.offset ?? position.offset],
   ) => {
+    cancelLocation();
     setReadPosition({
       ...position,
       offset,
@@ -321,6 +351,7 @@ export function PreviewPanel({
    */
   const chooseFile = useCallback(
     (path: string, anchor = '') => {
+      cancelLocation();
       selectedRef.current = path;
       setFilesByTask((old) => ({ ...old, [taskId]: path }));
       setPendingAnchor(anchor ? { taskId, path, anchor, requestId: crypto.randomUUID() } : null);
@@ -329,7 +360,7 @@ export function PreviewPanel({
       setFileNotice('');
       setHtmlPermission('');
     },
-    [taskId],
+    [taskId, cancelLocation],
   );
   /**
    * Markdown 等内容中的本地链接在预览内选择文件，路径与锚点分开交由定位接口处理。
@@ -360,13 +391,14 @@ export function PreviewPanel({
   useEffect(() => {
     if (resetScope.current === previewScope) return;
     resetScope.current = previewScope;
+    cancelLocation();
     setSnapshot(null);
     setContent(null);
     setSnapshotError('');
     setFileError('');
     setUpdated('');
     setFileNotice('');
-  }, [previewScope]);
+  }, [previewScope, cancelLocation]);
   useEffect(() => {
     if (!fileTarget || fileTarget.taskId !== taskId || handledTarget.current === fileTarget.requestId) return;
     handledTarget.current = fileTarget.requestId;
@@ -383,18 +415,13 @@ export function PreviewPanel({
    * EN: Resolve heading/line anchors to server byte pages. Continue batched scans via cursor; only current location identity may change pages. File changes require reopening the link rather than guessing its new position.
    */
   useEffect(() => {
-    if (
-      !pendingAnchor ||
-      pendingAnchor.taskId !== taskId ||
-      pendingAnchor.path !== selected ||
-      !selectedEntry ||
-      !current?.workspace
-    )
-      return;
-    const key = JSON.stringify([pendingAnchor.requestId, readScope, position.encoding, locationCursor]);
+    if (!pendingAnchor || !locationKey) return;
+    const key = locationKey;
     if (completedLocation.current === key) return;
     const controller = new AbortController();
-    setLocating(true);
+    locationRequest.current = controller;
+    const active = () => locationRequest.current === controller && !controller.signal.aborted;
+    setLocationStatus({ key, busy: true });
     const query = new URLSearchParams({
       path: selected,
       anchor: pendingAnchor.anchor,
@@ -409,9 +436,11 @@ export function PreviewPanel({
       controller.signal,
     )
       .then((next) => {
-        if (controller.signal.aborted) return;
+        if (!active()) return;
+        setFileNotice('');
         completedLocation.current = key;
         setLocation({ ...next, scope: readScope, requestId: pendingAnchor.requestId });
+        let notice: string;
         if (next.status === 'found' && next.offset !== undefined) {
           setReadPosition({
             ...position,
@@ -423,29 +452,38 @@ export function PreviewPanel({
             version: next.version,
           });
           setView(next.anchor ? 'page' : 'source');
-          setFileNotice(
-            next.anchor
-              ? '已定位标题。'
-              : `已定位第 ${next.line}${next.endLine !== next.line ? `–${next.endLine}` : ''} 行。`,
-          );
-        } else if (next.status === 'missing') setFileNotice('链接目标未找到：' + pendingAnchor.anchor);
-        else setFileNotice(`已扫描 ${formatFileBytes(next.scannedUntil)}，可继续定位。`);
+          notice = next.anchor
+            ? '已定位标题。'
+            : `已定位第 ${next.line}${next.endLine !== next.line ? `–${next.endLine}` : ''} 行。`;
+        } else if (next.status === 'missing') notice = '链接目标未找到：' + pendingAnchor.anchor;
+        else notice = `已扫描 ${formatFileBytes(next.scannedUntil)}，可继续定位。`;
+        setLocationStatus({ key, busy: false, notice });
       })
       .catch((issue) => {
-        if (controller.signal.aborted) return;
+        if (!active()) return;
+        setFileNotice('');
         completedLocation.current = key;
         setLocation(null);
-        setFileNotice(
-          issue instanceof ApiError && issue.code === 'FILE_CHANGED'
-            ? '文件已变化，请重新打开链接定位。'
-            : `链接定位失败：${issue instanceof Error ? issue.message : '请重试'}`,
-        );
+        setLocationStatus({
+          key,
+          busy: false,
+          notice:
+            issue instanceof ApiError && issue.code === 'FILE_CHANGED'
+              ? '文件已变化，请重新打开链接定位。'
+              : `链接定位失败：${issue instanceof Error ? issue.message : '请重试'}`,
+        });
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLocating(false);
+        if (active()) locationRequest.current = null;
       });
-    return () => controller.abort();
-  }, [pendingAnchor?.requestId, readScope, position.encoding, locationCursor]);
+    return () => {
+      controller.abort();
+      if (locationRequest.current === controller) {
+        locationRequest.current = null;
+        setLocationStatus((old) => (old?.key === key ? { ...old, busy: false } : old));
+      }
+    };
+  }, [locationKey]);
   /**
    * 目录快照按任务轮询；自动模式使用完成后定时，避免慢读取叠加并发请求。
    * EN: Poll directory snapshots per task and schedule after completion to avoid overlapping slow reads.
@@ -594,6 +632,7 @@ export function PreviewPanel({
       } catch (e) {
         if (!disposed) {
           if (e instanceof ApiError && e.code === 'FILE_CHANGED') {
+            cancelLocation();
             forgetReadingCheckpoint(client, checkpointKey);
             setReadPosition({ ...position, offset: 0, history: [], version: undefined });
             setContent(null);
@@ -780,7 +819,14 @@ export function PreviewPanel({
       )}
       <div className="preview-agent-picker">
         <label htmlFor={surface + '-preview-agent'}>代理</label>
-        <select id={surface + '-preview-agent'} value={taskId} onChange={(e) => selectTask(e.target.value)}>
+        <select
+          id={surface + '-preview-agent'}
+          value={taskId}
+          onChange={(e) => {
+            cancelLocation();
+            selectTask(e.target.value);
+          }}
+        >
           {tasks.map((t) => (
             <option key={t.id} value={t.id}>
               {'　'.repeat(t.depth)}
@@ -821,6 +867,7 @@ export function PreviewPanel({
           <button
             key={key}
             onClick={() => {
+              cancelLocation();
               if (key === 'diff' && position.offset > 0) moveTo(0, []);
               setView(key);
             }}
@@ -844,7 +891,7 @@ export function PreviewPanel({
         <span className="preview-timestamp">
           {loading && selectedFile ? '正在更新当前文件…' : updated ? `${updated} 已同步` : '正在连接…'}
         </span>
-        <button onClick={() => setRefresh((n) => n + 1)} aria-label="刷新预览">
+        <button onClick={refreshPreview} aria-label="刷新预览">
           <Icon name="refresh" size={16} />
         </button>
       </div>
@@ -853,7 +900,7 @@ export function PreviewPanel({
           <span role="region" aria-label="工作区同步失败详情" tabIndex={0}>
             工作区同步失败：{snapshotError}
           </span>
-          <button className="quiet-button" onClick={() => setRefresh((n) => n + 1)}>
+          <button className="quiet-button" onClick={refreshPreview}>
             重试
           </button>
         </div>
@@ -872,7 +919,7 @@ export function PreviewPanel({
                     : '自动更新已关闭，请手动重试。'}
             </small>
           </span>
-          <button className="quiet-button" disabled={loading} onClick={() => setRefresh((n) => n + 1)}>
+          <button className="quiet-button" disabled={loading} onClick={refreshPreview}>
             重试
           </button>
         </div>
@@ -893,9 +940,9 @@ export function PreviewPanel({
           </button>
         </div>
       )}
-      {fileNotice && (
+      {readingNotice && (
         <p className="preview-notice" role="status">
-          {fileNotice}
+          {readingNotice}
         </p>
       )}
       {view === 'page' && selectedFile?.kind === 'html' && resourceIssueCount > 0 && (
@@ -912,7 +959,7 @@ export function PreviewPanel({
             )}
             <small>修复本地文件后可刷新页面；开启自动更新时会检查文件变化。</small>
           </span>
-          <button className="quiet-button" disabled={loading} onClick={() => setRefresh((n) => n + 1)}>
+          <button className="quiet-button" disabled={loading} onClick={refreshPreview}>
             刷新页面
           </button>
         </div>
@@ -1059,6 +1106,7 @@ export function PreviewPanel({
                   value={position.encoding}
                   disabled={loading}
                   onChange={(event) => {
+                    cancelLocation();
                     setReadPosition({
                       ...position,
                       encoding: event.target.value as TextFileEncoding,
@@ -1104,7 +1152,13 @@ export function PreviewPanel({
           {selectedFile?.page?.paged && view === 'page' && selectedFile.kind === 'markdown' && (
             <div className="preview-format-note">
               仅渲染当前页片段。跨页代码块、表格或公式可能不完整。
-              <button className="quiet-button" onClick={() => setView('source')}>
+              <button
+                className="quiet-button"
+                onClick={() => {
+                  cancelLocation();
+                  setView('source');
+                }}
+              >
                 查看源码
               </button>
             </div>

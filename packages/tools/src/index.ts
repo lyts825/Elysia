@@ -159,7 +159,7 @@ export class ToolGateway {
           (background &&
             (latestTask.status === 'READY' ||
               (latestTask.status === 'WAITING' &&
-                ['background_job', 'user'].includes(latestTask.waitReason ?? ''))))),
+                ['background_job', 'user', 'children'].includes(latestTask.waitReason ?? ''))))),
       'TASK_STOPPED',
       '命令启动前运行已停止',
     );
