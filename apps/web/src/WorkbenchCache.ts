@@ -49,6 +49,11 @@ export type WorkbenchInspection = {
   remote: CacheEntry | null;
 };
 type Inspection = WorkbenchInspection & { generation: number; change: number; owner: number };
+type PlanSave = {
+  value: CacheEntry['value'] | undefined;
+  matches: (value: CacheEntry['value'] | undefined) => boolean;
+  error: string;
+};
 type WorkbenchRead = { scope: string; entries: Record<string, CacheEntry>; partial?: boolean };
 const preferenceKeys = new Set([
   'collapsed:sidebar',
@@ -142,6 +147,7 @@ export class WorkbenchCache {
   private inspectionRequests = new Map<string, number>();
   private changes = new Map<string, number>();
   private owners = new Map<string, number>();
+  private planSaves = new Map<string, PlanSave>();
   private resolving = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private runningGeneration: number | undefined;
@@ -183,6 +189,12 @@ export class WorkbenchCache {
    * EN: Publish copied entries, issues, and recovery state; read failures and save issues take precedence over saving indicators to avoid false success.
    */
   private publish() {
+    for (const [key, plan] of this.planSaves) {
+      const value = this.get(key);
+      if (plan.value === value) continue;
+      if (plan.matches(value)) plan.value = value;
+      else this.planSaves.delete(key);
+    }
     const issues = [...this.issues.values()].map((issue) => ({ ...issue }));
     this.changed({
       entries: { ...this.entries },
@@ -289,6 +301,7 @@ export class WorkbenchCache {
     this.inspectionRequests.clear();
     this.changes.clear();
     this.owners.clear();
+    this.planSaves.clear();
     this.resolving.clear();
     this.loadedKeys.clear();
     this.activeKeys.clear();
@@ -479,6 +492,49 @@ export class WorkbenchCache {
   get(key: string) {
     return this.entries[key]?.value;
   }
+  /** 异步操作结束时核对原工作区和键的归属。普通编辑不改变归属，删除或重新绑定会使旧操作失效。
+   * EN: Check the original scope and key owner after an asynchronous operation. Edits preserve ownership.
+   */
+  captureKeyOwner(key: string, scope: string | undefined) {
+    const generation = this.generation,
+      owner = this.owners.get(key);
+    return () =>
+      !this.stopped &&
+      Boolean(scope) &&
+      this.scope === scope &&
+      this.generation === generation &&
+      this.owners.get(key) === owner;
+  }
+  /** 最新的计划保存结果跟随项目草稿，仅保存在当前窗口。改稿、移除和重绑均使旧结果失效。
+   * EN: Keep the latest plan-save outcome with its draft in this window. Editing, removal and rebinding expire it. */
+  beginPlanSave(key: string, scope: string | undefined, matches: PlanSave['matches']) {
+    const value = this.get(key);
+    if (this.stopped || !scope || this.scope !== scope || !matches(value)) return () => false;
+    const previous = this.planSaves.get(key),
+      plan = { value, matches, error: '' };
+    this.planSaves.set(key, plan);
+    if (previous?.error) this.publish();
+    return (error?: string) => {
+      if (this.planSaves.get(key) !== plan) return false;
+      if (error) {
+        plan.error = error;
+        this.publish();
+      } else this.planSaves.delete(key);
+      return true;
+    };
+  }
+  planSaveError(key: string, scope: string | undefined) {
+    const plan = this.planSaves.get(key);
+    if (!scope || scope !== this.scope || !plan?.error) return;
+    return {
+      message: plan.error,
+      dismiss: () => {
+        if (this.planSaves.get(key) !== plan) return;
+        this.planSaves.delete(key);
+        this.publish();
+      },
+    };
+  }
   /**
    * 立即更新内存和浏览器恢复副本；未读过的草稿先补读版本，再延迟尝试服务端保存。
    * EN: Update memory/browser recovery immediately. Unread drafts first load revision, then delay server-save attempt.
@@ -501,6 +557,7 @@ export class WorkbenchCache {
    */
   remove(keys: string[]) {
     for (const key of keys) {
+      this.planSaves.delete(key);
       delete this.entries[key];
       this.dirty.delete(key);
       this.issues.delete(key);
@@ -926,6 +983,7 @@ export class WorkbenchCache {
    */
   stop() {
     this.stopped = true;
+    this.planSaves.clear();
     clearTimeout(this.timer);
     this.backup();
     for (const reader of this.readers) reader.abort();

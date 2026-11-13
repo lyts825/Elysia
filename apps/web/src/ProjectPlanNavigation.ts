@@ -5,7 +5,8 @@
  */
 import type { PlanImportLifecycle } from './ProjectPlanTransfer';
 
-export type ProjectPlanNavigationLifecycle = PlanImportLifecycle & { projectId: string };
+type ProjectPlanLeaveLifecycle = PlanImportLifecycle & { projectId: string };
+export type ProjectPlanNavigationLifecycle = ProjectPlanLeaveLifecycle & { refreshBoard: () => void };
 export type ProjectPlanNavigationContext = {
   projectId: string;
   runId: string;
@@ -33,7 +34,7 @@ export class ProjectPlanNavigationGuard {
    */
   constructor(
     private context: () => ProjectPlanNavigationContext,
-    private lifecycle: () => ProjectPlanNavigationLifecycle | null,
+    private lifecycle: () => ProjectPlanLeaveLifecycle | null,
     private changed: (pending: PendingProjectPlanLeave | null) => void,
   ) {}
   /**

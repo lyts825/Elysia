@@ -16,6 +16,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const MAX_BYTES = 64 * 1024 * 1024;
+const MAX_SUITES = 64;
 // v1.26.9 的源码将唯一发行摘要直接写在运行器中。按当时的材料复验该标签。
 // EN: v1.26.9 embedded its release pin in the runner. Retain it for that checkout only.
 const V1269_RELEASE_PLAN = 'd1aa64bc2610de2792e12e63e21cffcf9d586f9ab57d9be1dfc2f0b71d91a474';
@@ -52,7 +53,10 @@ function plainFile(base, relative, allowMissing = false) {
   return current;
 }
 function suites(value, files) {
-  assert(Array.isArray(value) && value.length > 0 && value.length <= 32, '验收包需要 1 至 32 个验收入口');
+  assert(
+    Array.isArray(value) && value.length > 0 && value.length <= MAX_SUITES,
+    `验收包需要 1 至 ${MAX_SUITES} 个验收入口`,
+  );
   const ids = new Set(['server-types', 'web-types', 'server-build', 'web-build']);
   return value.map((suite) => {
     assert(suite && /^[a-z][a-z0-9-]{0,63}$/.test(suite.id) && !ids.has(suite.id), '验收入口标识无效或重复');

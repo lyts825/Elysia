@@ -330,7 +330,7 @@ export class ProjectDeliveryArchiveService {
    */
   async save(
     manifest: ProjectDeliveryManifest,
-    prepared: { filename: string; size: number; fileCount: number },
+    prepared: { filename: string; size: number; fileCount: number; sha256: string },
     signal: AbortSignal,
     committed: (receipt: ProjectDeliveryArchive) => void,
     progress?: (bytes: number) => void,
@@ -343,12 +343,21 @@ export class ProjectDeliveryArchiveService {
       committed(existing);
       return existing;
     }
-    const objectHash = await this.digest(prepared.filename, prepared.size, signal, progress);
-    const published = await this.store.publishFileObject(
-      prepared.filename,
-      { hash: objectHash, size: prepared.size },
-      signal,
-    );
+    const { filename, size, fileCount, sha256: objectHash } = prepared;
+    // 写入完成时的摘要绑定本次 ZIP；待保存路径上的文件必须仍具有同一内容。
+    // EN: Bind the save to the ZIP produced by the writer, including when the temporary pathname changes.
+    if (
+      !/^[a-f0-9]{64}$/.test(objectHash) ||
+      (await this.digest(filename, size, signal, progress)) !== objectHash
+    )
+      throw new AppError(
+        'PROJECT_BUNDLE_CHANGED',
+        '待保存的 ZIP 已变化，请从冻结清单重新导出',
+        false,
+        null,
+        409,
+      );
+    const published = await this.store.publishFileObject(filename, { hash: objectHash, size }, signal);
     signal.throwIfAborted();
     const receipt = this.store.tx(() => {
       signal.throwIfAborted();
@@ -372,8 +381,8 @@ export class ProjectDeliveryArchiveService {
           manifest.hash,
           published.objectRef,
           objectHash,
-          prepared.size,
-          prepared.fileCount,
+          size,
+          fileCount,
           now(),
         );
       return this.get(manifest)!;

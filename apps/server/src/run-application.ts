@@ -121,7 +121,7 @@ export class RunApplicationService {
       }
       invariant(body.action !== 'switch_model', 'MODEL_SWITCH_CHOICE', '模型选择未完成');
       invariant(body.action !== 'stop_current', 'STOP_RUN_SCOPE', '停止当前执行需使用本机停止入口');
-      return kernel.action(run.id, body.action, body.taskId);
+      return kernel.action(run.id, body.action, body.taskId, 'user');
     })();
     return { result, releasedFinishedHold };
   }

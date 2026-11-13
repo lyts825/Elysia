@@ -1179,7 +1179,23 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
         if (children.some((child) => this.childNeedsDecision(child)))
           return { waiting: false, reason: 'dependency_failed', children: this.childResults(children) };
       }
-      this.updateTask(this.store.require('tasks', task.id), 'WAITING', {
+      const current = this.store.require<Task>('tasks', task.id);
+      if (reason === 'verification') {
+        const run = this.store.require<Run>('runs', current.runId);
+        // 核验记录与执行状态分开。迟到的工具结果不能解除用户暂停或重开终态。
+        // EN: Keep verification evidence independently of execution. Late results must not unpause or reopen work.
+        if (
+          ['DONE', 'FAILED', 'CANCELLED'].includes(current.status) ||
+          ['DONE', 'FAILED', 'CANCELLED'].includes(run.status) ||
+          (current.status === 'WAITING' && current.waitReason === 'paused') ||
+          (run.status === 'WAITING' && run.reason === 'paused')
+        )
+          return {
+            waiting: current.status === 'WAITING',
+            reason: current.waitReason ?? run.reason ?? current.status,
+          };
+      }
+      this.updateTask(current, 'WAITING', {
         waitReason: reason,
         waitingFor: ids,
         waitAllChildren: reason === 'children' && allChildren,
@@ -1631,7 +1647,12 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
    *
    * EN: Applies start/pause/resume/cancel to a run or task subtree. Updates domain state and leases only; runtime observes state to stop network/process work. Budgets and review rounds remain cumulative, with separate terminal/failure/cancellation/no-progress gates. Native interrupted continuation retains unknown requests and original reservations.
    */
-  action(runId: string, action: 'start' | 'pause' | 'resume' | 'cancel', taskId?: string) {
+  action(
+    runId: string,
+    action: 'start' | 'pause' | 'resume' | 'cancel',
+    taskId?: string,
+    source: 'user' | 'system' = 'system',
+  ) {
     return this.store.tx(() => {
       const run = this.store.require<Run>('runs', runId);
       invariant(
@@ -1654,10 +1675,13 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
         if (!taskId || taskId === run.rootTaskId)
           this.updateRun(run, { status: 'CANCELLED', reason: 'user' });
       } else if (action === 'pause') {
+        // 显式暂停接管正在核验的任务。系统关停、归档和计划审核应保留原有核验等待。
+        // EN: A user pause owns a verification wait; shutdown, archival and scheduled review preserve it.
         for (const t of tasks.filter(
           (t) =>
             ['READY', 'RUNNING'].includes(t.status) ||
-            (t.status === 'WAITING' && t.waitReason === 'rate_limit'),
+            (t.status === 'WAITING' &&
+              (t.waitReason === 'rate_limit' || (source === 'user' && t.waitReason === 'verification'))),
         ))
           this.wait(t, 'paused');
         if (!taskId || taskId === run.rootTaskId)
@@ -1705,6 +1729,21 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
                 'no_progress',
               ].includes(t.waitReason ?? '')),
         );
+        // 用户暂停保留待核验操作。未知模型用量仍按原预算保留，不单独阻止这里的显式继续。
+        // EN: Pausing keeps pending operations. Unknown model usage retains its budget reservation.
+        const paused = new Set(
+          restarting.filter((task) => task.waitReason === 'paused').map((task) => task.id),
+        );
+        if (paused.size) {
+          const pending = this.store.stateCandidates<Operation>('tool_operations', ['INTENT', 'UNCERTAIN'], {
+            runId,
+          });
+          invariant(
+            !pending.some((operation) => paused.has(operation.taskId)),
+            'TASK_VERIFICATION_REQUIRED',
+            '请先核验该代理的操作结果，再恢复',
+          );
+        }
         /**
          * 失败或受阻分支不能通过整体恢复绕过局部核验。
          * 中断流保留现有显式继续语义和预留。

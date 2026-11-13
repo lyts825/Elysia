@@ -4,7 +4,6 @@
  * EN: Builds and validates project-delivery bundles. Verifies frozen artifacts for bounded ZIP generation/saved archives with session jobs, temporary storage, cancellation and quotas; limits/changes reject the whole bundle.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { promises as fs } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { Readable, Transform } from 'node:stream';
 import { finished } from 'node:stream/promises';
@@ -208,6 +207,11 @@ const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
 class ZipWriter {
   offset = 0;
   private entries: Buffer[] = [];
+  private digest = createHash('sha256');
+  private blockSize = 64 * 1024;
+  private block = createHash('sha256');
+  private blockBytes = 0;
+  private blocks: string[] = [];
   /**
    * 绑定已打开输出句柄、取消信号及字节进度回调，写入器从偏移零开始管理 ZIP。
    * EN: Binds the opened output handle, cancellation signal and byte progress callback for ZIP offsets starting at zero.
@@ -228,9 +232,25 @@ class ZipWriter {
       this.signal.throwIfAborted();
       const { bytesWritten } = await this.handle.write(bytes, at, bytes.length - at, this.offset);
       if (!bytesWritten) throw new Error('ZIP write made no progress');
+      this.record(bytes.subarray(at, at + bytesWritten));
       at += bytesWritten;
       this.offset += bytesWritten;
       this.progress?.(this.offset);
+    }
+  }
+
+  private record(written: Buffer) {
+    this.digest.update(written);
+    for (let at = 0; at < written.length; ) {
+      const count = Math.min(this.blockSize - this.blockBytes, written.length - at);
+      this.block.update(written.subarray(at, at + count));
+      at += count;
+      this.blockBytes += count;
+      if (this.blockBytes === this.blockSize) {
+        this.blocks.push(this.block.digest('hex'));
+        this.block = createHash('sha256');
+        this.blockBytes = 0;
+      }
     }
   }
   /**
@@ -297,6 +317,30 @@ class ZipWriter {
     end.writeUInt32LE(start, 16);
     await this.write(end);
     await this.handle.sync();
+    if (this.blockBytes) this.blocks.push(this.block.digest('hex'));
+    return this.digest.digest('hex');
+  }
+
+  /** 从同一独占创建的句柄按位置读取，每一块在交给网络之前核对写入时的摘要。 */
+  stream() {
+    const read = async function* (zip: ZipWriter) {
+      let position = 0;
+      for (const expected of zip.blocks) {
+        const bytes = Buffer.allocUnsafe(Math.min(zip.blockSize, zip.offset - position));
+        let used = 0;
+        while (used < bytes.length) {
+          zip.signal.throwIfAborted();
+          const { bytesRead } = await zip.handle.read(bytes, used, bytes.length - used, position + used);
+          if (!bytesRead) throw new AppError('PROJECT_BUNDLE_SEND_FAILED', '临时文件包在读取期间发生变化');
+          used += bytesRead;
+        }
+        if (hash(bytes) !== expected)
+          throw new AppError('PROJECT_BUNDLE_SEND_FAILED', '临时文件包与已核验内容不一致');
+        position += used;
+        yield bytes;
+      }
+    };
+    return Readable.from(read(this), { objectMode: false, highWaterMark: this.blockSize });
   }
 }
 
@@ -547,7 +591,7 @@ export class ProjectDeliveryBundleService {
         sessionHash: options?.sessionHash ?? hash('legacy-request'),
       });
       const filename = temporary.filename;
-      handle = await fs.open(filename, 'wx', 0o600);
+      handle = await temporary.openZip();
       const zip = new ZipWriter(handle, job.signal, (bytesDone) => options?.progress?.({ bytesDone }));
       let filesDone = 0;
       for (const row of selected) {
@@ -562,17 +606,9 @@ export class ProjectDeliveryBundleService {
       for (const doc of docs)
         await zip.add(doc.path, Readable.from([doc.bytes]), doc.bytes.length, hash(doc.bytes));
       for (const row of selected) source(this.store, manifest.projectId, row);
-      await zip.finish();
+      const sha256 = await zip.finish();
       job.signal.throwIfAborted();
-      await handle.close();
-      handle = undefined;
-      /**
-       * 打开失败必须在作业宣布ready前拒绝准备。
-       * EN: Open failures must reject preparation, before announcing a ready job.
-       */
-      handle = await fs.open(filename, 'r');
-      stream = handle.createReadStream({ highWaterMark: 64 * 1024 });
-      handle = undefined;
+      stream = zip.stream();
       void finished(stream).catch(() => {});
       stream.once('error', () =>
         options?.progress?.({
@@ -596,7 +632,7 @@ export class ProjectDeliveryBundleService {
         await dispose();
         job.signal.throwIfAborted();
       }
-      return { stream, size: zip.offset, filename, fileCount: selected.length, dispose };
+      return { stream, size: zip.offset, sha256, filename, fileCount: selected.length, dispose };
     } catch (error) {
       await dispose();
       throw error;

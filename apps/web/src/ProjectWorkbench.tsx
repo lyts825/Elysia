@@ -22,6 +22,7 @@ import type { WorkbenchCache } from './WorkbenchCache';
 import {
   boardToEdit,
   itemLaunchContent,
+  prepareProjectBoardDraft,
   projectBoardKey,
   readProjectBoardDraft,
   writeProjectBoardDraft,
@@ -48,6 +49,8 @@ import { useSurfaceClient } from './SurfaceClientContext';
 import { DeliveryReadProgress, prepareDeliveryRead, type DeliveryWarmProgress } from './DeliveryReadProgress';
 import './project-workbench.css';
 
+type ActionFeedback = { saved: () => void; failed: (message: string) => void };
+
 /**
  * 项目交付工作台同时维护服务端看板投影与本地编辑草稿，两者独立读取并保留版本基线。
  * 只在写操作前使用当前看板修订，成功后重新读取统一投影；轮询不会覆盖草稿。
@@ -73,7 +76,7 @@ export function ProjectWorkbench({
   openTaskCenter: () => void;
   navigationLifecycle?: RefObject<ProjectPlanNavigationLifecycle | null>;
 }) {
-  const { api, mutation } = useSurfaceClient();
+  const { api, mutation, workbenchScope } = useSurfaceClient();
   const [board, setBoard] = useState<ProjectDeliveryBoard>(),
     [readError, setReadError] = useState(''),
     [actionError, setActionError] = useState(''),
@@ -94,6 +97,7 @@ export function ProjectWorkbench({
     navigationLifecycle,
     () => ({
       projectId: project.id,
+      refreshBoard: () => setRetry((value) => value + 1),
       /**
        * 查询当前计划导入组件是否还有待处理预览；组件不存在时返回false供导航协调器判断。
        * EN: Queries the current plan importer for a pending preview, returning false when absent for navigation coordination.
@@ -221,6 +225,7 @@ export function ProjectWorkbench({
     }
   }, [loaded, raw]);
   const activeTab = draft?.usageOpen ? 'usage' : draft?.tab;
+  const planError = cache.planSaveError(projectBoardKey(project.id), workbenchScope());
   const visibleItems =
     board?.items.filter(
       (item) =>
@@ -247,10 +252,15 @@ export function ProjectWorkbench({
   };
   /**
    * 串行提交当前看板版本的动作，按请求来源保留失败提示；成功结果类型不一，因此不
-   * 直接替换 board，而是触发完整重读。只有仍挂载的工作台才消费操作结果。
-   * EN: Serialize current-revision actions and keep errors at their origin. Responses may be different resource types, so reread board rather than replacing it directly. Only mounted workbenches consume results.
+   * 直接替换 board，而是触发完整重读。计划保存成功时先处理原项目草稿，再更新当前视图。
+   * EN: Serialize current-revision actions and reread the board. Settle a confirmed plan save for its original project before updating the mounted view.
    */
-  const action = async (path: string, body: Record<string, unknown>, method = 'POST') => {
+  const action = async (
+    path: string,
+    body: Record<string, unknown>,
+    method = 'POST',
+    begin?: () => ActionFeedback,
+  ) => {
     /**
      * 使用当前看板版本执行写入，结束后重新读取统一投影而不混用不同接口的返回值。
      * EN: Mutate against current board revision and reread the common projection instead of mixing endpoint results.
@@ -259,8 +269,11 @@ export function ProjectWorkbench({
     writing.current = true;
     setBusy(true);
     const source = `${method} ${path}`;
+    let feedback: ActionFeedback | undefined;
     try {
+      feedback = begin?.();
       await mutation(path, { expectedRevision: board.revision, ...body }, method);
+      feedback?.saved();
       if (!live.current) return false;
       if (actionIssueSource.current === source) {
         actionIssueSource.current = null;
@@ -273,18 +286,67 @@ export function ProjectWorkbench({
       setRetry((n) => n + 1);
       return true;
     } catch (issue) {
-      if (live.current) {
+      const message =
+        (issue instanceof Error ? issue.message : '保存失败') +
+        ' 输入和选择已保留，请刷新并核对当前计划后重试。';
+      if (feedback) feedback.failed(message);
+      else if (live.current) {
         actionIssueSource.current = source;
-        setActionError(
-          (issue instanceof Error ? issue.message : '保存失败') +
-            ' 输入和选择已保留，请刷新并核对当前计划后重试。',
-        );
+        setActionError(message);
       }
       return false;
     } finally {
       writing.current = false;
       if (live.current) setBusy(false);
     }
+  };
+  const savePlan = () => {
+    const edit = draft?.edit;
+    if (!edit) return;
+    const key = projectBoardKey(project.id),
+      scope = workbenchScope();
+    const ownsDraft = cache.captureKeyOwner(key, scope),
+      origin = navigationLifecycle?.current;
+    const sent = JSON.stringify(edit),
+      undo = JSON.stringify(draft.planImportUndo);
+    const matches = (value: string | boolean | undefined) => {
+      if (typeof value !== 'string' || !value) return false;
+      try {
+        const current = readProjectBoardDraft(value);
+        return JSON.stringify(current.edit) === sent && JSON.stringify(current.planImportUndo) === undo;
+      } catch {
+        return false;
+      }
+    };
+    void action(`/projects/${project.id}/delivery-board`, boardEditPayload(edit), 'PUT', () => {
+      const settle = cache.beginPlanSave(key, scope, matches);
+      return {
+        failed: (message) => {
+          if (workbenchScope() === scope) settle(message);
+        },
+        saved: () => {
+          if (!ownsDraft() || workbenchScope() !== scope) return;
+          const currentView = navigationLifecycle?.current;
+          if (currentView && currentView !== origin && currentView.projectId === project.id)
+            currentView.refreshBoard();
+          if (!settle()) return;
+          try {
+            const current = readProjectBoardDraft(cache.get(key));
+            const next = prepareProjectBoardDraft({
+              ...current,
+              edit: undefined,
+              planImportUndo: undefined,
+              editing: false,
+            });
+            cache.set(key, next.raw);
+            if (live.current) setDraftError('');
+          } catch (issue) {
+            if (live.current)
+              setDraftError(issue instanceof Error ? issue.message : '无法更新已保存计划的本机草稿');
+          }
+        },
+      };
+    });
   };
   /**
    * 打开候选运行时防止重复导航，失败保留工作台及草稿并在本区域显示错误。
@@ -454,9 +516,10 @@ export function ProjectWorkbench({
           {readError}
         </div>
       )}
-      {actionError && (
+      {(actionError || planError) && (
         <div className="field-error" role="alert" aria-label="项目交付保存问题">
-          <p>{actionError}</p>
+          {actionError && <p>{actionError}</p>}
+          {planError && <p>{planError.message}</p>}
           <button
             type="button"
             className="secondary"
@@ -464,6 +527,7 @@ export function ProjectWorkbench({
             onClick={() => {
               actionIssueSource.current = null;
               setActionError('');
+              planError?.dismiss();
             }}
           >
             已核对 · 清除保存提示
@@ -667,21 +731,7 @@ export function ProjectWorkbench({
               }
               change={(edit) => change((value) => ({ ...value, edit }))}
               close={() => leavePlan(() => change((value) => ({ ...value, editing: false })))}
-              save={() => {
-                const sent = JSON.stringify(draft!.edit);
-                void action(
-                  `/projects/${project.id}/delivery-board`,
-                  boardEditPayload(draft!.edit!),
-                  'PUT',
-                ).then((ok) => {
-                  if (ok)
-                    change((value) =>
-                      JSON.stringify(value.edit) === sent
-                        ? { ...value, edit: undefined, planImportUndo: undefined, editing: false }
-                        : value,
-                    );
-                });
-              }}
+              save={savePlan}
             />
           ) : (
             <>
