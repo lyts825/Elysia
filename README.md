@@ -2,7 +2,7 @@
 
 本机多 Agent 协作应用，用统一的项目与任务入口处理代码、资料和办公产物。原生入口接入 OpenAI Responses 与 DeepSeek Chat，Agent 终端入口管理 CLI 任务。
 
-当前源码版本为 **v1.26.14**，在 `main` 维护。本轮处理非 UTF-8 文件集成损坏、旧合同分支借用新计划恢复，以及模型错误响应读取和取消的问题。版本变化见 [更新记录](CHANGELOG.md)，验收范围与发行状态见 [项目状态与验收](docs/EXECUTION.md)。
+当前源码版本为 **v1.26.15**，在 `main` 维护。本轮处理 Windows Git 深路径工作区、检出中断后的恢复核验，以及内部 Git 操作触发项目 hooks 的问题。版本变化见 [更新记录](CHANGELOG.md)，验收范围与发行状态见 [项目状态与验收](docs/EXECUTION.md)。
 
 ## 快速启动
 

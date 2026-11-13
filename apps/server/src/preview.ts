@@ -21,6 +21,7 @@ import {
 } from '../../../packages/contracts/src/files.js';
 import { Store, hash } from '../../../packages/storage/src/index.js';
 import { ToolGateway } from '../../../packages/tools/src/index.js';
+import { internalGitArgs } from '../../../packages/tools/src/internal-git.js';
 import { inspectFile, readTextPage, streamFile } from './file-reader.js';
 import { FileLocator } from './file-location.js';
 import type { FileLocationOptions } from '../../../packages/contracts/src/file-location.js';
@@ -294,7 +295,7 @@ export class PreviewService {
     const result = await this.gateway.processes.run(
       'preview:' + task.id,
       'git',
-      ['-c', 'core.fsmonitor=false', ...args],
+      internalGitArgs(['-c', 'core.fsmonitor=false', ...args]),
       task.workspace!,
       8000,
       limit,

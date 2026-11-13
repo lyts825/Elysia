@@ -1,6 +1,22 @@
 # 验收包与本地交付
 
-v1.26.14 的 Windows 打包入口要求使用本版完整离线验收的通过报告。源码中的 `scripts/windows-release-plan.json` 记录了认可的验收计划摘要。普通专项包可以独立运行。当前版本的验证结果见 [项目状态与验收](EXECUTION.md)。
+v1.26.15 的 Windows 打包入口要求使用本版完整离线验收的通过报告。源码中的 `scripts/windows-release-plan.json` 记录了认可的验收计划摘要。普通专项包可以独立运行。当前版本的验证结果见 [项目状态与验收](EXECUTION.md)。
+
+## 复验 v1.26.15 Windows 交付
+
+在 Windows x64 上准备 v1.26.15 源码、Node.js 24.15.0、pnpm 11 和 Git。将本版验收包解压到 `.local-qa/acceptance-v1.26.15`，在源码根目录运行以下命令。报告目录须为新目录。
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm verify:local --bundle .local-qa/acceptance-v1.26.15 --output .local-qa/windows-recheck-v1.26.15
+node scripts/verification.mjs check-windows --bundle .local-qa/acceptance-v1.26.15 --report .local-qa/windows-recheck-v1.26.15/verification.json
+```
+
+本版保留上一版的 46 个入口，新增深路径工作区、准备中断恢复和 Git hooks 三个入口，共 49 个入口、79 份材料。连同前后端类型检查和生产构建，完整验收共 53 项。包规格为 `.local-tests/windows-release-v12615.json`。
+
+跨盘用例将数据目录放在系统临时目录。复验跨盘行为时，源码与系统临时目录须位于不同卷，并核对专项报告中的 `crossVolume` 为 true；同卷运行不能作为跨盘证据。
+
+新增材料使用真实 Git、工具网关、预览服务或运行调度，核对文件字节、工作区归属和模型请求是否发生。数据库写入故障用例是在完整检出后注入写入失败，不代表操作系统崩溃。Git hooks 用例同时验证显式授权命令仍保留原配置。默认入口自行创建夹具，不依赖旧 QA 目录或 Git 历史；真实模型调用仍未覆盖。
 
 ## 复验 v1.26.14 Windows 交付
 
@@ -114,7 +130,7 @@ pnpm verify:check --bundle .local-qa/storage-acceptance-v1.26.7 --report .local-
 本轮复验还需要 Git。按本页开头的命令取得新报告后，也可以使用通用入口核对报告。该入口同时接受 `focused` 和 `windows-release` 两类报告。
 
 ```powershell
-pnpm verify:check --bundle .local-qa/acceptance-v1.26.14 --report .local-qa/windows-recheck-v1.26.14/verification.json
+pnpm verify:check --bundle .local-qa/acceptance-v1.26.15 --report .local-qa/windows-recheck-v1.26.15/verification.json
 ```
 
 包必须匹配当前应用版本、构建输入摘要、锁文件、Node 精确版本、操作系统和 CPU 架构。运行器先校验清单和各文件的 SHA-256。若 `.local-tests/` 中的同名文件内容不同，运行器保留原件并退出。
@@ -132,7 +148,7 @@ pnpm verify:check --bundle .local-qa/acceptance-v1.26.14 --report .local-qa/wind
 维护者在 `.local-tests/` 内保存包规格。以下命令用于首次创建本版验收包。已有同名包时，选择另一个新目录，以便保留原件。
 
 ```powershell
-pnpm verify:bundle --spec .local-tests/windows-release-v12614.json --output .local-qa/acceptance-v1.26.14
+pnpm verify:bundle --spec .local-tests/windows-release-v12615.json --output .local-qa/acceptance-v1.26.15
 ```
 
 规格为 JSON 对象，包含以下字段：
@@ -155,13 +171,13 @@ pnpm verify:bundle --spec .local-tests/windows-release-v12614.json --output .loc
 本版完整报告通过 `check-windows` 后，可在同一源码目录运行打包命令。
 
 ```powershell
-pnpm package:windows --verification-bundle .local-qa/acceptance-v1.26.14 --verification-report .local-qa/windows-recheck-v1.26.14/verification.json
+pnpm package:windows --verification-bundle .local-qa/acceptance-v1.26.15 --verification-report .local-qa/windows-recheck-v1.26.15/verification.json
 ```
 
 命令在构建前检查报告，在包内文件校验结束后再次核对同一份清单。材料缺失、内容变化、版本不符、检查失败或只有专项报告时，打包会中止。便携包的 `resources/app/distribution.json` 记录验收范围、材料计划摘要、清单摘要、源码摘要和验收时间，可与本地报告逐项对应。
 
-默认输出父目录为 `.elysia-runtime/releases/`。归档模式生成 `Elysia-1.26.14-win-x64/` 程序目录、同名 ZIP 和 `.zip.sha256` 校验文件。需要单独生成程序目录时，可使用 `--no-archive` 并指定另一输出路径。
+默认输出父目录为 `.elysia-runtime/releases/`。归档模式生成 `Elysia-1.26.15-win-x64/` 程序目录、同名 ZIP 和 `.zip.sha256` 校验文件。需要单独生成程序目录时，可使用 `--no-archive` 并指定另一输出路径。
 
-请将 `.publish-<程序名>/` 收据和同目录的交付产物一起保留。本版收据目录名为 `.publish-Elysia-1.26.14-win-x64/`。发布中断后，使用同一源码、运行环境、验收输入、归档模式和 `--output` 路径重跑原命令。已有收据时，打包器会核对记录中的产物，继续发布尚未就位的部分。遇到不属于本次发布的同名目标时，保留原件，改用另一个输出目录。
+请将 `.publish-<程序名>/` 收据和同目录的交付产物一起保留。本版收据目录名为 `.publish-Elysia-1.26.15-win-x64/`。发布中断后，使用同一源码、运行环境、验收输入、归档模式和 `--output` 路径重跑原命令。已有收据时，打包器会核对记录中的产物，继续发布尚未就位的部分。遇到不属于本次发布的同名目标时，保留原件，改用另一个输出目录。
 
 通过本地交付检查只说明包内列出的检查成功。真实模型质量、供应商费用与缓存、Docker 执行、安装升级、签名和公开发布仍按各自条件验收。本地报告不是签名证明，本地打包也不发布到外部平台。

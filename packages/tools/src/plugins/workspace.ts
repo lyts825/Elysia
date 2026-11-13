@@ -20,6 +20,7 @@ import { isBinaryFile } from '../../../contracts/src/files.js';
 import { peerReviewCandidate } from '../../../context/src/peer-review.js';
 import { unicodeBoundary } from '../catalogue.js';
 import { contained } from '../path-policy.js';
+import { internalGitArgs } from '../internal-git.js';
 import { defineTool, type ToolServices, type ToolInvocation, type ToolContribution } from '../tool-plugin.js';
 import type { PluginContributions } from '../../../plugins/src/index.js';
 const text = z.string().max(2 * 1024 * 1024);
@@ -370,7 +371,7 @@ export function workspaceTools(
        * EN: Run bounded Git commands in the selected workspace with task ownership and cancellation.
        */
       const run = async (args: string[], cwd: string) =>
-        context.processes.run(task.id, 'git', args, cwd, 60000, 200000, signal);
+        context.processes.run(task.id, 'git', internalGitArgs(args), cwd, 60000, 200000, signal);
       const add = await run(['add', '--all'], child.workspace!);
       invariant(add.exitCode === 0, 'GIT_STAGE_FAILED', add.stderr);
       // 应用补丁必须保留原始字节，禁用仅供查看的外部 diff 和 textconv。
@@ -378,7 +379,7 @@ export function workspaceTools(
       const patch = await context.processes.runBytes(
         task.id,
         'git',
-        ['diff', '--cached', '--no-ext-diff', '--no-textconv', child.baseline!, '--binary'],
+        internalGitArgs(['diff', '--cached', '--no-ext-diff', '--no-textconv', child.baseline!, '--binary']),
         child.workspace!,
         60000,
         200000,

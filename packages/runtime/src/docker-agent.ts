@@ -5,6 +5,7 @@
  */
 import type { Store } from '../../storage/src/index.js';
 import { execFileSync, spawn } from 'node:child_process';
+import { internalGitArgs } from '../../tools/src/internal-git.js';
 import { createHash } from 'node:crypto';
 import {
   closeSync,
@@ -942,12 +943,16 @@ export class DockerAgentService {
        */
       const readGit = (args: string[]) => {
         try {
-          return execFileSync('git', ['--no-optional-locks', '-C', task.workspace!, ...args], {
-            env: cleanEnv(),
-            windowsHide: true,
-            timeout: 10000,
-            maxBuffer: 300000,
-          }).toString('utf8');
+          return execFileSync(
+            'git',
+            internalGitArgs(['--no-optional-locks', '-C', task.workspace!, ...args]),
+            {
+              env: cleanEnv(),
+              windowsHide: true,
+              timeout: 10000,
+              maxBuffer: 300000,
+            },
+          ).toString('utf8');
         } catch {
           throw new AppError('TERMINAL_WORKSPACE_CHECK', '无法读取工作区差异，请检查 Git 后重试');
         }

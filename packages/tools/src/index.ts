@@ -11,6 +11,8 @@ import type { ToolReviewReceipt } from '../../contracts/src/execution-policy.js'
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { Processes } from './processes.js';
+import { internalGitArgs } from './internal-git.js';
+import { assertPreparedWorktree } from './workspace-preparation.js';
 import { ConfiguredCommandRunner, type CommandRunner } from './command-runner.js';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -532,21 +534,69 @@ export class ToolGateway {
       this.store.require<Run>('runs', task.runId).projectId!,
     );
     if (project.baseline) {
-      try {
-        await fs.access(path.join(directory, '.git'));
-      } catch {
+      const exists = await fs.lstat(directory).then(
+        () => true,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return false;
+          throw error;
+        },
+      );
+      if (exists) {
+        await assertPreparedWorktree(
+          this.processes,
+          task.id,
+          project.workspaceRoot,
+          directory,
+          project.baseline,
+          signal,
+        );
+      } else {
+        // Windows 的原生 checkout 子进程给 GIT_DIR 传入绝对路径，先注册再从目标目录检出以避开其长度检查。
+        // EN: Native Windows checkout passes an absolute GIT_DIR; register first, then discover the repository from the target directory for checkout.
+        const separateCheckout = process.platform === 'win32';
         const r = await this.processes.run(
           task.id,
           'git',
-          ['-C', project.workspaceRoot, 'worktree', 'add', '--detach', directory, project.baseline],
+          internalGitArgs([
+            '-C',
+            project.workspaceRoot,
+            'worktree',
+            'add',
+            '--detach',
+            ...(separateCheckout ? ['--no-checkout'] : []),
+            '--',
+            directory,
+            project.baseline,
+          ]),
           project.workspaceRoot,
           60000,
           20000,
           signal,
         );
-        invariant(r.exitCode === 0, 'WORKTREE_FAILED', '创建 worktree 失败：' + r.stderr);
+        invariant(r.exitCode === 0 && !r.timedOut, 'WORKTREE_FAILED', '创建 worktree 失败：' + r.stderr);
+        signal.throwIfAborted();
+        if (separateCheckout) {
+          // 仅检出本次刚创建的工作区；恢复时已有目录只核验，不能重置用户文件或中断现场。
+          // EN: Populate only the workspace created by this call; existing directories are verified without resetting user files or interrupted state.
+          const checkout = await this.processes.run(
+            task.id,
+            'git',
+            internalGitArgs(['reset', '--hard', '--no-recurse-submodules', project.baseline]),
+            directory,
+            60000,
+            20000,
+            signal,
+          );
+          invariant(
+            checkout.exitCode === 0 && !checkout.timedOut,
+            'WORKTREE_FAILED',
+            '检出工作区失败：' + checkout.stderr,
+          );
+          signal.throwIfAborted();
+        }
       }
     } else await fs.mkdir(directory, { recursive: true });
+    signal.throwIfAborted();
     return this.store.tx(() => {
       const current = this.store.require<Task>('tasks', task.id);
       const next = this.store.put('tasks', {
@@ -993,7 +1043,7 @@ export class ToolGateway {
     const added = await this.processes.run(
       task.id,
       'git',
-      ['add', '--all'],
+      internalGitArgs(['add', '--all']),
       task.workspace!,
       10000,
       10000,
@@ -1003,7 +1053,7 @@ export class ToolGateway {
     const diff = await this.processes.run(
       task.id,
       'git',
-      ['diff', '--cached', '--no-ext-diff', '--no-textconv', task.baseline!, '--binary'],
+      internalGitArgs(['diff', '--cached', '--no-ext-diff', '--no-textconv', task.baseline!, '--binary']),
       task.workspace!,
       10000,
       200000,
