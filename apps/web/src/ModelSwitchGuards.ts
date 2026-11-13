@@ -65,6 +65,8 @@ function taskBoundaryReason(detail: SwitchDetail, archived: boolean, taskId: str
     (task.status === 'CANCELLED' && !(resume && task.parentTaskId))
   )
     return resume ? '任务已结束，不能恢复此代理。' : '任务已结束，模型记录仅供查看。';
+  if (task.contractVersion !== detail.run.contract.version)
+    return '此代理属于旧版任务约定，不能继续执行；请在当前计划中重新安排此工作。';
   if (
     task.status === 'VERIFYING' ||
     task.waitReason === 'verification' ||

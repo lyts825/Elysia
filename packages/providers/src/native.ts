@@ -169,6 +169,38 @@ function parseSseData(data: string): any {
   throw error;
 }
 /**
+ * HTTP 错误诊断最多保留 16000 个原始字节，达到上限即取消剩余响应；读取期间继续响应取消。
+ * EN: Retain at most 16000 raw bytes for HTTP error diagnostics, cancelling the remaining body at the
+ * limit and observing cancellation throughout the read.
+ */
+async function errorBody(response: Response, signal: AbortSignal): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader(),
+    decoder = new TextDecoder();
+  const cancel = () => {
+    void reader.cancel(signal.reason).catch(() => {});
+  };
+  signal.addEventListener('abort', cancel, { once: true });
+  let text = '',
+    bytes = 0;
+  try {
+    while (bytes < 16000) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) break;
+      const retained = value.subarray(0, 16000 - bytes);
+      bytes += retained.byteLength;
+      text += decoder.decode(retained, { stream: true });
+    }
+    return text + decoder.decode();
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+/**
  * 官方路由使用 thinking 开关及受支持强度；兼容端点保留通用 reasoning_effort。
  *
  * EN: Official routes use the thinking switch and supported effort; compatible endpoints retain generic reasoning_effort.
@@ -400,11 +432,12 @@ export class NativeProvider implements ProviderAdapter {
       const retryAfterMs = Number.isFinite(parsedRetry) ? parsedRetry : 0;
       let body: any;
       try {
-        body = JSON.parse((await response.text()).slice(0, 16000));
+        body = JSON.parse(await errorBody(response, signal));
         if (!body || typeof body !== 'object' || Array.isArray(body)) body = {};
       } catch {
         body = {};
       }
+      callerSignal.throwIfAborted();
       throw providerFailure(
         body.error?.code,
         response.status,

@@ -9,6 +9,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { AppError } from '../../contracts/src/index.js';
+type ProcessStatus = { exitCode: number | null; truncated: boolean; timedOut: boolean };
+type OutputStream = 'stdout' | 'stderr';
 /**
  * 仅传递启动程序和定位用户目录所需的环境变量，不继承其他变量。
  * EN: Pass only variables required to locate programs and user directories instead of inheriting the
@@ -82,7 +84,7 @@ export class Processes {
    * continue consuming excess output but decode only retained bytes. A timeout terminates the process
    * and sets timedOut; startup failure rejects.
    */
-  run(
+  async run(
     taskId: string,
     program: string,
     args: string[],
@@ -90,13 +92,69 @@ export class Processes {
     timeout: number,
     outputLimit: number,
     signal?: AbortSignal,
-  ): Promise<{
-    exitCode: number | null;
-    stdout: string;
-    stderr: string;
-    truncated: boolean;
-    timedOut: boolean;
-  }> {
+  ): Promise<ProcessStatus & { stdout: string; stderr: string }> {
+    let stdout = '',
+      stderr = '';
+    const stdoutDecoder = new StringDecoder('utf8'),
+      stderrDecoder = new StringDecoder('utf8');
+    const result = await this.execute(
+      taskId,
+      program,
+      args,
+      cwd,
+      timeout,
+      outputLimit,
+      signal,
+      (target, data) => {
+        if (target === 'stdout') stdout += stdoutDecoder.write(data);
+        else stderr += stderrDecoder.write(data);
+      },
+    );
+    // 流关闭后结算尾部；超限或中断留下的不完整编码仍按 UTF-8 替换字符呈现。
+    // EN: Flush trailing bytes after closure, retaining UTF-8 replacement semantics for incomplete output after limits or interruption.
+    return { ...result, stdout: stdout + stdoutDecoder.end(), stderr: stderr + stderrDecoder.end() };
+  }
+  /**
+   * 按相同共享预算保留原始字节，供 Git 等机器可读输出使用；不经过文本解码。
+   * EN: Preserve raw bytes under the same shared budget for machine-readable output such as Git patches, without text decoding.
+   */
+  async runBytes(
+    taskId: string,
+    program: string,
+    args: string[],
+    cwd: string,
+    timeout: number,
+    outputLimit: number,
+    signal?: AbortSignal,
+  ): Promise<ProcessStatus & { stdout: Buffer; stderr: Buffer }> {
+    const stdout: Buffer[] = [],
+      stderr: Buffer[] = [];
+    const result = await this.execute(
+      taskId,
+      program,
+      args,
+      cwd,
+      timeout,
+      outputLimit,
+      signal,
+      (target, data) => (target === 'stdout' ? stdout : stderr).push(Buffer.from(data)),
+    );
+    return { ...result, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) };
+  }
+  /**
+   * 两种输出接口共用进程登记、字节截断、取消、超时和关闭处理。
+   * EN: Share process ownership, byte limits, cancellation, timeouts, and closure across both output interfaces.
+   */
+  private execute(
+    taskId: string,
+    program: string,
+    args: string[],
+    cwd: string,
+    timeout: number,
+    outputLimit: number,
+    signal: AbortSignal | undefined,
+    collect: (target: OutputStream, data: Buffer) => void,
+  ): Promise<ProcessStatus> {
     return new Promise((resolve, reject) => {
       signal?.throwIfAborted();
       const child = spawn(program, args, {
@@ -106,27 +164,20 @@ export class Processes {
         windowsHide: true,
         detached: process.platform !== 'win32',
       });
-      let stdout = '',
-        stderr = '',
-        bytes = 0,
+      let bytes = 0,
         truncated = false,
         timedOut = false;
-      const stdoutDecoder = new StringDecoder('utf8'),
-        stderrDecoder = new StringDecoder('utf8');
       if (child.pid) this.children.set(child.pid, { taskId, child });
       /**
-       * 按共享预算截取原始字节，各流独立保留未完成的 UTF-8 字符，避免数据块边界损坏文本。
-       * EN: Retain raw bytes under the shared budget and preserve incomplete UTF-8 characters separately for each stream across chunk boundaries.
+       * 按共享预算截取原始字节，交给对应的文本解码或原始字节收集器。
+       * EN: Retain raw bytes under the shared budget for the text decoder or raw-byte collector.
        */
-      const record = (target: 'stdout' | 'stderr', data: Buffer) => {
+      const record = (target: OutputStream, data: Buffer) => {
         // 两个输出流共用上限，以实际到达顺序分配剩余字节。
         // EN: Both streams share one budget, allocating remaining bytes in actual arrival order.
         const remaining = Math.max(0, outputLimit - bytes);
         bytes += data.length;
-        const decoder = target === 'stdout' ? stdoutDecoder : stderrDecoder;
-        const chunk = decoder.write(data.subarray(0, remaining));
-        if (target === 'stdout') stdout += chunk;
-        else stderr += chunk;
+        if (remaining > 0) collect(target, data.subarray(0, remaining));
         if (bytes > outputLimit) truncated = true;
       };
       child.stdout?.on('data', (data) => record('stdout', data));
@@ -160,12 +211,8 @@ export class Processes {
         reject(new AppError('PROCESS_START', error.message));
       });
       child.on('close', (exitCode) => {
-        // 流关闭后结算尾部；超限或中断留下的不完整编码仍按 UTF-8 替换字符呈现。
-        // EN: Flush trailing bytes after closure, retaining UTF-8 replacement semantics for incomplete output after limits or interruption.
-        stdout += stdoutDecoder.end();
-        stderr += stderrDecoder.end();
         cleanup();
-        resolve({ exitCode, stdout, stderr, truncated, timedOut });
+        resolve({ exitCode, truncated, timedOut });
       });
     });
   }

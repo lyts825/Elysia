@@ -1064,6 +1064,7 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
     return this.store.tx(() => {
       const task = this.store.require<Task>('tasks', taskId),
         run = this.store.require<Run>('runs', task.runId);
+      this.assertCurrentTaskContract(task, run);
       invariant(!this.store.getExecutionHold(run.id), 'STOPPED', '运行已持久停止，需显式恢复');
       invariant(!run.archived, 'RUN_ARCHIVED', '对话已归档，请先恢复');
       invariant(
@@ -1360,6 +1361,15 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
       return next;
     });
   }
+  /** 旧约定的分支仅保留历史，恢复和调度均不能借用新计划授权执行。
+   * EN: Replaced-contract branches remain historical; neither recovery nor scheduling may borrow new-plan authorization. */
+  private assertCurrentTaskContract(task: Task, run: Run) {
+    invariant(
+      task.contractVersion === run.contract.version,
+      'TASK_CONTRACT_STALE',
+      '该代理属于旧版任务约定，不能继续执行；请在当前计划中重新安排此工作',
+    );
+  }
   /**
    * 恢复/切换模型的共同检查点：记录必须属于当前运行，执行、未知计费及工具配对均已收束。
    * restartable 只描述可恢复的状态原因；不能代替计划、用户问题或验收所需的专门决定。
@@ -1377,6 +1387,7 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
       'MODEL_SWITCH_DENIED',
       '请选择处于等待或失败状态的代理',
     );
+    this.assertCurrentTaskContract(task, run);
     const requests = this.store.requestLedger({ runId: run.id, taskId: task.id }),
       operations = this.store.all<Operation>('tool_operations', run.id).filter((o) => o.taskId === task.id);
     invariant(
@@ -1716,19 +1727,23 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
         invariant(run.authorized || root.phase === 'planning', 'NOT_AUTHORIZED', '请先接受具体计划');
         const restarting = tasks.filter(
           (t) =>
-            t.status === 'FAILED' ||
-            (t.status === 'CANCELLED' && t.id === taskId) ||
-            (t.status === 'WAITING' &&
-              [
-                'paused',
-                'interrupted',
-                'limit',
-                'rate_limit',
-                'subscription_limit',
-                'terminal_unavailable',
-                'no_progress',
-              ].includes(t.waitReason ?? '')),
+            t.contractVersion === run.contract.version &&
+            (t.status === 'FAILED' ||
+              (t.status === 'CANCELLED' && t.id === taskId) ||
+              (t.status === 'WAITING' &&
+                [
+                  'paused',
+                  'interrupted',
+                  'limit',
+                  'rate_limit',
+                  'subscription_limit',
+                  'terminal_unavailable',
+                  'no_progress',
+                ].includes(t.waitReason ?? ''))),
         );
+        // 重规划取消的旧分支保留记录，但当前计划的授权不能重新激活旧约定中的任务。
+        // EN: Retain replaced branches as history; current-plan authorization cannot reactivate an old contract.
+        this.assertCurrentTaskContract(root, run);
         // 用户暂停保留待核验操作。未知模型用量仍按原预算保留，不单独阻止这里的显式继续。
         // EN: Pausing keeps pending operations. Unknown model usage retains its budget reservation.
         const paused = new Set(

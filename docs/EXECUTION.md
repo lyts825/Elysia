@@ -2,55 +2,50 @@
 
 ## 当前迭代
 
-2026-11-13，v1.26.12 → v1.26.13，基线为 `1b610c7`，本轮本地交付已完成。四项修复、48 项完整离线检查和 6 项实际便携程序检查均已通过。数据库沿用 schema12，最低读取版本为 1.26.0。
+2026-11-13，v1.26.13 → v1.26.14，基线为 `63e29e4`，状态为待验收。三项修复和 50 项完整离线检查已通过，Windows 便携程序尚待制作和检查。沿用 schema12 和最低读取版本 1.26.0。
 
 ## 范围与验收
 
 | 优先级 | 事项 | 状态 | 负责人及验收依据 |
 | --- | --- | --- | --- |
-| P1 | 已接收的新合同或补充不得被旧模型响应越过 | 已完成 | 运行控制代理实施，主代理整合；7 组在独立源码副本同次通过，包含 async、legacy、合同重规划和评审门禁。 |
-| P1 | 工作区集成使用原始文件差异 | 已完成 | 数据交付代理实施，主代理整合；5 组通过，覆盖转换器、UTF-8 文本、二进制补丁、冲突与权限。 |
-| P1 | 派生目标的旧响应不得覆盖新草稿 | 已完成 | 界面代理实施，主代理整合；15 组真实应用回归通过，包含草稿保存重载、正常派生与普通新建恢复。 |
-| P2 | 命令分块输出保留完整 UTF-8 字符 | 已完成 | 主代理实施；6 组通过，覆盖双输出流、共享字节上限、不完整编码、超时、取消和真实工具记录。 |
-| P2 | 独立完整验收与 Windows 本地交付 | 已完成 | 完整离线验收 48 项、实际便携检查 6 项通过，ZIP 的 4180 个文件逐项校验通过。 |
+| P1 | 非 UTF-8 文本工作区集成保留实际文件字节 | 已完成 | 数据交付代理实施，主代理整合；15 组集成专项与原字符串输出 6 组均在完整验收中通过。 |
+| P1 | 新合同替代的旧分支不能借用新计划继续执行 | 已完成 | 运行控制代理实施，界面代理交叉复核；5 组通过，覆盖真实重规划、正常恢复、旧分支调度拒绝与核验门禁。 |
+| P2 | 模型错误正文有界处理并传递用户取消 | 已完成 | 主代理实施，界面代理交叉复核；9 组通过，包含真实本地 HTTP、分块编码、超大块与取消。 |
+| P2 | 独立完整验收与 Windows 本地交付 | 待验收 | 完整离线检查 50 项通过；便携包制作和实际程序检查待执行。 |
 
 ## 复现与专项证据
 
-命令进程按字节分批写入“中文🙂完成”和“错误🚀记录”，原实现将两份完整文本解码为替换字符，且没有超限。原始证据为 `.local-qa/process-output-audit-next-JG1xfG/`。修复为每个输出流分别保留 UTF-8 解码状态；6 组专项通过，包含真实 exec、后台作业及持久结果，证据为 `.local-qa/process-output-v12613-zTnGVt/`。
+非 UTF-8 且没有 NUL 的文件被 Git 识别为文本。新增场景中集成操作为 DONE，实际字节却被替换字符编码覆盖；修改、删除和含中文、空格、emoji 路径的重命名误报冲突。原始证据为 `.local-qa/integration-bytes-v12614-8dlrP0/`，使用真实 Kernel、ToolGateway 和 Git，源工作区保持不变。
 
-已接受计划运行中，真实消息接口保存新增验收项并返回待处理回执。旧响应仍按旧的 1 项要求提交后，合同有 2 项要求，任务却进入 DONE；重规划消息停在 PENDING，恢复返回 INVALID_STATE。对照场景正常完成。证据为 `.local-qa/native-contract-finalization-audit-FAhImO/`。
+集成补丁改用原始字节通道，复用命令的共享字节上限、取消、超时和进程清理。15 组专项通过，报告为 `.local-qa/integration-bytes-v12614-uwA0BY/`；原字符串输出、真实 exec 和后台作业 6 组兼容通过，报告为 `.local-qa/process-output-v12613-yVt5B9/`。文字差异展示产物仍使用 UTF-8，本轮修复作用于实际文件集成。
 
-最终完成事务已核对待处理输入。最终 7 组已在完整验收中同次通过，日志为 `.local-qa/release-report-v1.26.13/native-finalization.log`。合同修改用例覆盖重新规划、明确接受新计划和继续交付；同行评审用例仅验证提交门禁与进入评审，未执行完整评分闭环。
+真实接口接受计划 1 后，用户撤销旧文件分支并重规划，随后明确接受没有子任务的计划 2。旧子任务仍属于合同 1 且已取消，但恢复入口允许继续，执行器在合同 2 的运行中执行旧任务并写入文件。原始证据为 `.local-qa/stale-plan-resume-audit-v12614-qnQyz6/`。本轮恢复与调度门禁检查合同归属，保留历史记录，不重置累计预算。
 
-真实子任务修改文件并完成后，父任务集成受仓库 textconv 影响，生成空补丁并报告 DONE，父文件未更新。只移除私有仓库的展示转换器配置后，同一路径正确集成。证据为 `.local-qa/integration-textconv-review-WPR6DO/`。上述复现均使用隔离数据，没有外部模型调用。
+恢复专项 5 组同次通过，报告为 `.local-qa/stale-plan-recovery-v12614-JXBFeS/`。旧分支被误置为 READY 时，真实调度拒绝并置为 FAILED，不会反复请求模型；当前根仍可暂停、整体恢复并继续执行。核验门禁组使用持久记录夹具与直接内核调用，不代表完整供应商故障流程。修复不回滚历史已经发生的文件写入。
 
-集成补丁已禁用外部差异程序和展示转换器，5 组专项通过。普通文本与二进制文件逐字节一致；冲突仍保留待核验状态，只读权限仍拒绝操作。报告为 `.local-qa/integration-bytes-v12613-p6U1iu/`。
+模型 HTTP 错误路径完整消费 262144 字节后才截取诊断；真实本地 HTTP 429 响应尚未结束时，用户取消又被转换为可重试的 PROVIDER_HTTP。原始证据为 `.local-qa/provider-error-body-audit-v12614-Z1cHSz/`。修复后的 9 组通过，报告为 `.local-qa/provider-error-body-v12614-dhQgTK/`，外网和真实凭据调用均为 0。
 
-侧栏“以此目标新建”的完整目标尚未返回时，新建独立对话并输入另一份草稿。真实工作台保存为 revision 2 后，迟到目标覆盖草稿并保存为 revision 3，重载后新输入仍丢失。证据为 `.local-qa/sidebar-derived-draft-repro-next-CrueHU/`，使用真实界面和服务、隔离数据；原会话保持不变。
+错误诊断最多保留并解码 16000 个原始字节，达到上限后不再继续读取并取消剩余正文。单次读取可能收到更大的数据块，不将该上限描述为网络接收量上限。用户取消保留原始原因；凭据失效、内部超时和正文读取失败仍使用既有 HTTP 错误映射。成功 SSE 的完成检测、工具身份与用量规则保持不变。
 
-派生创建已在点击时记录操作意图，并在应用结果前核对导航和草稿。15 组真实应用与隔离服务回归通过，普通新建可载入已有项目草稿，正常复制和派生仍可用。报告为 `.local-qa/sidebar-derived-draft-v12613-Arpkt5/`。完整验收按 44 个入口、74 份材料执行，连同类型检查与构建共 48 项。
+首轮完整验收的前 7 项通过，集成材料 14/15 通过；含 Unicode 路径的用例在首次创建工作区时遭遇 Git 的 `$GIT_DIR too big`，该用例尚无工具操作记录。失败源码保留在 `.local-qa/release-repro-v12614-VJSfxV/`，失败报告、验收包及 ZIP 保留为 `.local-qa/release-report-v1.26.14-failed-git-depth/` 和 `.local-qa/acceptance-v1.26.14-failed-git-depth` 及同名 ZIP。
 
-首轮完整验收的失败报告、包和源码副本分别保留在 `.local-qa/release-report-v1.26.13-failed-prepare-handshake/`、`.local-qa/acceptance-v1.26.13-failed-prepare-handshake` 及同名 ZIP、`.local-qa/release-repro-v12613-PbgTd5/`。旧夹具在 ZIP 已创建但归属凭证尚未写入时强杀子进程，恢复按现有规则保留了无法确认归属的文件。修正仅涉及本版测试的就绪条件，保留确认归属后必须回收的断言和原失败现场，不放宽生产清理规则。
+直接 Git 的 5 组隔离对照表明，当前 Windows Git 在该深度下对纯 ASCII 内容也同样失败；只缩短目标路径后成功，证据为 `.local-qa/git-depth-v12614-CmkM3b/`。测试仅缩短四个合成用例目录名，真实中文、空格、emoji 文件名与全部字节断言保留。现有 Git 深路径创建限制仍存在，后续单独处理，不把本轮集成通过扩大为所有目录深度均可创建工作树。
 
-修正后的导出作业材料保留原有 11 组，并加入凭证写入前强杀的边界，12 组通过，报告为 `.local-qa/project-bundle-jobs-v12613-rXHHk5/`。缺少凭证的零字节 ZIP 和目录身份保持不变，新作业仍可创建和处置。集成专项核对 UTF-8 文本和 Git 二进制补丁，未覆盖被 Git 识别为文本的其他编码；使用说明不承诺任意编码逐字节保真。
+调整后的材料在与失败副本等深的独立源码目录中 15/15 通过，报告为 `.local-qa/release-depth-v12614-NTnQps/.local-qa/integration-bytes-v12614-bKqyRy/result.json`。正式修复源码未变，旧材料和失败报告均保留。
 
-## 本轮交付
+## 本轮源码验收
 
-独立源码副本从没有测试材料的状态导入本版包，48 项完整离线验收通过，报告为 `.local-qa/release-report-v1.26.13/verification.json`。Windows 发行门禁核对通过，成功副本 `.local-qa/release-repro-v12613-NWo7Ej/` 已清理。验收包为 `.local-qa/acceptance-v1.26.13` 及同名 ZIP，共 74 份材料、44 个入口；ZIP 的 75 个文件已逐项核对，证明为 `.local-qa/acceptance-archive-v1.26.13.json`。
+独立源码副本从没有测试材料的状态导入本版包，50 项完整离线验收通过，报告为 `.local-qa/release-report-v1.26.14/verification.json`。Windows 发行门禁核对通过，成功副本 `.local-qa/release-repro-v12614-hyjqAC/` 已清理。验收包为 `.local-qa/acceptance-v1.26.14` 及同名 ZIP，共 76 份材料、46 个入口；ZIP 的 77 个文件已逐项核对，证明为 `.local-qa/acceptance-archive-v1.26.14.json`。
 
-便携程序从干净源码提交 `de0d7ed` 制作，后续交付记录仅修改文档；本地版本标签为 `v1.26.13`，构建输入摘要保持为 `72a2ada650807df69e818b7170d4b6c5c3dd43d8d508e0d4c7bcd72579cb393b`。实际包内 Node 和 Electron 完成 6 项检查：生产依赖解析、不依赖系统 Node/pnpm、隐藏启动、重复启动复用、安全退出、运行后文件校验。报告为 `.local-qa/windows-portable-v1.26.13.json`。
-
-程序包为 `.elysia-runtime/releases/Elysia-1.26.13-win-x64.zip`，大小为 201983622 字节，SHA-256 为 `64d4c18afc63b15428029ee77a52509ee1cb1ea03844c7a8cdab9bc775cc93dd`。ZIP 的 4180 个文件与分发清单逐项匹配，报告为 `.local-qa/archive-verification-v1.26.13.json`。成功的便携启动夹具已清理，程序目录没有新增运行文件。程序未签名，未对外发布。
-
-下一轮优先复核被 Git 识别为文本的非 UTF-8 文件经工作区集成后的内容，按实际复现决定修复范围；当前仅记录该验收缺口。真实供应商、Docker 与桌面物理交互的既有缺口见下文。
+当前构建输入摘要为 `4f66bce5f2a14b41aad25550552b8b2335bc2d9710a92c01c4286280e7e4897f`。源码将先提交，再从干净提交制作便携程序并检查实际启动与退出，之后建立本版交付标签。深路径对照和首轮失败现场保留，供后续处理现有 Git 限制。
 
 ## 上一版交付
 
-v1.26.12 已本地提交 `1b610c7` 并建立标签 `v1.26.12`。完整离线验收 44 项、实际便携程序检查 6 项通过；ZIP 中的 4180 个文件与清单逐项核对。报告分别为 `.local-qa/release-report-v1.26.12/verification.json`、`.local-qa/windows-portable-v1.26.12.json` 和 `.local-qa/archive-verification-v1.26.12.json`。
+v1.26.13 的源码提交为 `de0d7ed`，交付记录提交为 `63e29e4`，本地标签为 `v1.26.13`。完整离线验收 48 项、实际便携程序检查 6 项通过，ZIP 的 4180 个文件逐项核对通过。报告为 `.local-qa/release-report-v1.26.13/verification.json`、`.local-qa/windows-portable-v1.26.13.json` 和 `.local-qa/archive-verification-v1.26.13.json`。
 
-程序包为 `.elysia-runtime/releases/Elysia-1.26.12-win-x64.zip`，验收材料为 `.local-qa/acceptance-v1.26.12` 及同名 ZIP。成功验收的临时源码副本和便携启动夹具已清理，复现原件与有用材料保留。未签名，未对外发布。
+程序包为 `.elysia-runtime/releases/Elysia-1.26.13-win-x64.zip`，验收包为 `.local-qa/acceptance-v1.26.13` 及同名 ZIP。成功验收的临时源码副本和便携启动夹具已清理；旧准备阶段握手失败的源码、包与报告仍保留。程序未签名，未对外发布。
 
-自动审批此前拒绝的回归缓存和目录继续保留。本轮另拒绝删除初次失败夹具 `.local-qa/native-contract-finalization-audit-kaDmiH`，仅返回 `blocked by policy`；未重试删除，未将这些材料纳入 Git。
+自动审批此前拒绝清理的目录和缓存继续保留，包括 `.local-qa/native-contract-finalization-audit-kaDmiH`；原拒绝仅返回 `blocked by policy`。本轮未再次尝试清理这些目标，测试材料未纳入 Git。
 
 ## 文档与历史
 
@@ -64,7 +59,7 @@ v1.26.10 的完整离线验收报告为 `.local-qa/release-report-v1.26.10/verif
 
 保留源码、锁文件、启动与维护脚本、运行资源、提示词、技能和必要文档。依赖、构建输出、环境密钥、运行数据、测试脚本、截图、报告、便携包及临时文件由精确忽略规则排除。验证运行器和第三方许可证是必要工程文件，继续跟踪。
 
-公开仓库为 [lyts825/Elysia](https://github.com/lyts825/Elysia)。v1.26.2 已推送至 `main`。v1.26.13 已完成本地源码、验收材料、便携程序及版本标签交付，未推送远端。
+公开仓库为 [lyts825/Elysia](https://github.com/lyts825/Elysia)。v1.26.2 已推送至 `main`。v1.26.13 已完成本地交付；v1.26.14 正在本地实施和验收，未推送远端。
 
 ## 未完成的验收与能力边界
 

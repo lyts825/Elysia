@@ -375,12 +375,17 @@ export function workspaceTools(
       invariant(add.exitCode === 0, 'GIT_STAGE_FAILED', add.stderr);
       // 应用补丁必须保留原始字节，禁用仅供查看的外部 diff 和 textconv。
       // EN: Apply raw-byte patches, disabling presentation-only external diff and textconv.
-      const patch = await run(
+      const patch = await context.processes.runBytes(
+        task.id,
+        'git',
         ['diff', '--cached', '--no-ext-diff', '--no-textconv', child.baseline!, '--binary'],
         child.workspace!,
+        60000,
+        200000,
+        signal,
       );
       invariant(patch.exitCode === 0 && !patch.truncated, 'DIFF_FAILED', '子任务 diff 失败或过大');
-      if (patch.stdout) {
+      if (patch.stdout.length) {
         const patchFile = path.join(
           context.store.directory,
           'workspaces',

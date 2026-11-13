@@ -128,7 +128,10 @@ export function pluginServices(
       cancel: gateway.backgroundJobs.cancel.bind(gateway.backgroundJobs),
     }),
     catalogueBudget,
-    processes: Object.freeze({ run: gateway.processes.run.bind(gateway.processes) }),
+    processes: Object.freeze({
+      run: gateway.processes.run.bind(gateway.processes),
+      runBytes: gateway.processes.runBytes.bind(gateway.processes),
+    }),
     mcp: Object.freeze({
       inspect: gateway.mcp.inspect.bind(gateway.mcp),
       call: gateway.mcp.call.bind(gateway.mcp),
