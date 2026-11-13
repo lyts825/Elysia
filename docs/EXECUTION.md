@@ -2,19 +2,44 @@
 
 ## 当前迭代
 
-2026-11-13，v1.26.14 → v1.26.15，基线为 `7599bda`。本轮本地交付已完成，三项修复、53 项完整离线验收和 6 项实际便携程序检查均已通过。沿用 schema12 和最低读取版本 1.26.0。
+2026-11-13，v1.26.15 → v1.26.16，基线为 `bb21adf`。内部 Git 过滤器、合并驱动、文件监控与配置式 hooks 修复已通过独立完整验收 56 项，Windows 便携交付尚在进行。沿用 schema12、最低读取版本 1.26.0，依赖与锁文件不变。
 
 ## 范围与验收
 
 | 优先级 | 事项 | 状态 | 负责人及验收依据 |
 | --- | --- | --- | --- |
-| P1 | Windows 深路径工作区、差异与预览 | 已完成 | 数据交付代理实施、界面代理复核；专项 7 组通过，包含同盘、跨盘、关联工作树、原始字节集成与预览。 |
-| P1 | 准备中断后的完整性与归属核验 | 已完成 | 运行控制代理实施、界面代理复核；专项 10 组通过，完整检出可恢复，残片和他人索引保留并拒绝。 |
-| P1 | 内部 Git 操作跳过项目 hooks | 已完成 | 主代理实施、界面代理复核；专项 4 组通过，显式授权 exec 保持原行为。 |
-| P2 | 项目路径与失败恢复的界面边界 | 已完成 | 只读审查未发现需要修改界面的实证问题；现有错误提示和继续入口保持。 |
-| P2 | 独立完整验收与 Windows 本地交付 | 已完成 | 主代理；53 项完整验收、6 项便携检查通过，ZIP 的 4182 个文件逐项匹配。 |
+| P1 | Git 内容过滤器、监控程序与实际命令授权 | 已完成 | 最终源码在完整包中通过 21 组，内部操作拒绝外部转换，不静默跳过。 |
+| P1 | 自定义 Git 合并驱动器的执行边界 | 已完成 | 最终源码在完整包中同次通过 21 组，包括歧义属性的冲突核验。 |
+| P1 | 终端工作区签名与实际字节变化 | 阻塞 | 自动内容检查以 possible cybersecurity risk 中断子任务；尚无错误验收证据，停止该方向复现并保留现场，未修改正式源码。 |
+| P2 | 独立完整验收与 Windows 本地交付 | 进行中 | 主代理；52 个入口、82 份材料，含类型与构建共 56 项，随后核对便携程序。 |
 
-## 复现与修复证据
+## 本轮审视证据
+
+内部 Git 在 exec=false、规划阶段，以及冻结 Docker 命令后端的任务中，仍可在宿主执行 clean/smudge/process 与 fsmonitor。真实隔离复现 5 组通过，原始报告为 `.local-qa/git-autoexec-audit-v12616-T0LJ5A/result.json`。自定义合并驱动器另有 2 组真实父子集成证据，报告为 `.local-qa/git-merge-driver-audit-v12616-QsSJE7/result.json`；显式命令后端未被调用。原文件和配置保持，外网及真实模型未调用。
+
+目录 hooks 限制不能阻止配置式 hooks，基线复现在 `.local-qa/git-config-hooks-audit-v12616-402RiE/result.json`。内部命令补充 reference-transaction、post-index-change 与 post-checkout 事件开关；升级材料保留原有四组断言，并确认显式授权 exec 仍执行原 hooks。候选检查 4 组通过，本版完整包还将验证最终源码。
+
+内部操作在实际工作区读取有效配置、冻结基线或当前文件属性，按转换方向拒绝外部驱动，并设置命令级后备限制；不修改配置、不静默跳过转换。条件配置对照证明源仓库判断不能代替目标工作区：所有平台统一先登记空工作区，再核对目标配置并检出基线；既有目录继续只核验。外部驱动没有独立授权入口，任务 exec 权限也不作为隐式放行依据。
+
+终端同步适配专项 6 组通过，证据为 `.local-qa/git-terminal-policy-v12616-LGPhr3/result.json`；原签名计算与同步验收边界保持，本项只验证本地 Git 保护，不代表真实 Docker 执行。工作区准备回归升级后 10 组通过，证据为 `.local-qa/workspace-preparation-v12616-SCzsSV/result.json`；分别验证真实暂停窗口、当前过滤器预拒绝和直接 Git 构造的旧版失败检出残片，其余恢复断言保留。旧 v15 材料不改写。
+
+冻结后的过滤器专项 21 组通过，报告为 `.local-qa/git-autoexec-v12616-SGoeJ3/result.json`，覆盖单向过滤器、内建编码、冻结属性、全局与条件配置、预览，以及补丁新增属性。合并专项前 20 组通过，报告为 `.local-qa/git-merge-driver-v12616-niYud3/result.json`；三个保留名称的字面驱动及裸属性另有一组 6 场景通过，报告为 `.local-qa/git-merge-driver-v12616-aBtMo9/result.json`。Git 执行阶段才能区分的属性，以及仅父目录配置使新属性生效的情况，明确保留冲突索引并进入核验，不宣称没有副作用。正常预检拒绝则保持双方文件、索引与配置。
+
+签名审计的首个材料因“文本 diff OID 应为 40 位”的错误前提断言失败，不能作为产品缺陷证据；暂存后的真实补丁对照仍不同。现场为 `.local-qa/terminal-signature-audit-v12616-Ydc4xu/` 与 `.local-qa/terminal-signature-prefix-v12616-ICnx4N/`。后续分支被自动内容检查中断，未重试，未生成或运行 not_applied 复现；两项进程均已退出，无已知存活夹具进程。
+
+## v1.26.16 本地验收与交付
+
+本版验收包含 82 份材料、52 个入口，连同类型检查和生产构建共 56 项。上一版 75 份材料原样保留，准备恢复与 hooks 材料升级，并新增外部驱动、合并驱动和终端同步保护三个入口。包为 `.local-qa/acceptance-v1.26.16` 及同名 ZIP；ZIP 的 83 个文件逐项核对通过，大小 479649 字节，SHA-256 为 `eb2c9d3de1071d3cdd41df8a2a9a3eba95d2ffebd993f2628f22fb123fa27832`。归档证明为 `.local-qa/acceptance-archive-v1.26.16.json`。
+
+独立源码副本首次导入本版材料后，56 项完整验收与 Windows 发行门禁通过。报告为 `.local-qa/release-report-v1.26.16/verification.json`，源码输入摘要为 `db088fa5451b60b549658361c0376a53ea65031268cf8f71b3074164257c9561`。六个直接相关入口的 69 组明细保存在 `.local-qa/release-specific-v1.26.16.json`，包括两项真实 D/C 跨盘场景。终端专项仍只验证本地 Git 查询，真实 Docker、供应商和桌面物理交互缺口保留。
+
+证据汇总辅助脚本曾因旧 hooks 报告没有总状态字段退出，完整验收本身已通过；随后核对其四组结果、入口退出码与源码哈希完成汇总，没有改写原报告或重跑测试。经过与当前源码的再次绑定核对，明细已保存，过程证据为 `.local-qa/release-evidence-collection-v1.26.16.json`。
+
+自动审批拒绝清理成功验收后的临时源码副本，返回 `blocked by policy`，因此保留 `.local-qa/release-repro-v12616-kFZytl`，不换方法重试；其依赖目录链接已正常解除。跨盘诊断材料、原始复现与失败现场继续保留；测试材料均未纳入 Git。清理状态见 `.local-qa/release-cleanup-v1.26.16.json`，此前被拒绝的清理未再次尝试。
+
+Windows 程序包及实际便携启动检查尚未完成，未对外发布。
+
+## v1.26.15 复现与修复证据
 
 真实 Git 与工具网关在 222 字符工作树目标上重现创建失败，证据为 `.local-qa/worktree-depth-v12615-Vb4RJL/`。对照表明，只开启 `core.longpaths` 无法绕过内部显式 `GIT_DIR` 长度检查；相对路径只解决同盘情形。跨盘候选对照保留在 `.local-qa/worktree-cross-v12615-FbXelF/`，机制可对照 [当前 Git for Windows 源码](https://github.com/git-for-windows/git/blob/v2.55.0.windows.5/setup.c#L1082)。
 
@@ -28,7 +53,7 @@ Windows 新工作区先登记，再从目标目录检出基线，只有本次新
 
 命令执行权限为 false 时，内部准备和差异入口仍触发 `post-checkout`、`post-index-change`。原始证据为 `.local-qa/git-hooks-audit-v12615-NIsuUt/`。内部创建、差异和集成现使用命令级设置跳过 hooks；4 组在最终源码的完整包中再次通过，详细结果与其余新增专项一并保存在 `.local-qa/release-specific-v1.26.15.json`。显式授权的 exec 保持 hook 行为，仓库配置字节不变；过滤器等其他 Git 机制不在本次 hooks 限制范围内。
 
-## 本轮交付
+## v1.26.15 交付
 
 本版包包含 79 份材料、49 个入口，连同类型检查与生产构建共 53 项。上一版的 74 份业务材料原样保留，门禁和规格升级为本版，新增三个入口。包为 `.local-qa/acceptance-v1.26.15` 及同名 ZIP；ZIP 的 80 个文件已逐项核对，证明为 `.local-qa/acceptance-archive-v1.26.15.json`。ZIP 大小 460797 字节，SHA-256 为 `d6894efc24a8e7e70290fa612c8e62b581ff5888cf38f98a07cd5bc3b0d21ae7`。
 

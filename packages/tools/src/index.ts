@@ -12,6 +12,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { Processes } from './processes.js';
 import { internalGitArgs } from './internal-git.js';
+import { protectInternalGit } from './git-policy.js';
 import { assertPreparedWorktree } from './workspace-preparation.js';
 import { ConfiguredCommandRunner, type CommandRunner } from './command-runner.js';
 import { lookup } from 'node:dns/promises';
@@ -551,9 +552,8 @@ export class ToolGateway {
           signal,
         );
       } else {
-        // Windows 的原生 checkout 子进程给 GIT_DIR 传入绝对路径，先注册再从目标目录检出以避开其长度检查。
-        // EN: Native Windows checkout passes an absolute GIT_DIR; register first, then discover the repository from the target directory for checkout.
-        const separateCheckout = process.platform === 'win32';
+        // 先建立目标再按目标的条件配置核对转换；同时避免 Windows 原生 checkout 的绝对 GIT_DIR 长度限制。
+        // EN: Create the target first to inspect its effective conditional configuration, also avoiding native Windows checkout's absolute GIT_DIR limit.
         const r = await this.processes.run(
           task.id,
           'git',
@@ -563,7 +563,7 @@ export class ToolGateway {
             'worktree',
             'add',
             '--detach',
-            ...(separateCheckout ? ['--no-checkout'] : []),
+            '--no-checkout',
             '--',
             directory,
             project.baseline,
@@ -575,13 +575,18 @@ export class ToolGateway {
         );
         invariant(r.exitCode === 0 && !r.timedOut, 'WORKTREE_FAILED', '创建 worktree 失败：' + r.stderr);
         signal.throwIfAborted();
-        if (separateCheckout) {
+        {
+          const protection = await protectInternalGit(this.processes, task.id, directory, {
+            kind: 'checkout',
+            tree: project.baseline,
+            signal,
+          });
           // 仅检出本次刚创建的工作区；恢复时已有目录只核验，不能重置用户文件或中断现场。
           // EN: Populate only the workspace created by this call; existing directories are verified without resetting user files or interrupted state.
           const checkout = await this.processes.run(
             task.id,
             'git',
-            internalGitArgs(['reset', '--hard', '--no-recurse-submodules', project.baseline]),
+            internalGitArgs([...protection, 'reset', '--hard', '--no-recurse-submodules', project.baseline]),
             directory,
             60000,
             20000,
@@ -1040,10 +1045,14 @@ export class ToolGateway {
    */
   async diff(task: Task, signal: AbortSignal) {
     invariant(task.baseline, 'GIT_REQUIRED', '当前任务没有 Git 基线，无法生成差异');
+    const protection = await protectInternalGit(this.processes, task.id, task.workspace!, {
+      kind: 'clean',
+      signal,
+    });
     const added = await this.processes.run(
       task.id,
       'git',
-      internalGitArgs(['add', '--all']),
+      internalGitArgs([...protection, 'add', '--all']),
       task.workspace!,
       10000,
       10000,

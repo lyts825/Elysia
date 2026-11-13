@@ -1,6 +1,6 @@
 # 使用指南
 
-本文适用于 v1.26.14，命令在项目根目录执行。首次阅读可先看 [项目首页](../README.md)，版本变化见 [更新记录](../CHANGELOG.md)。
+本文适用于 v1.26.16，命令在项目根目录执行。首次阅读可先看 [项目首页](../README.md)，版本变化见 [更新记录](../CHANGELOG.md)。
 
 - [启动](#启动)
 - [项目与交付](#项目与交付)
@@ -17,9 +17,9 @@
 
 使用已构建的 Windows 便携包时，将整个 ZIP 解压到独立目录，双击 `Elysia.exe`。应用数据继续保存在 `%LOCALAPPDATA%/Elysia`（或显式设置的 `ELYSIA_DATA_DIR`），程序目录中不存用户会话；日志在数据目录 `logs/desktop.log`。升级前关闭旧窗口，将新版解压到新目录再启动，保留原数据与升级前自动备份，不覆盖正在运行的程序。
 
-源码维护者可在已安装锁定依赖的 Windows x64 环境运行 `pnpm package:windows`，并传入 `--verification-bundle 包目录 --verification-report 报告路径`。打包器使用本机 Node 运行时、对应版本的许可证和已安装的生产依赖。默认输出在 `.elysia-runtime/releases/`，包括程序目录、`Elysia-1.26.14-win-x64.zip` 和同名的 `.zip.sha256` 文件。命令及复验步骤见 [验收包与本地交付](VERIFICATION.md)。
+源码维护者可在已安装锁定依赖的 Windows x64 环境运行 `pnpm package:windows`，并传入 `--verification-bundle 包目录 --verification-report 报告路径`。打包器使用本机 Node 运行时、对应版本的许可证和已安装的生产依赖。默认输出在 `.elysia-runtime/releases/`，包括程序目录、`Elysia-1.26.16-win-x64.zip` 和同名的 `.zip.sha256` 文件。命令及复验步骤见 [验收包与本地交付](VERIFICATION.md)。
 
-打包中断后，保留输出目录中的 `.publish-Elysia-1.26.14-win-x64/` 收据和已有产物。使用相同的源码、运行环境、验收输入、输出路径和归档选项，重新运行原命令。遇到归属不明的同名文件时，保留原件，用 `--output` 指定另一目录。收到便携包后，完整解压并运行 `Verify-Elysia.cmd`，核对清单所列文件的内容。
+打包中断后，保留输出目录中的 `.publish-Elysia-1.26.16-win-x64/` 收据和已有产物。使用相同的源码、运行环境、验收输入、输出路径和归档选项，重新运行原命令。遇到归属不明的同名文件时，保留原件，用 `--output` 指定另一目录。收到便携包后，完整解压并运行 `Verify-Elysia.cmd`，核对清单所列文件的内容。
 
 需要 Node.js 24.15 或更高的 24 LTS。首次使用先执行 `pnpm install --frozen-lockfile` 安装锁定依赖，需要 pnpm 11；已配置 Corepack 时可用 `corepack pnpm install --frozen-lockfile`。**随后双击根目录 `Start-Elysia.vbs` 即可打开 Elysia 独立桌面窗口**。已安装依赖时直接用当前 Node 构建，不要求系统 PATH 中有 pnpm。对话和分屏预览均在 Elysia 桌面窗口内；ChatGPT 登录按官方要求在系统浏览器中完成授权后返回。`Start-Elysia.cmd` 是保留终端输出的备用入口。
 
@@ -166,7 +166,9 @@ Git 子工作区集成禁用仓库自定义的 textconv 和外部差异展示，
 
 集成补丁按原始字节传递，非 UTF-8 文本的新增、修改、删除和重命名也保留实际文件内容。命令输出与差异展示仍使用 UTF-8 文本；展示结果不能作为其他编码文件的原始字节副本。
 
-内部工作区创建、差异生成和集成不执行项目的 Git hooks，也不修改仓库或用户的 Git 配置。显式授权的命令执行沿用原配置；Git 过滤器等其他机制不属于这一 hooks 限制。
+内部工作区创建、差异、集成、预览和终端验收禁用 Git 文件监控与相关 hooks，并检查实际文件是否需要外部过滤器或合并驱动。需要这类驱动时停止操作并保留现场，不把未完成的转换当作成功。未使用的全局驱动配置、Git 内建换行和编码转换仍可使用，仓库与用户配置不变；显式授权的命令执行沿用原配置。
+
+当前没有为内部 Git 驱动提供单独授权的入口，允许任务执行命令也不会放行这些自动脚本。依赖 Git LFS 等外部转换的项目，应先在受信任环境生成包含完整文件且不再依赖该转换的工作副本，再注册项目；仅删除过滤器配置可能留下指针文件。首次检出在新目录核对冻结基线属性；该检查使用 `git check-attr --source`，本版在 Git 2.55 上验证，不支持该选项时明确报错。
 
 首次准备工作区时若被中断，继续任务前会核对既有目录的仓库归属、基线、索引和检出状态。无法确认完整时，任务报告错误并保留目录，不会把残缺文件交给模型，也不自动重置。按错误中给出的路径核对并处理现场后，可通过原“继续”入口重试；已经登记的正常工作区保留其中的修改。
 
@@ -438,10 +440,10 @@ pnpm cache:preview --keep 2
 ```powershell
 pnpm typecheck
 pnpm build
-pnpm verify:local --bundle .local-qa/acceptance-v1.26.14 --output .local-qa/windows-recheck-v1.26.14
+pnpm verify:local --bundle .local-qa/acceptance-v1.26.16 --output .local-qa/windows-recheck-v1.26.16
 ```
 
-`verify:local` 先独占创建报告目录，再导入缺失的验收材料。每次复验都应给 `--output` 指定新的末级目录。v1.26.14 的 Windows 完整离线包涵盖运行控制、恢复上下文、连接设置、导出作业和项目导航。运行器先执行前后端类型检查和生产构建，再运行包内入口。
+`verify:local` 先独占创建报告目录，再导入缺失的验收材料。每次复验都应给 `--output` 指定新的末级目录。v1.26.16 的 Windows 完整离线包保留运行控制、恢复、存储和界面检查，并覆盖工作区准备、Git 驱动与 hooks 边界。运行器先执行前后端类型检查和生产构建，再运行包内入口。
 
 普通专项报告用 `pnpm verify:check` 核对。Windows 打包前用 `node scripts/verification.mjs check-windows` 核对发行资格。无参数的 `pnpm verify:local` 仍读取本地 `.local-tests/verify.ts`。完整命令见 [验收包与本地交付](VERIFICATION.md)。
 

@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import {
+  AppError,
   invariant,
   type Artifact,
   type Run,
@@ -21,6 +22,7 @@ import { peerReviewCandidate } from '../../../context/src/peer-review.js';
 import { unicodeBoundary } from '../catalogue.js';
 import { contained } from '../path-policy.js';
 import { internalGitArgs } from '../internal-git.js';
+import { protectInternalGit } from '../git-policy.js';
 import { defineTool, type ToolServices, type ToolInvocation, type ToolContribution } from '../tool-plugin.js';
 import type { PluginContributions } from '../../../plugins/src/index.js';
 const text = z.string().max(2 * 1024 * 1024);
@@ -354,6 +356,10 @@ export function workspaceTools(
       'INTEGRATE_DENIED',
       'Git 工作区写入未授权',
     );
+    // 先检查整个选择集合；正常驱动拒绝不能发生在前一个子任务已经集成之后。
+    // EN: Preflight the whole selection before staging or applying any child.
+    const prepared: { child: Task; cleanProtection: string[]; applyProtection: string[] }[] = [];
+    await protectInternalGit(context.processes, task.id, task.workspace!, { kind: 'clean', signal });
     for (const key of args.taskIds) {
       const child = context.store.require<Task>('tasks', key);
       invariant(
@@ -366,47 +372,112 @@ export function workspaceTools(
         'INTEGRATE_SCOPE',
         '只能集成已完成且基线相同的 Git 后代工作区',
       );
-      /**
-       * 在所选工作目录执行有界Git命令，复用任务身份和取消信号。
-       * EN: Run bounded Git commands in the selected workspace with task ownership and cancellation.
-       */
-      const run = async (args: string[], cwd: string) =>
-        context.processes.run(task.id, 'git', internalGitArgs(args), cwd, 60000, 200000, signal);
-      const add = await run(['add', '--all'], child.workspace!);
-      invariant(add.exitCode === 0, 'GIT_STAGE_FAILED', add.stderr);
-      // 应用补丁必须保留原始字节，禁用仅供查看的外部 diff 和 textconv。
-      // EN: Apply raw-byte patches, disabling presentation-only external diff and textconv.
-      const patch = await context.processes.runBytes(
-        task.id,
-        'git',
-        internalGitArgs(['diff', '--cached', '--no-ext-diff', '--no-textconv', child.baseline!, '--binary']),
-        child.workspace!,
-        60000,
-        200000,
+      const cleanProtection = await protectInternalGit(context.processes, task.id, child.workspace!, {
+        kind: 'clean',
         signal,
-      );
-      invariant(patch.exitCode === 0 && !patch.truncated, 'DIFF_FAILED', '子任务 diff 失败或过大');
-      if (patch.stdout.length) {
-        const patchFile = path.join(
-          context.store.directory,
-          'workspaces',
-          task.runId,
-          operation.id + '.patch',
+      });
+      const names: string[] = [];
+      for (const query of [
+        [
+          ...cleanProtection,
+          'diff',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-renames',
+          '--name-only',
+          '-z',
+          child.baseline!,
+          '--',
+        ],
+        ['ls-files', '--others', '--exclude-standard', '-z'],
+      ]) {
+        const listed = await context.processes.runBytes(
+          task.id,
+          'git',
+          internalGitArgs(['--no-optional-locks', ...query]),
+          child.workspace!,
+          10000,
+          200000,
+          signal,
         );
-        await fs.writeFile(patchFile, patch.stdout);
+        signal.throwIfAborted();
+        invariant(
+          listed.exitCode === 0 && !listed.timedOut && !listed.truncated,
+          'DIFF_FAILED',
+          '无法完整核对待集成文件',
+        );
         try {
-          const applied = await run(['apply', '--3way', patchFile], task.workspace!);
-          invariant(
-            applied.exitCode === 0,
-            'INTEGRATION_CONFLICT',
-            '集成冲突，检查并修复工作区：' + applied.stderr,
-          );
-        } finally {
-          await fs.rm(patchFile, { force: true });
+          const value = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(listed.stdout);
+          invariant(!value || value.endsWith('\0'), 'DIFF_FAILED', '待集成文件列表不完整');
+          names.push(...value.split('\0').filter(Boolean));
+        } catch {
+          throw new AppError('DIFF_FAILED', '待集成文件名无法安全解析');
         }
       }
+      const applyProtection = await protectInternalGit(context.processes, task.id, task.workspace!, {
+        kind: 'apply',
+        paths: [...new Set(names)],
+        signal,
+      });
+      prepared.push({ child, cleanProtection, applyProtection });
     }
-    result = await context.diff(task, signal);
+    const run = async (args: string[], cwd: string) =>
+      context.processes.run(task.id, 'git', internalGitArgs(args), cwd, 60000, 200000, signal);
+    let changedParent = false;
+    try {
+      for (const { child, cleanProtection, applyProtection } of prepared) {
+        const add = await run([...cleanProtection, 'add', '--all'], child.workspace!);
+        invariant(add.exitCode === 0, 'GIT_STAGE_FAILED', add.stderr);
+        // 应用补丁必须保留原始字节，禁用仅供查看的外部 diff 和 textconv。
+        // EN: Apply raw-byte patches, disabling presentation-only external diff and textconv.
+        const patch = await context.processes.runBytes(
+          task.id,
+          'git',
+          internalGitArgs([
+            'diff',
+            '--cached',
+            '--no-ext-diff',
+            '--no-textconv',
+            child.baseline!,
+            '--binary',
+          ]),
+          child.workspace!,
+          60000,
+          200000,
+          signal,
+        );
+        invariant(patch.exitCode === 0 && !patch.truncated, 'DIFF_FAILED', '子任务 diff 失败或过大');
+        if (patch.stdout.length) {
+          const patchFile = path.join(
+            context.store.directory,
+            'workspaces',
+            task.runId,
+            operation.id + '.patch',
+          );
+          await fs.writeFile(patchFile, patch.stdout);
+          try {
+            const applied = await run([...applyProtection, 'apply', '--3way', patchFile], task.workspace!);
+            invariant(
+              applied.exitCode === 0,
+              'INTEGRATION_CONFLICT',
+              '集成冲突，检查并修复工作区：' + applied.stderr,
+            );
+            changedParent = true;
+          } finally {
+            await fs.rm(patchFile, { force: true });
+          }
+        }
+      }
+      result = await context.diff(task, signal);
+    } catch (error) {
+      if (changedParent && !(error instanceof AppError && error.code === 'INTEGRATION_CONFLICT'))
+        throw new AppError(
+          'INTEGRATION_CONFLICT',
+          '部分集成已应用，后续步骤未完成；现有工作区已保留，请核验：' +
+            (error instanceof Error ? error.message : String(error)),
+        );
+      throw error;
+    }
 
     return result;
   }

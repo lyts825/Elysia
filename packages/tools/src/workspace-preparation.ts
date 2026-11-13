@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AppError } from '../../contracts/src/index.js';
 import { internalGitArgs } from './internal-git.js';
+import { protectInternalGit } from './git-policy.js';
 import type { Processes } from './processes.js';
 
 const samePath = (left: string, right: string) => {
@@ -17,7 +18,7 @@ const samePath = (left: string, right: string) => {
 /** 已登记的工作区允许正常修改；此检查仅用于创建完成但任务记录尚未落库的恢复窗口。
  * EN: Registered worktrees may be dirty. Only inspect the recovery window before workspace persistence. */
 export async function assertPreparedWorktree(
-  processes: Pick<Processes, 'run'>,
+  processes: Pick<Processes, 'run' | 'runBytes'>,
   taskId: string,
   source: string,
   directory: string,
@@ -108,8 +109,15 @@ export async function assertPreparedWorktree(
     const tracked = await git(directory, ['ls-files', '-v', '-z'], 2 * 1024 * 1024);
     if (tracked.split('\0').some((entry) => entry && !entry.startsWith('H ')))
       incomplete('索引包含跳过工作区检查的标志或未合并记录');
+    const protection = await protectInternalGit(processes, taskId, directory, { kind: 'clean', signal });
     if (
-      await git(directory, ['status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none'])
+      await git(directory, [
+        ...protection,
+        'status',
+        '--porcelain=v1',
+        '--untracked-files=all',
+        '--ignore-submodules=none',
+      ])
     )
       incomplete('检出不完整，或目录包含尚未确认的修改与文件');
     signal?.throwIfAborted();

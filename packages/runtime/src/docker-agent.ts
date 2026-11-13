@@ -6,6 +6,7 @@
 import type { Store } from '../../storage/src/index.js';
 import { execFileSync, spawn } from 'node:child_process';
 import { internalGitArgs } from '../../tools/src/internal-git.js';
+import { internalGitProtection } from '../../tools/src/git-policy.js';
 import { createHash } from 'node:crypto';
 import {
   closeSync,
@@ -937,6 +938,36 @@ export class DockerAgentService {
   private workspaceSignature(task: Task, evidenceHash?: string) {
     invariant(task.workspace, 'WORKSPACE_MISSING', '任务工作区不存在');
     if (task.baseline) {
+      // Keep the driver checks synchronous with the acceptance transaction.
+      const queries = internalGitProtection(task.workspace, { kind: 'clean' });
+      let next = queries.next();
+      while (!next.done) {
+        const query = next.value;
+        let bytes: Buffer;
+        try {
+          bytes = execFileSync(
+            'git',
+            internalGitArgs(['--no-optional-locks', '-C', task.workspace, ...query.args]),
+            { env: cleanEnv(), windowsHide: true, timeout: 10000, maxBuffer: query.limit },
+          );
+        } catch (error) {
+          const failed = error as { status?: number; signal?: string; code?: string; stdout?: Buffer };
+          if (
+            query.allowNoMatch &&
+            failed.status === 1 &&
+            !failed.signal &&
+            !failed.code &&
+            Buffer.isBuffer(failed.stdout) &&
+            failed.stdout.length === 0
+          ) {
+            bytes = failed.stdout;
+          } else {
+            throw new AppError('GIT_DRIVER_POLICY', '无法安全核对工作区的 Git 外部驱动，请检查 Git 后重试');
+          }
+        }
+        next = queries.next(bytes);
+      }
+      const protection = next.value;
       /**
        * 同步运行有界Git状态读取，拒绝非零退出或截断结果，避免生成缺少文件变化的工作区签名。
        * EN: Runs bounded synchronous Git reads, rejecting nonzero exits or truncation so workspace signatures cannot omit changes.
@@ -945,7 +976,7 @@ export class DockerAgentService {
         try {
           return execFileSync(
             'git',
-            internalGitArgs(['--no-optional-locks', '-C', task.workspace!, ...args]),
+            internalGitArgs([...protection, '--no-optional-locks', '-C', task.workspace!, ...args]),
             {
               env: cleanEnv(),
               windowsHide: true,

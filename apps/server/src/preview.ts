@@ -22,6 +22,7 @@ import {
 import { Store, hash } from '../../../packages/storage/src/index.js';
 import { ToolGateway } from '../../../packages/tools/src/index.js';
 import { internalGitArgs } from '../../../packages/tools/src/internal-git.js';
+import { protectInternalGit } from '../../../packages/tools/src/git-policy.js';
 import { inspectFile, readTextPage, streamFile } from './file-reader.js';
 import { FileLocator } from './file-location.js';
 import type { FileLocationOptions } from '../../../packages/contracts/src/file-location.js';
@@ -292,10 +293,23 @@ export class PreviewService {
    * EN: Runs timed/bounded read-only Git queries through the gateway with fsmonitor disabled; cancellation/nonzero exit fail preview rather than masquerading as valid diff.
    */
   private async git(task: Task, args: string[], limit = 1024 * 1024, signal?: AbortSignal) {
+    const suffix = args.includes('--') ? args.slice(args.indexOf('--') + 1) : [];
+    const paths =
+      suffix.length && suffix.every((value) => value.startsWith(':(literal)'))
+        ? suffix.map((value) => value.slice(':(literal)'.length))
+        : undefined;
+    const protection =
+      args[0] === 'diff' && !args.includes('--cached')
+        ? await protectInternalGit(this.gateway.processes, 'preview:' + task.id, task.workspace!, {
+            kind: 'clean',
+            paths,
+            signal,
+          })
+        : [];
     const result = await this.gateway.processes.run(
       'preview:' + task.id,
       'git',
-      internalGitArgs(['-c', 'core.fsmonitor=false', ...args]),
+      internalGitArgs([...protection, ...args]),
       task.workspace!,
       8000,
       limit,
@@ -605,7 +619,16 @@ export class PreviewService {
     else if (task.baseline && !(options.offset && options.offset > 0)) {
       const result = await this.git(
         task,
-        ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--unified=3', task.baseline, '--', name],
+        [
+          'diff',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-renames',
+          '--unified=3',
+          task.baseline,
+          '--',
+          ':(literal)' + name,
+        ],
         textLimit,
       );
       diff = result.stdout;
