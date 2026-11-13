@@ -214,12 +214,12 @@ export function ProviderSettings({
   const unsupportedApiModel =
     !subscription && !!catalog.find((model) => model.id === config?.model && !supportsText(model));
   /**
-   * 仅修改本地草稿，并取消外部初始定位意图，避免后续列表刷新切回旧选择。
-   * EN: Edit local draft only and clear external initial-location intent so later refresh cannot jump back.
+   * 仅修改产生回调时的本地草稿，并取消外部初始定位意图，避免旧连接回调覆盖新选择。
+   * EN: Edit only the draft that created the callback and clear external initial-location intent so an old connection cannot overwrite a new selection.
    */
   const change = (patch: Partial<Provider>) => {
     setRequestedProviderId(undefined);
-    setConfig((p) => p && { ...p, ...patch });
+    setConfig((p) => (p && p.id === config?.id ? { ...p, ...patch } : p));
   };
   /**
    * 切换编辑目标，同时清除只属于旧连接的密钥输入、目录和订阅就绪状态。

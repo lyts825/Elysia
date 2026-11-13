@@ -1758,11 +1758,9 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
               'TASK_VERIFICATION_REQUIRED',
               '请先核验该代理的请求用量或操作结果，再恢复',
             );
+        // 普通恢复保留原会话中的补充与工具配对；仅显式模型切换另建会话并交接。
+        // EN: Resume retains feedback and tool pairs in the current session; only explicit model switches create a session with handoff.
         for (const t of restarting) {
-          if (t.status === 'FAILED' && run.kind !== 'chat') {
-            const agent = this.store.require<Agent>('agents', t.agentId);
-            this.store.put('agents', { ...agent, sessionId: id() });
-          }
           this.updateTask(t, 'READY', {
             waitReason: undefined,
             ...(t.waitReason === 'no_progress' ? { noProgress: undefined } : {}),

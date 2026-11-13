@@ -28,9 +28,9 @@ type State = {
 };
 /**
  * 将本机 Codex 登录或 Elysia 独立登录绑定到供应商草稿，登录状态和型号目录分别核对。
- * refresh 序号使切换来源后的旧结果失效；只有账号身份、当前目录、文字型号和思考强度
+ * 连接代次使切换来源或卸载后的旧结果失效；只有账号身份、当前目录、文字型号和思考强度
  * 都匹配才向父级报告 ready，连接成功本身不代表型号选择已可保存。
- * EN: Bind either local Codex login or a separate Elysia login to the provider draft, checking login state and model catalog separately. A refresh sequence invalidates old results after source changes. Report ready only when account identity, current catalog, text model, and reasoning effort agree; a connected account alone is not a saveable model selection.
+ * EN: Bind either local Codex login or a separate Elysia login to the provider draft, checking login state and model catalog separately. A connection generation invalidates old results after source changes or unmount. Report ready only when account identity, current catalog, text model, and reasoning effort agree; a connected account alone is not a saveable model selection.
  */
 export function CodexSettings({
   config,
@@ -56,6 +56,7 @@ export function CodexSettings({
     [catalogLoaded, setCatalogLoaded] = useState(false),
     [usage, setUsage] = useState<any>();
   const generation = useRef(0),
+    usageGeneration = useRef(0),
     current = useRef({ config, change });
   const errorRef = useRef<HTMLParagraphElement>(null);
   const focusError = useRef(false);
@@ -126,37 +127,69 @@ export function CodexSettings({
     };
   }, [source]);
   /**
-   * 登录尝试待完成时每两秒读取状态，完成后刷新目录；状态离开pending或卸载时停止定时器，已发出的读取由其回调处理。
-   * EN: Polls sign-in status every two seconds while pending and refreshes the catalog after completion; leaving pending or unmounting clears the interval while dispatched reads finish through their callbacks.
+   * 登录尝试待完成时每两秒读取状态，完成后刷新目录；连接操作、来源切换和卸载使在途轮询失效。
+   * EN: Polls sign-in status every two seconds while pending and refreshes the catalog after completion; connection actions, source changes, and unmount invalidate in-flight polls.
    */
   useEffect(() => {
-    if (status?.attempt?.status !== 'pending') return;
+    if (busy || status?.attempt?.status !== 'pending') return;
+    let active = true;
+    const seq = generation.current;
     const timer = setInterval(async () => {
       try {
         const state = await api<State>('/codex/status?source=elysia');
+        if (!active || generation.current !== seq) return;
         setStatus(state);
         if (state.attempt?.status === 'completed') void refresh();
       } catch (e) {
-        setError((e as Error).message);
+        if (active && generation.current === seq) setError((e as Error).message);
       }
     }, 2000);
-    return () => clearInterval(timer);
-  }, [status?.attempt?.status]);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [source, status?.attempt?.status, busy]);
   /**
-   * 登录或退出动作完成后统一重读状态，错误只改变反馈，不替换父级尚未保存的草稿。
-   * EN: Reread status after login or logout. Errors change feedback only and do not replace an unsaved parent draft.
+   * 登录或退出动作仍属于本次连接时才更新草稿并重读状态，过期结果和错误不回写。
+   * EN: Apply the draft patch and reread status only while a login or logout action still owns the connection; ignore obsolete results and errors.
    */
-  const act = async (action: () => Promise<unknown>) => {
+  const act = async (action: () => Promise<unknown>, patch?: Partial<ProviderConfig>) => {
+    const seq = ++generation.current;
     setBusy(true);
     setError('');
+    setUsage(undefined);
     try {
       await action();
+      if (generation.current !== seq) return;
+      if (patch) current.current.change(patch);
       await refresh(false, true);
     } catch (e) {
-      focusError.current = true;
-      setError((e as Error).message);
+      if (generation.current === seq) {
+        focusError.current = true;
+        setError((e as Error).message);
+      }
     } finally {
-      setBusy(false);
+      if (generation.current === seq) setBusy(false);
+    }
+  };
+  /**
+   * 额度结果同时绑定连接代次和查询序号，同一来源的重复查询只接受最后一次的结果或错误。
+   * EN: Bind quota feedback to both the connection generation and the latest query so repeated reads accept only the newest result or error.
+   */
+  const readUsage = async () => {
+    if (!status?.accountId) return;
+    const seq = generation.current,
+      request = ++usageGeneration.current;
+    const ownsRequest = () => generation.current === seq && usageGeneration.current === request;
+    setError('');
+    try {
+      const value = await api('/codex/' + status.accountId + '/usage');
+      if (ownsRequest()) setUsage(value);
+    } catch (e) {
+      if (ownsRequest()) {
+        focusError.current = true;
+        setError((e as Error).message);
+      }
     }
   };
   const selected = models.find((m) => m.id === config.model);
@@ -203,6 +236,8 @@ export function CodexSettings({
           value={source}
           disabled={busy || pending}
           onChange={(e) => {
+            generation.current++;
+            setUsage(undefined);
             setSource(e.target.value);
             change({ subscriptionAccountId: null, model: '', reasoningEffort: null });
           }}
@@ -289,9 +324,9 @@ export function CodexSettings({
                 className="secondary"
                 disabled={busy || pending}
                 onClick={() =>
-                  void act(async () => {
-                    await mutation('/codex/logout', {});
-                    change({ subscriptionAccountId: null, model: '' });
+                  void act(() => mutation('/codex/logout', {}), {
+                    subscriptionAccountId: null,
+                    model: '',
                   })
                 }
               >
@@ -463,19 +498,7 @@ export function CodexSettings({
           </p>
         )}
       <div className="subscription-actions">
-        <button
-          className="secondary"
-          disabled={!status?.connected || busy}
-          onClick={async () => {
-            setError('');
-            try {
-              setUsage(await api('/codex/' + status!.accountId + '/usage'));
-            } catch (e) {
-              focusError.current = true;
-              setError((e as Error).message);
-            }
-          }}
-        >
+        <button className="secondary" disabled={!status?.connected || busy} onClick={() => void readUsage()}>
           查看剩余额度
         </button>
         <button className="text-button" onClick={() => manageUsage()}>
