@@ -2396,7 +2396,6 @@ a {
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  .sidebar-bottom .cache-state[data-state='saved'],
   .sidebar-bottom .local-indicator {
     display: none;
   }

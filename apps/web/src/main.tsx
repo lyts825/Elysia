@@ -7,6 +7,7 @@
  */
 import { ActionBar } from './ActionBar';
 import { SegmentedTabs } from './SegmentedTabs';
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { Pagination } from './Pagination';
 import { StatusBadge, statusTone, runStatusLabels } from './StatusBadge';
 import { OverflowMenu } from './OverflowMenu';
@@ -275,6 +276,7 @@ type Detail = DetailReadState & {
   terminalRuntime?: { executor: ExecutorRuntimeSnapshot; terminal: TerminalRuntimeSnapshot };
 };
 type Provider = ProviderConfig & { keyConfigured: boolean };
+const emptyProviders: Provider[] = [];
 type HistoryPosition = { runId: string; before: string; trail: string[]; around?: string };
 type ArtifactView = Artifact;
 type ReadSource = 'session' | 'lists' | 'detail' | 'configuration';
@@ -351,7 +353,7 @@ function App({
     [projects, setProjects] = useState<Project[]>([]),
     [spaces, setSpaces] = useState<ProjectSpace[]>([]),
     [runs, setRuns] = useState<RunListItem[]>([]),
-    [providers, setProviders] = useState<Provider[]>([]),
+    [providerCatalog, setProviders] = useState<Provider[]>(),
     [terminalSettings, setTerminalSettings] = useState<SurfaceTerminalSettings | null>(null),
     [terminalControl, setTerminalControl] = useState<TerminalControlOverview | null>(null),
     [terminalPreferences, setTerminalPreferences] = useState<{
@@ -366,6 +368,7 @@ function App({
     [modal, setModalState] = useState(''),
     [artifactView, setArtifactView] = useState<ArtifactView | null>(null),
     [streaming, setStreaming] = useState<Record<string, string>>({});
+  const providers = providerCatalog ?? emptyProviders;
   const agentPagePosition = useRef<{ runId: string; after: string; trail: string[] }>({
     runId: '',
     after: '',
@@ -807,6 +810,10 @@ function App({
   const detailsRef = useRef<HTMLElement>(null);
   const sidebarCollapsed = !narrowLayout && cacheState.entries['collapsed:sidebar']?.value === true;
   const navigationDrawerOpen = narrowLayout && navigationOpen;
+  const showDraftWarning =
+    (sidebarCollapsed || (narrowLayout && !navigationOpen)) &&
+    (cacheState.status === 'error' ||
+      (cacheState.pendingKeys.length > 0 && cacheState.recovery.status === 'memory-only'));
   const detailsVisible =
     !!runId && !!detail && !previewOpen && (compactLayout ? detailsDrawerOpen : !detailsCollapsed);
   const detailsOverlayOpen = compactLayout && detailsVisible;
@@ -860,7 +867,12 @@ function App({
   const configurationReads = useRef(new ReadCoordinator());
   const configurationRequest = useRef(0);
   const configurationAt = useRef(0);
-  const listData = useRef({ projects: [] as Project[], spaces: [] as ProjectSpace[] });
+  const listData = useRef({
+    projects: [] as Project[],
+    spaces: [] as ProjectSpace[],
+    projectsRead: false,
+    spacesRead: false,
+  });
   useEffect(
     () => () => {
       listReads.current.stop();
@@ -1239,6 +1251,7 @@ function App({
             api<Project[]>('/projects', undefined, undefined, signal).then((value) => {
               if (current()) {
                 listData.current.projects = value;
+                listData.current.projectsRead = true;
                 setProjects(value);
               }
               return value;
@@ -1250,6 +1263,7 @@ function App({
             api<ProjectSpace[]>('/spaces', undefined, undefined, signal).then((value) => {
               if (current()) {
                 listData.current.spaces = value;
+                listData.current.spacesRead = true;
                 setSpaces(value);
               }
               return value;
@@ -2801,8 +2815,10 @@ function App({
    */
   const workspaceHome = (
     <WorkspaceHome
+      embedded={!!project && !terminalSurface}
       project={project}
       providers={providers}
+      providerReadState={readIssues.configuration ? 'error' : providerCatalog ? 'ready' : 'loading'}
       modelChoice={homeModel}
       changeModel={changeHomeModel}
       modelReady={
@@ -3117,6 +3133,9 @@ function App({
             </button>
           </div>
         </header>
+        {showDraftWarning && !detailsOverlayOpen && (
+          <WorkbenchSaveStatus snapshot={cacheState} open={openPersistence} />
+        )}
         {(error || readIssue) && (
           <NoticeStack grouped={!!error && !!readIssue} count={Number(!!error) + Number(!!readIssue)}>
             {error && (
@@ -3175,6 +3194,8 @@ function App({
               cache={cache}
               navigationLifecycle={workbenchNavigation}
               raw={cacheState.entries[projectBoardKey(project.id)]?.value}
+              draftIssue={cacheState.issues.find((issue) => issue.key === projectBoardKey(project.id))}
+              openPersistence={openPersistence}
               freeComposer={workspaceHome}
               launch={() => setModal('project-item-run')}
               openTaskCenter={() => {
@@ -4128,6 +4149,64 @@ function App({
                       </div>
                     ))}
                 </ConversationScroll>
+                {!terminalSurface && (
+                  <div
+                    className="conversation-status-strip"
+                    ref={observeReadingOverflow}
+                    role="region"
+                    aria-label="补充消息与后台作业"
+                  >
+                    <NativeInboxReceipts key={runId} runId={detail.run.id} />
+                    <BackgroundJobs
+                      key={`jobs:${runId}`}
+                      runId={detail.run.id}
+                      revision={detail.run.revision}
+                      disabledReason={
+                        detailReadOnlyReason ||
+                        (archived || ['DONE', 'CANCELLED'].includes(detail.run.status)
+                          ? '已结束或归档的运行仅供查看'
+                          : '')
+                      }
+                      verify={(operationId) => void openResourceOwner(detail.run.id, operationId)}
+                    />
+                    {(archived || ['DONE', 'CANCELLED'].includes(detail.run.status)) &&
+                      ((cachedReplyReceipt?.targetRunId === runId && cachedReplyReceipt) ||
+                        replyReceiptRead.status === 'unreadable' ||
+                        replyReceiptStatus.get(replyIntentKey)) && (
+                        <div className="system-note reply-receipt-notice">
+                          <Icon name="history" size={14} />
+                          <div>
+                            <p role="status">
+                              {replyReceiptRead.status === 'unreadable'
+                                ? replyReceiptRead.message
+                                : cachedReplyReceipt?.outcome === 'not-sent'
+                                  ? '上次补充未提交，原文已保留，当前草稿未替换。'
+                                  : replyReceiptStatus.get(replyIntentKey) ||
+                                    '上次发送结果待核对。仅重试原命令以读取结果，不创建新的补充请求。'}
+                            </p>
+                            {cachedReplyReceipt?.targetRunId === runId && (
+                              <>
+                                <details>
+                                  <summary>查看发送原文</summary>
+                                  <pre>{cachedReplyReceipt.text}</pre>
+                                </details>
+                                {!cachedReplyReceipt.outcome && (
+                                  <button
+                                    className="secondary"
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={reconcileReply}
+                                  >
+                                    {busy ? '正在核对…' : '核对上次发送结果'}
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                  </div>
+                )}
                 {['DONE', 'CANCELLED'].includes(detail.run.status) ? (
                   <div className="conversation-ended">
                     <Icon name={detail.run.status === 'DONE' ? 'check' : 'stop'} size={18} />
@@ -4309,58 +4388,6 @@ function App({
                     </div>
                   </form>
                 )}
-                {!terminalSurface && <NativeInboxReceipts key={runId} runId={detail.run.id} />}
-                {!terminalSurface && (
-                  <BackgroundJobs
-                    key={`jobs:${runId}`}
-                    runId={detail.run.id}
-                    revision={detail.run.revision}
-                    disabledReason={
-                      detailReadOnlyReason ||
-                      (archived || ['DONE', 'CANCELLED'].includes(detail.run.status)
-                        ? '已结束或归档的运行仅供查看'
-                        : '')
-                    }
-                    verify={(operationId) => void openResourceOwner(detail.run.id, operationId)}
-                  />
-                )}
-                {!terminalSurface &&
-                  (archived || ['DONE', 'CANCELLED'].includes(detail.run.status)) &&
-                  ((cachedReplyReceipt?.targetRunId === runId && cachedReplyReceipt) ||
-                    replyReceiptRead.status === 'unreadable' ||
-                    replyReceiptStatus.get(replyIntentKey)) && (
-                    <div className="system-note reply-receipt-notice">
-                      <Icon name="history" size={14} />
-                      <div>
-                        <p role="status">
-                          {replyReceiptRead.status === 'unreadable'
-                            ? replyReceiptRead.message
-                            : cachedReplyReceipt?.outcome === 'not-sent'
-                              ? '上次补充未提交，原文已保留，当前草稿未替换。'
-                              : replyReceiptStatus.get(replyIntentKey) ||
-                                '上次发送结果待核对。仅重试原命令以读取结果，不创建新的补充请求。'}
-                        </p>
-                        {cachedReplyReceipt?.targetRunId === runId && (
-                          <>
-                            <details>
-                              <summary>查看发送原文</summary>
-                              <pre>{cachedReplyReceipt.text}</pre>
-                            </details>
-                            {!cachedReplyReceipt.outcome && (
-                              <button
-                                className="secondary"
-                                type="button"
-                                disabled={busy}
-                                onClick={reconcileReply}
-                              >
-                                {busy ? '正在核对…' : '核对上次发送结果'}
-                              </button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  )}
               </section>
               <Presence>
                 {previewOpen && (
@@ -5018,6 +5045,11 @@ function App({
                     spaces={spaces}
                     projects={projects}
                     runs={runs}
+                    projectsRead={listData.current.projectsRead}
+                    spacesRead={listData.current.spacesRead}
+                    listFilter={runListWindow.current.filter}
+                    listError={readIssues.lists?.message}
+                    listReadCoverage={runListReadCoverage}
                     listPage={runListPage}
                     listTrail={runListPosition.current.trail.length > 0}
                     listBusy={runListBusy}

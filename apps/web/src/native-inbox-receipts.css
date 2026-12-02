@@ -1,13 +1,46 @@
+.conversation-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0 var(--space-4);
+  width: calc(100% - var(--conversation-gutter) * 2);
+  max-width: var(--conversation-width);
+  max-height: 32dvh;
+  margin-inline: auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
 .native-inbox-receipts {
-  margin: var(--space-3) 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
   min-width: 0;
+  max-width: 100%;
+  font-size: var(--font-sm);
+  overflow-wrap: anywhere;
+}
+.native-inbox-receipts[open],
+.conversation-status-strip > .reply-receipt-notice {
+  flex-basis: 100%;
 }
 .native-inbox-receipts > summary {
+  width: fit-content;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  color: var(--secondary);
   cursor: pointer;
-  font-weight: 600;
+  border-radius: var(--radius-sm);
+}
+.native-inbox-receipts[data-warning] > summary {
+  color: var(--danger);
+  font-weight: 650;
+}
+.native-inbox-receipts > summary:is(:hover, :focus-visible) {
+  background: var(--surface-hover);
+  outline-offset: -2px;
+}
+@media (pointer: coarse) {
+  .native-inbox-receipts summary {
+    min-height: var(--control-lg);
+    align-content: center;
+  }
 }
 .inbox-receipt-list {
   list-style: none;

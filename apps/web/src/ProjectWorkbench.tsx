@@ -5,6 +5,7 @@
  */
 import {
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useMemo,
@@ -18,7 +19,10 @@ import type {
   ProjectDeliveryBoard,
   ProjectDeliveryItem,
 } from '../../../packages/contracts/src/project-delivery';
-import type { WorkbenchCache } from './WorkbenchCache';
+import type { WorkbenchCache, WorkbenchIssue } from './WorkbenchCache';
+import { OverflowMenu } from './OverflowMenu';
+import { SegmentedTabs } from './SegmentedTabs';
+import { observeReadingOverflow } from './useOverflowFocusable';
 import {
   boardToEdit,
   itemLaunchContent,
@@ -50,6 +54,14 @@ import { DeliveryReadProgress, prepareDeliveryRead, type DeliveryWarmProgress } 
 import './project-workbench.css';
 
 type ActionFeedback = { saved: () => void; failed: (message: string) => void };
+type ProjectTab = ProjectBoardDraft['tab'] | 'usage';
+const projectTabs: { id: ProjectTab; label: string }[] = [
+  { id: 'overview', label: '项目总览' },
+  { id: 'items', label: '交付清单' },
+  { id: 'executions', label: '关联与执行' },
+  { id: 'manifests', label: '汇总交付' },
+  { id: 'usage', label: '项目用量' },
+];
 
 /**
  * 项目交付工作台同时维护服务端看板投影与本地编辑草稿，两者独立读取并保留版本基线。
@@ -61,6 +73,8 @@ export function ProjectWorkbench({
   project,
   cache,
   raw,
+  draftIssue,
+  openPersistence,
   freeComposer,
   openRun,
   launch,
@@ -70,6 +84,8 @@ export function ProjectWorkbench({
   project: Project;
   cache: WorkbenchCache;
   raw: unknown;
+  draftIssue?: WorkbenchIssue;
+  openPersistence: () => void;
   freeComposer: ReactNode;
   openRun: (id: string, review?: boolean) => Promise<void>;
   launch: () => void;
@@ -117,6 +133,12 @@ export function ProjectWorkbench({
   const [pendingLeave, setPendingLeave] = useState<() => boolean>();
   const [intelligenceOpen, setIntelligenceOpen] = useState(false);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
+  const [backupOpen, setBackupOpen] = useState(false);
+  const moreTrigger = useRef<HTMLButtonElement>(null);
+  const composer = useRef<HTMLElement>(null);
+  const focusComposer = useRef(false);
+  const composerId = useId();
+  const panelId = useId();
   useLayoutEffect(() => setSchedulesOpen(false), [project.id]);
   useLayoutEffect(() => setIntelligenceOpen(false), [project.id]);
   useLayoutEffect(() => setPendingLeave(undefined), [project.id, api]);
@@ -224,7 +246,19 @@ export function ProjectWorkbench({
       };
     }
   }, [loaded, raw]);
-  const activeTab = draft?.usageOpen ? 'usage' : draft?.tab;
+  const activeTab = draft?.usageOpen ? 'usage' : (draft?.tab ?? 'overview');
+  const emptyPlan =
+    !!board &&
+    !readError &&
+    !board.goal.trim() &&
+    !board.items.length &&
+    board.counts.total === 0 &&
+    board.counts.unavailable === 0;
+  useLayoutEffect(() => {
+    if (!draft?.freeOpen || !focusComposer.current) return;
+    focusComposer.current = false;
+    composer.current?.querySelector('textarea')?.focus();
+  }, [draft?.freeOpen]);
   const planError = cache.planSaveError(projectBoardKey(project.id), workbenchScope());
   const visibleItems =
     board?.items.filter(
@@ -420,23 +454,32 @@ export function ProjectWorkbench({
       setDraftError(issue instanceof Error ? issue.message : '原稿下载失败，当前输入已保留。');
     }
   };
+  const showComposer = () => {
+    if (draft?.freeOpen) composer.current?.querySelector('textarea')?.focus();
+    else focusComposer.current = change((value) => ({ ...value, freeOpen: true }));
+  };
   return (
     <div className="project-workbench" aria-label="项目交付工作台">
       <header className="project-workbench-heading">
         <div>
           <p className="project-eyebrow">项目交付工作台</p>
           <h1>{project.name}</h1>
-          <p className="workbench-goal">
-            {board ? board.goal || '尚未填写项目目标' : loading ? '正在读取项目目标…' : '项目目标尚未读取'}
-          </p>
+          {!emptyPlan && (
+            <p className="workbench-goal">
+              {board ? board.goal || '尚未填写项目目标' : loading ? '正在读取项目目标…' : '项目目标尚未读取'}
+            </p>
+          )}
         </div>
         <div className="project-actions">
           <button
             type="button"
             className="primary"
             aria-expanded={!!draft?.freeOpen}
+            aria-controls={draft?.freeOpen ? composerId : undefined}
             disabled={!draft}
-            onClick={() => change((value) => ({ ...value, freeOpen: !value.freeOpen }))}
+            onClick={() =>
+              draft?.freeOpen ? change((value) => ({ ...value, freeOpen: false })) : showComposer()
+            }
           >
             {draft?.freeOpen ? '收起新建任务' : '新建任务'}
           </button>
@@ -449,9 +492,6 @@ export function ProjectWorkbench({
             {loading ? '正在读取…' : '刷新项目状态'}
           </button>
 
-          <button type="button" className="secondary" onClick={openTaskCenter}>
-            任务中心
-          </button>
           <button
             type="button"
             className="secondary"
@@ -459,9 +499,6 @@ export function ProjectWorkbench({
             onClick={() => setIntelligenceOpen((value) => !value)}
           >
             {intelligenceOpen ? '收起能力与记忆' : '项目能力与记忆'}
-          </button>
-          <button type="button" className="secondary" disabled={!loaded} onClick={exportDraftSafely}>
-            导出工作台原稿 TXT
           </button>
           <button
             type="button"
@@ -471,9 +508,171 @@ export function ProjectWorkbench({
           >
             {schedulesOpen ? '收起定时任务' : '项目定时任务'}
           </button>
+          <OverflowMenu
+            label="工作台更多操作"
+            returnFocusRef={moreTrigger}
+            items={[
+              {
+                id: 'backup',
+                label: '工作台草稿备份与恢复',
+                onSelect: () => setBackupOpen(true),
+                disabled: backupOpen,
+                reason: '已在工作台展开',
+              },
+              {
+                id: 'export',
+                label: '导出工作台原稿 TXT',
+                onSelect: exportDraftSafely,
+                disabled: !loaded,
+                reason: draftError || '等待读取项目草稿',
+              },
+              { id: 'tasks', label: '本项目任务中心', onSelect: openTaskCenter },
+            ]}
+          />
         </div>
       </header>
-      {board && (
+      {loading && (
+        <DeliveryReadProgress
+          label="项目交付状态"
+          progress={progress}
+          cancel={() => {
+            readRequest.current?.abort();
+            setLoading(false);
+            setProgress(undefined);
+            setReadError('本次项目读取已取消。已读内容和草稿保留，请刷新项目状态后继续。');
+          }}
+        />
+      )}
+      {readError && (
+        <div
+          className="field-error project-read-error"
+          ref={observeReadingOverflow}
+          role="alert"
+          aria-label="项目交付读取问题"
+        >
+          {readError}
+        </div>
+      )}
+      {(actionError || planError) && (
+        <div className="field-error" role="alert" aria-label="项目交付保存问题">
+          {actionError && (
+            <p className="project-read-error" ref={observeReadingOverflow}>
+              {actionError}
+            </p>
+          )}
+          {planError && (
+            <p className="project-read-error" ref={observeReadingOverflow}>
+              {planError.message}
+            </p>
+          )}
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() => {
+              actionIssueSource.current = null;
+              setActionError('');
+              planError?.dismiss();
+            }}
+          >
+            已核对 · 清除保存提示
+          </button>
+        </div>
+      )}
+      {openError && (
+        <div className="field-error" role="alert" aria-label="打开任务问题">
+          <p className="project-read-error" ref={observeReadingOverflow}>
+            {openError}
+          </p>
+          <button type="button" className="secondary" onClick={() => setOpenError('')}>
+            清除打开提示
+          </button>
+        </div>
+      )}
+      {(draftError || parseError) && (
+        <div className="field-error" role="alert">
+          {draftError && (
+            <p className="project-read-error" ref={observeReadingOverflow}>
+              {draftError}
+            </p>
+          )}
+          {parseError && (
+            <p className="project-read-error" ref={observeReadingOverflow}>
+              {parseError}
+            </p>
+          )}
+          {parseError && (
+            <div className="project-actions">
+              <button type="button" className="secondary" onClick={exportDraftSafely}>
+                导出原草稿
+              </button>
+              <button
+                type="button"
+                className="secondary danger"
+                onClick={() => {
+                  cache.set(projectBoardKey(project.id), '');
+                  setDraftError('');
+                }}
+              >
+                明确清空无法读取的草稿
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {draftIssue && (
+        <section aria-label="本项目草稿保存问题">
+          <p className="field-error project-read-error" role="alert" ref={observeReadingOverflow}>
+            {draftIssue.kind === 'conflict' ? '本项目工作台草稿有版本冲突。' : '本项目工作台草稿保存失败。'}
+            {draftIssue.message}
+          </p>
+          <button type="button" className="secondary" onClick={openPersistence}>
+            核对草稿保存问题
+          </button>
+        </section>
+      )}
+      {!draft && !parseError && !draftError && <p>正在读取此项目的工作台草稿…</p>}
+      {(project.archived || board?.archived) && (
+        <p className="field-help">项目已归档，可查看历史与草稿。恢复项目后才能修改交付计划。</p>
+      )}
+      {draft && (board || draft.edit) && (
+        <p className={'project-workbench-basis' + (draft.edit || readError ? ' needs-review' : '')}>
+          {board ? `已读计划版本 ${board.revision}` : '项目计划尚未读取'}
+          {board && (readError ? ' · 保留上次结果，当前状态尚未确认' : loading ? ' · 正在重读' : '')}
+          {draft.edit && (
+            <>
+              {' '}
+              · 本机草稿基于版本 {draft.edit.basedOn}，尚未保存到项目计划。
+              {board && draft.edit.basedOn !== board.revision && '计划版本已变化，请核对草稿差异。'}
+            </>
+          )}
+        </p>
+      )}
+      <ProjectDraftBackup
+        key={project.id}
+        projectId={project.id}
+        cache={cache}
+        raw={raw}
+        busy={busy}
+        draftLoaded={loaded}
+        needsAttention={
+          !!(draftIssue || parseError || draftError || planError) ||
+          (!!draft?.edit && !!board && draft.edit.basedOn !== board.revision)
+        }
+        open={backupOpen}
+        setOpen={setBackupOpen}
+        returnFocus={() => moreTrigger.current?.focus()}
+        restored={() => {
+          planLifecycle.current?.discard();
+          setPendingLeave(undefined);
+        }}
+      />
+      {draft?.freeOpen && (
+        <section id={composerId} ref={composer} className="project-free-create" aria-label="自由新建项目任务">
+          {freeComposer}
+        </section>
+      )}
+      {board && !emptyPlan && (
         <div className="project-counts">
           <span>
             <b>
@@ -511,119 +710,8 @@ export function ProjectWorkbench({
           openRun={navigate}
         />
       )}
-      {loaded && (
-        <ProjectDraftBackup
-          key={project.id}
-          projectId={project.id}
-          cache={cache}
-          raw={raw}
-          busy={busy}
-          restored={() => {
-            planLifecycle.current?.discard();
-            setPendingLeave(undefined);
-          }}
-        />
-      )}
-      {loading && (
-        <DeliveryReadProgress
-          label="项目交付状态"
-          progress={progress}
-          cancel={() => {
-            readRequest.current?.abort();
-            setLoading(false);
-            setProgress(undefined);
-            setReadError('本次项目读取已取消。已读内容和草稿保留，请刷新项目状态后继续。');
-          }}
-        />
-      )}
-      {readError && (
-        <div className="field-error" role="alert" aria-label="项目交付读取问题">
-          {readError}
-        </div>
-      )}
-      {(actionError || planError) && (
-        <div className="field-error" role="alert" aria-label="项目交付保存问题">
-          {actionError && <p>{actionError}</p>}
-          {planError && <p>{planError.message}</p>}
-          <button
-            type="button"
-            className="secondary"
-            disabled={busy}
-            onClick={() => {
-              actionIssueSource.current = null;
-              setActionError('');
-              planError?.dismiss();
-            }}
-          >
-            已核对 · 清除保存提示
-          </button>
-        </div>
-      )}
-      {openError && (
-        <div className="field-error" role="alert" aria-label="打开任务问题">
-          <p>{openError}</p>
-          <button type="button" className="secondary" onClick={() => setOpenError('')}>
-            清除打开提示
-          </button>
-        </div>
-      )}
-      {(draftError || parseError) && (
-        <div className="field-error" role="alert">
-          {draftError || parseError}
-          {parseError && (
-            <div className="project-actions">
-              <button type="button" className="secondary" onClick={exportDraftSafely}>
-                导出原草稿
-              </button>
-              <button
-                type="button"
-                className="secondary danger"
-                onClick={() => {
-                  cache.set(projectBoardKey(project.id), '');
-                  setDraftError('');
-                }}
-              >
-                明确清空无法读取的草稿
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-      {!draft && !parseError && <p>正在读取此项目的工作台草稿…</p>}
       {board && draft && (
         <>
-          {board.archived && (
-            <p className="field-help">项目已归档，可查看历史与草稿。恢复项目后才能修改交付计划。</p>
-          )}
-          <dl className="project-workbench-basis" aria-label="工作台已读计划与本机草稿依据">
-            <div>
-              <dt>已读计划</dt>
-              <dd>版本 {board.revision}</dd>
-              <dd>
-                {loading
-                  ? '正在重读，保留已读内容'
-                  : readError
-                    ? '保留上次结果，当前状态尚未确认'
-                    : '显示已读内容'}
-              </dd>
-            </div>
-            <div>
-              <dt>本机计划草稿</dt>
-              <dd>{draft.edit ? `基于版本 ${draft.edit.basedOn}，尚未保存到项目计划` : '无计划编辑草稿'}</dd>
-            </div>
-          </dl>
-          {draft.freeOpen && (
-            <section className="project-free-create" aria-label="自由新建项目任务">
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => change((value) => ({ ...value, freeOpen: false }))}
-              >
-                收起 · 保留任务草稿
-              </button>
-              {freeComposer}
-            </section>
-          )}
           {draft.launch && (
             <ProjectLaunchDraft
               board={board}
@@ -640,35 +728,23 @@ export function ProjectWorkbench({
               remove={() => change((value) => ({ ...value, launch: undefined }))}
             />
           )}
-          <nav className="project-tabs" aria-label="项目工作台页面">
-            {(
-              [
-                ['overview', '项目总览'],
-                ['items', '交付清单'],
-                ['executions', '关联与执行'],
-                ['manifests', '汇总交付'],
-                ['usage', '项目用量'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                type="button"
-                key={key}
-                aria-current={activeTab === key ? 'page' : undefined}
-                className={activeTab === key ? 'active' : ''}
-                onClick={() =>
-                  leavePlan(() =>
-                    change((value) => ({
-                      ...value,
-                      ...(key === 'usage' ? { usageOpen: true } : { tab: key, usageOpen: false }),
-                      editing: false,
-                    })),
-                  )
-                }
-              >
-                {label}
-              </button>
-            ))}
-          </nav>
+          <SegmentedTabs
+            className="project-tabs"
+            label="项目工作台页面"
+            mode="tabs"
+            keyboard="roving"
+            value={activeTab}
+            items={projectTabs.map((tab) => ({ ...tab, panelId, tabId: panelId + '-' + tab.id }))}
+            onChange={(key) =>
+              leavePlan(() =>
+                change((value) => ({
+                  ...value,
+                  ...(key === 'usage' ? { usageOpen: true } : { tab: key, usageOpen: false }),
+                  editing: false,
+                })),
+              )
+            }
+          />
           {pendingLeave && (
             <section className="project-plan-leave" aria-label="未应用导入预览离开确认">
               <p>
@@ -700,251 +776,290 @@ export function ProjectWorkbench({
               </div>
             </section>
           )}
-          {draft.editing && draft.edit ? (
-            <ProjectBoardEditor
-              key={project.id}
-              edit={draft.edit}
-              board={board}
-              busy={busy || board.archived || !!readError}
-              canRestorePlan={!!draft.planImportUndo}
-              planLifecycle={planLifecycle}
-              exportOriginal={exportDraft}
-              inspectPlan={(file) => {
-                try {
-                  const current = readProjectBoardDraft(cache.get(projectBoardKey(project.id)));
-                  if (!current.edit || JSON.stringify(current.edit) !== JSON.stringify(draft!.edit))
+          <div id={panelId} role="tabpanel" aria-labelledby={panelId + '-' + activeTab}>
+            {draft.editing && draft.edit ? (
+              <ProjectBoardEditor
+                key={project.id}
+                edit={draft.edit}
+                board={board}
+                busy={busy || board.archived || !!readError}
+                canRestorePlan={!!draft.planImportUndo}
+                planLifecycle={planLifecycle}
+                exportOriginal={exportDraft}
+                inspectPlan={(file) => {
+                  try {
+                    const current = readProjectBoardDraft(cache.get(projectBoardKey(project.id)));
+                    if (!current.edit || JSON.stringify(current.edit) !== JSON.stringify(draft!.edit))
+                      return {
+                        canApply: false,
+                        error: '项目计划草稿已变化，请重新核对。原输入和导入预览已保留。',
+                      };
+                    return projectPlanImportPreflight(current, file);
+                  } catch (issue) {
                     return {
                       canApply: false,
-                      error: '项目计划草稿已变化，请重新核对。原输入和导入预览已保留。',
+                      error: issue instanceof Error ? issue.message : '无法检查草稿容量，原稿已保留。',
                     };
-                  return projectPlanImportPreflight(current, file);
-                } catch (issue) {
-                  return {
-                    canApply: false,
-                    error: issue instanceof Error ? issue.message : '无法检查草稿容量，原稿已保留。',
-                  };
+                  }
+                }}
+                applyPlan={(file) =>
+                  change((value) => {
+                    if (!value.edit || JSON.stringify(value.edit) !== JSON.stringify(draft!.edit))
+                      throw Error('项目计划草稿已变化，请重新核对后应用。原输入和导入预览已保留。');
+                    return projectPlanImportDraft(value, file);
+                  })
                 }
-              }}
-              applyPlan={(file) =>
-                change((value) => {
-                  if (!value.edit || JSON.stringify(value.edit) !== JSON.stringify(draft!.edit))
-                    throw Error('项目计划草稿已变化，请重新核对后应用。原输入和导入预览已保留。');
-                  return projectPlanImportDraft(value, file);
-                })
-              }
-              restorePlan={() =>
-                change((value) => {
-                  if (!value.planImportUndo || JSON.stringify(value.edit) !== JSON.stringify(draft!.edit))
-                    throw Error('项目计划草稿已变化，请重新核对后恢复。当前输入已保留。');
-                  return { ...value, edit: value.planImportUndo, planImportUndo: undefined };
-                })
-              }
-              change={(edit) => change((value) => ({ ...value, edit }))}
-              close={() => leavePlan(() => change((value) => ({ ...value, editing: false })))}
-              save={savePlan}
-            />
-          ) : (
-            <>
-              {(activeTab === 'overview' || activeTab === 'items') && (
-                <div className="project-actions">
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy || board.archived || !!readError}
-                    onClick={() =>
-                      change((value) => ({ ...value, editing: true, edit: value.edit || boardToEdit(board) }))
-                    }
-                  >
-                    {draft.edit ? '继续编辑项目计划草稿' : '编辑目标与交付计划'}
-                  </button>
-                  {draft.edit && (
-                    <button
-                      type="button"
-                      className="secondary danger"
-                      disabled={busy}
-                      onClick={() =>
-                        change((value) => ({ ...value, edit: undefined, planImportUndo: undefined }))
-                      }
-                    >
-                      放弃项目计划草稿
-                    </button>
-                  )}
-                </div>
-              )}
-              {activeTab === 'overview' && (
-                <>
-                  <ProjectTodos
+                restorePlan={() =>
+                  change((value) => {
+                    if (!value.planImportUndo || JSON.stringify(value.edit) !== JSON.stringify(draft!.edit))
+                      throw Error('项目计划草稿已变化，请重新核对后恢复。当前输入已保留。');
+                    return { ...value, edit: value.planImportUndo, planImportUndo: undefined };
+                  })
+                }
+                change={(edit) => change((value) => ({ ...value, edit }))}
+                close={() => leavePlan(() => change((value) => ({ ...value, editing: false })))}
+                save={savePlan}
+              />
+            ) : (
+              <>
+                {(activeTab === 'overview' || activeTab === 'items') && (
+                  <section className={activeTab === 'overview' && emptyPlan ? 'project-overview' : undefined}>
+                    {activeTab === 'overview' && emptyPlan && (
+                      <>
+                        <h2>开始项目计划</h2>
+                        <p>
+                          {board.archived
+                            ? '项目已归档，当前没有目标或交付项。'
+                            : '填写项目目标和第一个交付项，或直接从一项任务开始。'}
+                        </p>
+                      </>
+                    )}
+                    <div className="project-actions">
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy || board.archived || !!readError}
+                        onClick={() =>
+                          change((value) => ({
+                            ...value,
+                            editing: true,
+                            edit: value.edit || boardToEdit(board),
+                          }))
+                        }
+                      >
+                        {draft.edit ? '继续编辑项目计划草稿' : '编辑目标与交付计划'}
+                      </button>
+                      {draft.edit && (
+                        <button
+                          type="button"
+                          className="secondary danger"
+                          disabled={busy}
+                          onClick={() =>
+                            change((value) => ({ ...value, edit: undefined, planImportUndo: undefined }))
+                          }
+                        >
+                          放弃项目计划草稿
+                        </button>
+                      )}
+                      {activeTab === 'overview' && emptyPlan && !board.archived && !draft.freeOpen && (
+                        <button type="button" className="secondary" onClick={showComposer}>
+                          直接新建任务
+                        </button>
+                      )}
+                    </div>
+                  </section>
+                )}
+                {activeTab === 'overview' && (
+                  <>
+                    {!emptyPlan && (
+                      <ProjectTodos
+                        board={board}
+                        busy={busy}
+                        unavailable={!!readError}
+                        onEditPlan={() =>
+                          change((value) => ({
+                            ...value,
+                            editing: true,
+                            edit: value.edit || boardToEdit(board),
+                          }))
+                        }
+                        selectItem={(selected) =>
+                          change((value) => ({
+                            ...value,
+                            tab: 'items',
+                            filter: 'all',
+                            selected,
+                            editing: false,
+                          }))
+                        }
+                        openRun={(itemId, id, review) => {
+                          change((value) => ({ ...value, selected: itemId }));
+                          void navigate(id, review);
+                        }}
+                        manifests={() => change((value) => ({ ...value, tab: 'manifests' }))}
+                      />
+                    )}
+                    {(!emptyPlan || board.scope.length > 0 || board.nonGoals.length > 0) && (
+                      <section className="project-overview">
+                        <h2>项目目标</h2>
+                        <p className="project-prose">
+                          {board.goal || '先描述项目希望达成的结果，再定义可验收的交付项。'}
+                        </p>
+                        <div className="project-form-columns">
+                          <div>
+                            <h3>范围</h3>
+                            {board.scope.length ? (
+                              <ul>
+                                {board.scope.map((text, index) => (
+                                  <li key={index}>{text}</li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <p className="field-help">尚未填写范围。</p>
+                            )}
+                          </div>
+                          <div>
+                            <h3>不做事项</h3>
+                            {board.nonGoals.length ? (
+                              <ul>
+                                {board.nonGoals.map((text, index) => (
+                                  <li key={index}>{text}</li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <p className="field-help">尚未填写不做事项。</p>
+                            )}
+                          </div>
+                        </div>
+                        <p className="field-help">
+                          执行完成、人工采纳、原意见复验和项目标准符合性分别确认。只有满足全部条件的候选才能纳入冻结清单。
+                        </p>
+                        <button
+                          type="button"
+                          className="primary"
+                          onClick={() => change((value) => ({ ...value, tab: 'items' }))}
+                        >
+                          查看交付清单
+                        </button>
+                      </section>
+                    )}
+                  </>
+                )}
+                {activeTab === 'items' && (
+                  <>
+                    <label className="project-filter">
+                      交付项范围
+                      <select
+                        value={draft.filter}
+                        onChange={(e) =>
+                          change((value) => ({
+                            ...value,
+                            filter: e.target.value as ProjectBoardDraft['filter'],
+                          }))
+                        }
+                      >
+                        <option value="all">全部交付项</option>
+                        <option value="attention">尚待处理</option>
+                        <option value="ready">可交付</option>
+                      </select>
+                    </label>
+                    <p className="field-help project-item-range">
+                      当前筛选显示 {visibleItems.length} / {board.items.length} 个已读交付项。
+                      {board.items.some((item) => item.id === draft!.selected) &&
+                        !visibleItems.some((item) => item.id === draft!.selected) &&
+                        '当前详情不在筛选结果中，仍保留供核对。'}
+                    </p>
+                    <div className="project-item-layout">
+                      <nav aria-label="交付项选择">
+                        {visibleItems.map((item) => (
+                          <button
+                            type="button"
+                            key={item.id}
+                            className={'project-item-link ' + (draft!.selected === item.id ? 'selected' : '')}
+                            aria-current={draft!.selected === item.id ? 'true' : undefined}
+                            onClick={() => change((value) => ({ ...value, selected: item.id }))}
+                          >
+                            <strong>{item.title}</strong>
+                            <span>
+                              {item.required ? '必需 · ' : ''}
+                              {readinessLabels[item.readiness]}
+                            </span>
+                            <small>{item.attemptCount} 次关联执行</small>
+                          </button>
+                        ))}
+                        {!board.items.length && <p className="field-help">在项目计划中添加第一个交付项。</p>}
+                        {!!board.items.length && !visibleItems.length && (
+                          <p className="field-help">当前筛选没有交付项，可切换交付项范围继续查看。</p>
+                        )}
+                      </nav>
+                      <div>
+                        {board.items.find((item) => item.id === draft!.selected) ? (
+                          <ProjectBoardItem
+                            key={draft.selected}
+                            board={board}
+                            item={board.items.find((item) => item.id === draft!.selected)!}
+                            busy={busy || opening || !!readError}
+                            note={draft.confirmNotes?.[draft.selected] || ''}
+                            changeNote={(note) =>
+                              change((value) => ({
+                                ...value,
+                                confirmNotes: { ...value.confirmNotes, [value.selected]: note },
+                              }))
+                            }
+                            query={draft.query}
+                            changeQuery={(query) => change((value) => ({ ...value, query }))}
+                            openRun={(id, review) => void navigate(id, review)}
+                            createRun={() =>
+                              prepare(board.items.find((item) => item.id === draft!.selected)!)
+                            }
+                            action={action}
+                          />
+                        ) : (
+                          <p className="field-help">选择一个交付项，查看标准、候选与历次执行。</p>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+                {activeTab === 'executions' && (
+                  <ProjectRunList
+                    projectId={project.id}
+                    query={draft.query}
+                    changeQuery={(query) => change((value) => ({ ...value, query }))}
+                    openRun={(id, review) => void navigate(id, review)}
+                  />
+                )}
+                {activeTab === 'manifests' && (
+                  <ProjectManifests
                     board={board}
+                    draft={draft}
+                    change={change}
                     busy={busy}
                     unavailable={!!readError}
+                    onRefreshBoard={() => setRetry((value) => value + 1)}
                     onEditPlan={() =>
                       change((value) => ({ ...value, editing: true, edit: value.edit || boardToEdit(board) }))
                     }
-                    selectItem={(selected) =>
-                      change((value) => ({ ...value, tab: 'items', filter: 'all', selected, editing: false }))
+                    onSelectItem={(selected) =>
+                      change((value) => ({
+                        ...value,
+                        tab: 'items',
+                        filter: 'all',
+                        query: '',
+                        selected,
+                        editing: false,
+                      }))
                     }
-                    openRun={(itemId, id, review) => {
-                      change((value) => ({ ...value, selected: itemId }));
-                      void navigate(id, review);
-                    }}
-                    manifests={() => change((value) => ({ ...value, tab: 'manifests' }))}
+                    action={action}
+                    openRun={(id, review) => void navigate(id, review)}
                   />
-                  <section className="project-overview">
-                    <h2>项目目标</h2>
-                    <p className="project-prose">
-                      {board.goal || '先描述项目希望达成的结果，再定义可验收的交付项。'}
-                    </p>
-                    <div className="project-form-columns">
-                      <div>
-                        <h3>范围</h3>
-                        {board.scope.length ? (
-                          <ul>
-                            {board.scope.map((text, index) => (
-                              <li key={index}>{text}</li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p className="field-help">尚未填写范围。</p>
-                        )}
-                      </div>
-                      <div>
-                        <h3>不做事项</h3>
-                        {board.nonGoals.length ? (
-                          <ul>
-                            {board.nonGoals.map((text, index) => (
-                              <li key={index}>{text}</li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p className="field-help">尚未填写不做事项。</p>
-                        )}
-                      </div>
-                    </div>
-                    <p className="field-help">
-                      执行完成、人工采纳、原意见复验和项目标准符合性分别确认。只有满足全部条件的候选才能纳入冻结清单。
-                    </p>
-                    <button
-                      type="button"
-                      className="primary"
-                      onClick={() => change((value) => ({ ...value, tab: 'items' }))}
-                    >
-                      查看交付清单
-                    </button>
-                  </section>
-                </>
-              )}
-              {activeTab === 'items' && (
-                <>
-                  <label className="project-filter">
-                    交付项范围
-                    <select
-                      value={draft.filter}
-                      onChange={(e) =>
-                        change((value) => ({
-                          ...value,
-                          filter: e.target.value as ProjectBoardDraft['filter'],
-                        }))
-                      }
-                    >
-                      <option value="all">全部交付项</option>
-                      <option value="attention">尚待处理</option>
-                      <option value="ready">可交付</option>
-                    </select>
-                  </label>
-                  <p className="field-help project-item-range">
-                    当前筛选显示 {visibleItems.length} / {board.items.length} 个已读交付项。
-                    {board.items.some((item) => item.id === draft!.selected) &&
-                      !visibleItems.some((item) => item.id === draft!.selected) &&
-                      '当前详情不在筛选结果中，仍保留供核对。'}
-                  </p>
-                  <div className="project-item-layout">
-                    <nav aria-label="交付项选择">
-                      {visibleItems.map((item) => (
-                        <button
-                          type="button"
-                          key={item.id}
-                          className={'project-item-link ' + (draft!.selected === item.id ? 'selected' : '')}
-                          aria-current={draft!.selected === item.id ? 'true' : undefined}
-                          onClick={() => change((value) => ({ ...value, selected: item.id }))}
-                        >
-                          <strong>{item.title}</strong>
-                          <span>
-                            {item.required ? '必需 · ' : ''}
-                            {readinessLabels[item.readiness]}
-                          </span>
-                          <small>{item.attemptCount} 次关联执行</small>
-                        </button>
-                      ))}
-                      {!board.items.length && <p className="field-help">在项目计划中添加第一个交付项。</p>}
-                      {!!board.items.length && !visibleItems.length && (
-                        <p className="field-help">当前筛选没有交付项，可切换交付项范围继续查看。</p>
-                      )}
-                    </nav>
-                    <div>
-                      {board.items.find((item) => item.id === draft!.selected) ? (
-                        <ProjectBoardItem
-                          key={draft.selected}
-                          board={board}
-                          item={board.items.find((item) => item.id === draft!.selected)!}
-                          busy={busy || opening || !!readError}
-                          note={draft.confirmNotes?.[draft.selected] || ''}
-                          changeNote={(note) =>
-                            change((value) => ({
-                              ...value,
-                              confirmNotes: { ...value.confirmNotes, [value.selected]: note },
-                            }))
-                          }
-                          query={draft.query}
-                          changeQuery={(query) => change((value) => ({ ...value, query }))}
-                          openRun={(id, review) => void navigate(id, review)}
-                          createRun={() => prepare(board.items.find((item) => item.id === draft!.selected)!)}
-                          action={action}
-                        />
-                      ) : (
-                        <p className="field-help">选择一个交付项，查看标准、候选与历次执行。</p>
-                      )}
-                    </div>
-                  </div>
-                </>
-              )}
-              {activeTab === 'executions' && (
-                <ProjectRunList
-                  projectId={project.id}
-                  query={draft.query}
-                  changeQuery={(query) => change((value) => ({ ...value, query }))}
-                  openRun={(id, review) => void navigate(id, review)}
-                />
-              )}
-              {activeTab === 'manifests' && (
-                <ProjectManifests
-                  board={board}
-                  draft={draft}
-                  change={change}
-                  busy={busy}
-                  unavailable={!!readError}
-                  onRefreshBoard={() => setRetry((value) => value + 1)}
-                  onEditPlan={() =>
-                    change((value) => ({ ...value, editing: true, edit: value.edit || boardToEdit(board) }))
-                  }
-                  onSelectItem={(selected) =>
-                    change((value) => ({
-                      ...value,
-                      tab: 'items',
-                      filter: 'all',
-                      query: '',
-                      selected,
-                      editing: false,
-                    }))
-                  }
-                  action={action}
-                  openRun={(id, review) => void navigate(id, review)}
-                />
-              )}
-              {activeTab === 'usage' && (
-                <ProjectUsage key={project.id} projectId={project.id} openRun={(id) => void navigate(id)} />
-              )}
-            </>
-          )}
+                )}
+                {activeTab === 'usage' && (
+                  <ProjectUsage key={project.id} projectId={project.id} openRun={(id) => void navigate(id)} />
+                )}
+              </>
+            )}
+          </div>
         </>
       )}
     </div>

@@ -100,6 +100,7 @@ export function DeliveryCriteria({
   const [position, setPosition] = useState(0);
   const detailId = useId();
   const selected = value.criteria[position];
+  const canChooseItem = value.criteria.length > 1;
   /**
    * 按验收项偏移读取同一根修订的交付页，成功后替换当前页；并发与错误由共用读取器管理。
    * EN: Loads a delivery criteria page at the supplied offset against the same root revision; the shared reader handles concurrency and errors before replacing the page.
@@ -117,7 +118,7 @@ export function DeliveryCriteria({
       <header className="delivery-criteria-heading">
         <h3>逐项验收</h3>
         <span className="field-help">
-          本页 {value.criteria.length} 项 · 共 {page.total} 项
+          {page.total > 1 && `本页 ${value.criteria.length} 项 · `}共 {page.total} 项
         </span>
       </header>
       {stale && (
@@ -140,42 +141,44 @@ export function DeliveryCriteria({
         />
       )}
       {selected && (
-        <div className="delivery-criteria-layout">
-          <div className="delivery-criteria-picker">
-            <label>
-              本页验收项
-              <select
-                size={Math.min(6, value.criteria.length)}
-                value={position}
-                aria-controls={detailId}
-                onChange={(event) => setPosition(Number(event.target.value))}
-              >
-                {value.criteria.map((criterion, i) => (
-                  <option key={criterion.index} value={i}>
-                    第 {criterion.index + 1} 项
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="delivery-criteria-step">
-              <button
-                type="button"
-                className="secondary"
-                disabled={position === 0}
-                onClick={() => setPosition(position - 1)}
-              >
-                上一项
-              </button>
-              <button
-                type="button"
-                className="secondary"
-                disabled={position + 1 >= value.criteria.length}
-                onClick={() => setPosition(position + 1)}
-              >
-                下一项
-              </button>
+        <div className={canChooseItem ? 'delivery-criteria-layout' : undefined}>
+          {canChooseItem && (
+            <div className="delivery-criteria-picker">
+              <label>
+                本页验收项
+                <select
+                  size={Math.min(6, value.criteria.length)}
+                  value={position}
+                  aria-controls={detailId}
+                  onChange={(event) => setPosition(Number(event.target.value))}
+                >
+                  {value.criteria.map((criterion, i) => (
+                    <option key={criterion.index} value={i}>
+                      第 {criterion.index + 1} 项
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="delivery-criteria-step">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={position === 0}
+                  onClick={() => setPosition(position - 1)}
+                >
+                  上一项
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={position + 1 >= value.criteria.length}
+                  onClick={() => setPosition(position + 1)}
+                >
+                  下一项
+                </button>
+              </div>
             </div>
-          </div>
+          )}
           <div id={detailId}>
             {value.criteria.map((criterion, i) => (
               <div key={`${page.offset}:${criterion.index}`} hidden={i !== position}>
@@ -192,39 +195,39 @@ export function DeliveryCriteria({
           </div>
         </div>
       )}
-      <Pagination
-        label="验收项分页"
-        summary={
-          <>
+      {page.total > 1 && (
+        <Pagination
+          label="验收项分页"
+          summary={
             <span className="workflow-pagination-summary">
-              {page.total
+              {value.criteria.length
                 ? `验收项 ${page.offset + 1}–${page.offset + value.criteria.length} / ${page.total}`
-                : '没有登记的验收项'}
+                : `本页 0 项 / 共 ${page.total} 项`}
             </span>
-          </>
-        }
-      >
-        <div className="workflow-pagination-actions">
-          {page.offset > 0 && (
-            <button
-              className="secondary"
-              disabled={stale || reader.busy}
-              onClick={() => void load(Math.max(0, page.offset - page.limit))}
-            >
-              上一页验收项
-            </button>
-          )}
-          {page.hasMore && (
-            <button
-              className="secondary"
-              disabled={stale || reader.busy}
-              onClick={() => void load(page.nextOffset!)}
-            >
-              {reader.busy ? '正在读取…' : '下一页验收项'}
-            </button>
-          )}
-        </div>
-      </Pagination>
+          }
+        >
+          <div className="workflow-pagination-actions">
+            {page.offset > 0 && (
+              <button
+                className="secondary"
+                disabled={stale || reader.busy}
+                onClick={() => void load(Math.max(0, page.offset - page.limit))}
+              >
+                上一页验收项
+              </button>
+            )}
+            {page.hasMore && (
+              <button
+                className="secondary"
+                disabled={stale || reader.busy}
+                onClick={() => void load(page.nextOffset!)}
+              >
+                {reader.busy ? '正在读取…' : '下一页验收项'}
+              </button>
+            )}
+          </div>
+        </Pagination>
+      )}
       {reader.error && (
         <p
           className="workflow-read-error delivery-criteria-reading"

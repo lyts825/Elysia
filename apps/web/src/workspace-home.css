@@ -6,6 +6,10 @@
   min-width: 0;
   container-type: inline-size;
 }
+.home-embedded-content {
+  display: grid;
+  gap: var(--space-2);
+}
 .workspace-home .terminal-start-empty {
   justify-content: flex-start;
   margin-top: var(--space-6);
@@ -117,6 +121,12 @@
 .home-model-reading dd {
   margin: var(--space-1) 0 0;
   white-space: pre-wrap;
+}
+@media (pointer: coarse) {
+  .home-current-model summary,
+  .workspace-home .composer-picker-trigger {
+    min-height: var(--control-lg);
+  }
 }
 @container (max-width: 500px) {
   .workspace-home .composer-bottom {

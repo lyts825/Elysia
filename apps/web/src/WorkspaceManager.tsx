@@ -7,6 +7,9 @@
  */
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { Pagination } from './Pagination';
+import { EmptyState } from './EmptyState';
+import { ErrorBlock } from './ErrorBlock';
+import { Notice } from './Notice';
 import { ActionBar } from './ActionBar';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Project, ProjectSpace, RunListItem, RecordPage } from '../../../packages/contracts/src/index';
@@ -55,6 +58,11 @@ export function WorkspaceManager({
   close,
   updated,
   selectRun,
+  projectsRead = true,
+  spacesRead = true,
+  listFilter,
+  listError,
+  listReadCoverage,
   listPage,
   listTrail,
   listBusy,
@@ -75,6 +83,11 @@ export function WorkspaceManager({
     runIds?: string[];
   }) => Promise<void | boolean>;
   selectRun: (run: RunListItem) => void;
+  projectsRead?: boolean;
+  spacesRead?: boolean;
+  listFilter?: string;
+  listError?: string;
+  listReadCoverage?: { complete: boolean; unavailable: number };
   listPage?: RecordPage;
   listTrail?: boolean;
   listBusy?: boolean;
@@ -177,15 +190,32 @@ export function WorkspaceManager({
       await mutation('/runs/' + r.id, { expectedRevision: r.revision, ...changes }, 'PATCH');
       await updated();
     });
-  const filteredProjects = projects.filter(
-    (p) => p.archived === (tab === 'archive') && p.name.toLowerCase().includes(searchValue.toLowerCase()),
-  );
-  const filteredRuns = runs.filter(
-    (r) =>
-      r.archived === (tab === 'archive') &&
-      r.matchesQuery !== false &&
-      (!!changeListQuery || `${r.title} ${r.objective}`.toLowerCase().includes(searchValue.toLowerCase())),
-  );
+  const archived = tab === 'archive';
+  const showProjects = tab === 'projects' || archived;
+  const showRuns = tab === 'runs' || archived;
+  const query = searchValue.trim();
+  const runsCurrent = listFilter === undefined || listFilter === JSON.stringify([query, archived]);
+  const filteredProjects = showProjects
+    ? projects.filter((p) => p.archived === archived && p.name.toLowerCase().includes(query.toLowerCase()))
+    : [];
+  const filteredRuns =
+    showRuns && runsCurrent
+      ? runs.filter(
+          (r) =>
+            r.archived === archived &&
+            r.matchesQuery !== false &&
+            (!!changeListQuery || `${r.title} ${r.objective}`.toLowerCase().includes(query.toLowerCase())),
+        )
+      : [];
+  const awaitingList = (showProjects && !projectsRead) || (showRuns && (!runsCurrent || listBusy));
+  const incompleteRuns = showRuns && runsCurrent && listReadCoverage && !listReadCoverage.complete;
+  const showPagination =
+    showRuns &&
+    runsCurrent &&
+    listPage &&
+    listNavigate &&
+    (listTrail || listPage.before || listPage.nextBefore);
+  const scope = archived ? '已归档的项目或对话' : showProjects ? '项目' : '对话';
   /**
    * 绘制项目资料目录、归属、改名和空间选择，并提供归档/删除入口。删除动作携带已读版本及保存包核对信息。
    * EN: Render project directory, ownership, rename and space controls, plus archive/delete actions carrying loaded revision and archive-set verification.
@@ -442,6 +472,19 @@ export function WorkspaceManager({
         id={`${tabId}-panel`}
         aria-labelledby={`${tabId}-${tab}`}
       >
+        {listError && (
+          <ErrorBlock
+            title="工作空间列表读取失败"
+            detail={listError}
+            retryLabel="重新读取列表"
+            busy={busy || listBusy}
+            onRetry={() =>
+              void perform(async () => {
+                await updated();
+              })
+            }
+          />
+        )}
         {error && (
           <p
             className="management-error"
@@ -530,9 +573,13 @@ export function WorkspaceManager({
             )}
             {tab === 'spaces' ? (
               <>
-                <p className="workspace-manager-scope">
-                  当前已读 {spaces.length} 个项目空间；各空间的项目数仅统计当前已读项目。
-                </p>
+                {spaces.length > 0 ? (
+                  <p className="workspace-manager-scope">
+                    当前已读 {spaces.length} 个项目空间，各空间的项目数仅统计当前已读项目。
+                  </p>
+                ) : (
+                  !listError && <EmptyState title={spacesRead ? '暂无项目空间' : '项目空间列表尚未读取'} />
+                )}
                 <form
                   className="new-space-row"
                   onSubmit={(e) => {
@@ -565,7 +612,9 @@ export function WorkspaceManager({
                         {s.name}
                       </strong>
                       <span>
-                        {projects.filter((p) => p.spaceId === s.id).length} 个已读项目
+                        {projectsRead
+                          ? `${projects.filter((p) => p.spaceId === s.id).length} 个已读项目`
+                          : '项目列表尚未读取'}
                         {s.protected ? ' · 初始空间，保留固定入口' : ' · 平级空间'}
                       </span>
                       <ManagementOrigin
@@ -695,63 +744,62 @@ export function WorkspaceManager({
               </>
             ) : (
               <>
-                {(tab === 'projects' || tab === 'archive') && (
+                {awaitingList && !listError && (
+                  <p className="workspace-manager-scope">正在读取当前范围的列表…</p>
+                )}
+                {incompleteRuns && (
+                  <Notice tone="warning" title="对话列表可能不完整" role="none">
+                    {listReadCoverage.unavailable} 个对话暂不可读取。
+                  </Notice>
+                )}
+                {!filteredProjects.length &&
+                  !filteredRuns.length &&
+                  !awaitingList &&
+                  !listError &&
+                  !incompleteRuns && (
+                    <EmptyState
+                      title={
+                        showRuns && listPage && listPage.total > 0
+                          ? '当前已读页中没有符合条件的记录'
+                          : query
+                            ? `没有符合筛选条件的${scope}`
+                            : `暂无${scope}`
+                      }
+                    />
+                  )}
+                {filteredProjects.length > 0 && (
                   <>
-                    <h3>{tab === 'archive' ? '已归档项目' : '项目'}</h3>
-                    <p className="workspace-manager-scope">
-                      当前已读{tab === 'archive' ? '归档' : ''}项目中显示 {filteredProjects.length} 项。
-                    </p>
+                    <h3>
+                      {archived ? '已归档项目' : '项目'} · {filteredProjects.length} 项
+                    </h3>
                     {filteredProjects.map(projectRow)}
-                    {!filteredProjects.length && (
-                      <p className="muted small">没有{tab === 'archive' ? '已归档' : '匹配'}项目。</p>
-                    )}
                   </>
                 )}
-                {(tab === 'runs' || tab === 'archive') && (
+                {filteredRuns.length > 0 && (
                   <>
-                    <h3>{tab === 'archive' ? '已归档对话' : '对话'}</h3>
-                    <p className="workspace-manager-scope">
-                      {listBusy ? '正在读取，以下保留已读内容。' : ''}
-                      当前已读{listPage ? '页' : '对话'}中显示 {filteredRuns.length} 个
-                      {tab === 'archive' ? '归档' : ''}对话。
-                    </p>
+                    <h3>
+                      {archived ? '已归档对话' : '对话'} · 已读 {filteredRuns.length} 个
+                    </h3>
                     {filteredRuns.map(runRow)}
-                    {!filteredRuns.length && (
-                      <p className="muted small">没有{tab === 'archive' ? '已归档' : '匹配'}对话。</p>
-                    )}
-                    {listPage && listNavigate && (
-                      <Pagination
-                        label="管理对话分页"
-                        summary={
-                          <>
-                            <span>
-                              {listBusy
-                                ? '读取会话…'
-                                : `本页 ${filteredRuns.length} / 共 ${listPage.total} 个会话`}
-                            </span>
-                          </>
-                        }
-                      >
-                        <button
-                          disabled={busy || listBusy || !listTrail}
-                          onClick={() => listNavigate('newer')}
-                        >
-                          更新会话
-                        </button>
-                        <button
-                          disabled={busy || listBusy || !listPage.nextBefore}
-                          onClick={() => listNavigate('older')}
-                        >
-                          更早会话
-                        </button>
-                        {listPage.before && (
-                          <button disabled={busy || listBusy} onClick={() => listNavigate('latest')}>
-                            返回最新
-                          </button>
-                        )}
-                      </Pagination>
-                    )}
                   </>
+                )}
+                {showPagination && (
+                  <Pagination label="管理对话分页" summary={`当前筛选范围共 ${listPage.total} 个可读对话`}>
+                    <button disabled={busy || listBusy || !listTrail} onClick={() => listNavigate('newer')}>
+                      更新会话
+                    </button>
+                    <button
+                      disabled={busy || listBusy || !listPage.nextBefore}
+                      onClick={() => listNavigate('older')}
+                    >
+                      更早会话
+                    </button>
+                    {listPage.before && (
+                      <button disabled={busy || listBusy} onClick={() => listNavigate('latest')}>
+                        返回最新
+                      </button>
+                    )}
+                  </Pagination>
                 )}
               </>
             )}

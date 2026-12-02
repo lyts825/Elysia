@@ -298,12 +298,25 @@
   padding: var(--space-2) var(--space-3);
   color: var(--muted);
   font-size: var(--font-xs);
+  overflow-wrap: anywhere;
+}
+.cache-state[data-state='saved'] {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  padding-block: 0;
+}
+.cache-state[data-state='error'] {
+  color: var(--danger);
+  background: var(--danger-bg);
 }
 .cache-state button {
   background: none;
   border: 0;
   color: var(--secondary);
-  padding: 2px var(--space-1);
+  min-height: var(--control-sm);
+  padding: var(--space-1);
   font-size: inherit;
   border-radius: var(--radius-sm);
 }
@@ -311,7 +324,7 @@
   background: var(--surface-hover);
 }
 .sidebar-collapsed .session-navigation,
-.sidebar-collapsed .cache-state {
+.sidebar-collapsed .sidebar .cache-state {
   display: none;
 }
 @media (hover: none) {
@@ -319,17 +332,18 @@
     opacity: 1;
   }
 }
+@media (pointer: coarse) {
+  .cache-state button {
+    min-height: var(--control-lg);
+  }
+}
 /*
  * 窄屏调整会话导航和缓存状态的显示方式。
  * EN: Changes session-navigation/cache-status presentation on narrow screens.
  */
 @media (max-width: 760px) {
-  .session-navigation,
-  .cache-state {
+  .session-navigation {
     display: flex;
-  }
-  .cache-state {
-    display: block;
   }
   .session-more {
     opacity: 1;

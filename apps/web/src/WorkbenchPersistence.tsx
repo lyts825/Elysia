@@ -97,27 +97,29 @@ export function workbenchEntryLabel(
  */
 export function WorkbenchSaveStatus({ snapshot, open }: { snapshot: WorkbenchSnapshot; open: () => void }) {
   const pending = snapshot.pendingKeys.length;
+  const statusId = useId();
+  const conflicts = snapshot.issues.filter((issue) => issue.kind === 'conflict').length;
   return (
-    <div className="cache-state" role="status" data-state={snapshot.status}>
-      <span>
-        {snapshot.status === 'loading'
-          ? '正在读取草稿与偏好…'
-          : snapshot.readError
-            ? '草稿读取失败，请核对'
-            : snapshot.issues.length
-              ? `${snapshot.issues.length} 项保存问题待处理`
-              : pending
-                ? '正在保存草稿与偏好…'
-                : '草稿与偏好已保存到本机服务'}
-      </span>
-      {pending > 0 && (
-        <span className="cache-protection-state">
-          {snapshot.recovery.status === 'verified'
-            ? '浏览器恢复副本已核验'
-            : '未保存内容仅保留在当前窗口内存'}
-        </span>
-      )}
-      <button type="button" onClick={open}>
+    <div className="cache-state" data-state={snapshot.status}>
+      <div id={statusId} role="status">
+        {snapshot.readError && <span>草稿读取失败，请核对。</span>}
+        {snapshot.issues.length > 0 && (
+          <span>
+            {snapshot.issues.length} 项保存问题待处理{conflicts > 0 && `（含 ${conflicts} 项草稿冲突）`}
+          </span>
+        )}
+        {snapshot.status === 'loading' && <span>正在读取草稿与偏好…</span>}
+        {snapshot.status === 'saving' && <span>正在保存 {pending} 项草稿与偏好…</span>}
+        {snapshot.status === 'saved' && <span>已保存</span>}
+        {pending > 0 && (
+          <span className="cache-protection-state">
+            {snapshot.recovery.status === 'verified'
+              ? '浏览器恢复副本已核验'
+              : '未保存内容仅保留在当前窗口内存'}
+          </span>
+        )}
+      </div>
+      <button type="button" onClick={open} aria-describedby={statusId} aria-haspopup="dialog">
         草稿保存与恢复
       </button>
     </div>

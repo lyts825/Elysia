@@ -203,7 +203,7 @@ export function ProjectTodos({
         </article>
       ))}
       {!entries.length &&
-        (!board.items.length ? (
+        (!board.items.length && !unavailable ? (
           <p>尚未定义交付项。请编辑项目计划，明确交付物和验收标准。</p>
         ) : (
           !unavailable &&

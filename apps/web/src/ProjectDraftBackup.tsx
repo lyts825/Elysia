@@ -52,12 +52,22 @@ export function ProjectDraftBackup({
   cache,
   raw,
   busy: externalBusy,
+  draftLoaded,
+  needsAttention,
+  open,
+  setOpen,
+  returnFocus,
   restored,
 }: {
   projectId: string;
   cache: WorkbenchCache;
   raw: unknown;
   busy: boolean;
+  draftLoaded: boolean;
+  needsAttention: boolean;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  returnFocus: () => void;
   restored: () => void;
 }) {
   const client = useSurfaceClient();
@@ -68,8 +78,11 @@ export function ProjectDraftBackup({
     workbenchScope: scope ?? '',
   };
   const ownerKey = JSON.stringify(binding);
-  const [open, setOpen] = useState(false),
-    [reading, setReading] = useState(false);
+  const [reading, setReading] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (open) toggle.current?.focus();
+  }, [open]);
   const [restorePhase, setRestorePhase] = useState<'idle' | 'waiting' | 'critical'>('idle');
   const [deletePhase, setDeletePhase] = useState<'idle' | 'waiting' | 'critical'>('idle');
   const deleting = deletePhase !== 'idle';
@@ -104,6 +117,7 @@ export function ProjectDraftBackup({
    * EN: Reads the current project-board source draft, treating absence as empty and rejecting non-string data so recovery cannot overwrite unreadable input.
    */
   const currentRaw = () => {
+    if (!draftLoaded) throw Error('尚未读到本项目的工作台原稿。请刷新项目状态后重试。');
     const value = cache.get(projectBoardKey(projectId));
     if (value === undefined || value === '') return '';
     if (typeof value !== 'string') throw Error('当前工作台原稿无法读取，请先导出 TXT 核对。当前输入未改动。');
@@ -125,7 +139,7 @@ export function ProjectDraftBackup({
     setDownloadedProtection(null);
     setDeleteConfirmed(false);
     try {
-      setProtectedRaw(readProtection());
+      if (scope) setProtectedRaw(readProtection());
     } catch (issue) {
       setError(issue instanceof Error ? issue.message : '当前浏览器的备份存储不可用。');
     }
@@ -140,7 +154,7 @@ export function ProjectDraftBackup({
       } catch {
         return;
       }
-      if (event.key !== key) return;
+      if (event.key !== key && event.key !== null) return;
       setProtectedRaw(event.newValue);
       setAcknowledged(false);
       setReplace(false);
@@ -154,7 +168,7 @@ export function ProjectDraftBackup({
       deleteController.current?.abort();
       window.removeEventListener('storage', onStorage);
     };
-  }, [ownerKey]);
+  }, [ownerKey, draftLoaded]);
   useEffect(() => {
     setAcknowledged(false);
     setReplace(false);
@@ -441,10 +455,32 @@ export function ProjectDraftBackup({
       }
     }
   };
+  const protectionMessage = protectionInfo?.readable
+    ? '此项目有恢复前副本，可预览或另存。'
+    : protectionInfo
+      ? '恢复前副本无法读取，可另存完整原文。'
+      : '';
+  if (!open && !needsAttention && !error && !protectionMessage && scope) return null;
   return (
     <section className="project-draft-backup" aria-label="工作台草稿备份与恢复">
+      {protectionMessage && (
+        <p className="project-draft-backup-warning" role="status">
+          {protectionMessage}
+        </p>
+      )}
+      {!scope && (
+        <p className="field-error" role="status">
+          工作台数据范围尚未确认，备份和恢复暂不可用。
+        </p>
+      )}
+      {error && (
+        <p className="field-error project-read-error" ref={observeReadingOverflow} role="alert">
+          {error}
+        </p>
+      )}
       <div className="project-actions">
         <button
+          ref={toggle}
           type="button"
           className="secondary"
           aria-expanded={open}
@@ -459,11 +495,12 @@ export function ProjectDraftBackup({
               setReplace(false);
               setDownloadedProtection(null);
               setDeleteConfirmed(false);
+              returnFocus();
             }
-            setOpen((value) => !value);
+            setOpen(!open);
           }}
         >
-          工作台草稿备份与恢复
+          {open ? '收起草稿备份与恢复' : '查看草稿备份与恢复'}
         </button>
       </div>
       {open && (
@@ -473,11 +510,12 @@ export function ProjectDraftBackup({
             仅在同项目、同入口和同工作台数据范围恢复本地草稿，不执行任务、不更新已保存的项目计划。TXT
             原稿仅供查看；跨项目复用请使用计划 JSON。
           </p>
+          {!draftLoaded && <p className="field-help">尚未读到本项目原稿，可先另存已有恢复前副本。</p>}
           <div className="project-actions">
             <button
               type="button"
               className="secondary"
-              disabled={!scope}
+              disabled={!scope || !draftLoaded}
               onClick={() =>
                 attempt(() => {
                   download(createProjectDraftBackup(currentRaw(), binding).raw, backupName('backup'));
@@ -490,7 +528,7 @@ export function ProjectDraftBackup({
             <button
               type="button"
               className="secondary"
-              disabled={busy || !scope}
+              disabled={busy || !scope || !draftLoaded}
               onClick={() => fileInput.current?.click()}
             >
               选择备份 JSON 恢复
@@ -501,7 +539,7 @@ export function ProjectDraftBackup({
               className="project-draft-backup-file"
               accept=".json,application/json"
               aria-label="选择工作台备份 JSON 文件"
-              disabled={busy || !scope}
+              disabled={busy || !scope || !draftLoaded}
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = '';
@@ -571,7 +609,7 @@ export function ProjectDraftBackup({
                 <button
                   type="button"
                   className="secondary"
-                  disabled={busy || !protectionInfo.readable}
+                  disabled={busy || !draftLoaded || !protectionInfo.readable}
                   onClick={() => attempt(() => prepare(readProjectDraftBackup(protectedRaw, binding)))}
                 >
                   预览恢复前副本
@@ -603,7 +641,6 @@ export function ProjectDraftBackup({
             恢复前原稿保存在当前浏览器同来源的本地备份中，每个项目保留一份。它不属于服务端或全量备份；跨端口或来源重开时请另存绑定
             JSON，再选择文件恢复。
           </p>
-          {!scope && <p className="field-error">工作台数据范围尚未确认，备份和恢复暂不可用。</p>}
           {reading && <p>正在读取工作台备份…</p>}
           {restorePhase === 'waiting' && (
             <div className="project-draft-restore-wait">
@@ -635,11 +672,6 @@ export function ProjectDraftBackup({
             </div>
           )}
           {deletePhase === 'critical' && <p role="status">正在核对并删除恢复前副本，本阶段不支持取消。</p>}
-          {error && (
-            <p className="field-error" role="alert">
-              {error}
-            </p>
-          )}
           {notice && <p role="status">{notice}</p>}
           {preview && (
             <section className="project-draft-backup-preview" aria-label="工作台备份恢复预览">

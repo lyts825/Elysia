@@ -8,12 +8,12 @@ export function SegmentedTabs<K extends string>({
   items,
   value,
   onChange,
-  keyboard = 'existing',
+  keyboard = 'roving',
   className = '',
 }: {
   label: string;
   mode?: 'pressed' | 'tabs';
-  items: { id: K; label: ReactNode; disabled?: boolean; panelId?: string }[];
+  items: { id: K; label: ReactNode; disabled?: boolean; tabId?: string; panelId?: string }[];
   value: K;
   onChange: (key: K) => void;
   keyboard?: 'existing' | 'roving';
@@ -21,6 +21,9 @@ export function SegmentedTabs<K extends string>({
 }) {
   const [focused, setFocused] = useState<K | null>(null);
   const roving = keyboard === 'roving';
+  const enabled = items.filter((item) => !item.disabled);
+  const tabStop =
+    enabled.find((item) => item.id === focused) ?? enabled.find((item) => item.id === value) ?? enabled[0];
   return (
     <MotionTabs
       className={'segmented-tabs ' + className}
@@ -31,6 +34,7 @@ export function SegmentedTabs<K extends string>({
       {items.map((item) => (
         <button
           key={item.id}
+          id={item.tabId}
           type="button"
           disabled={item.disabled}
           className={item.id === value ? 'active' : ''}
@@ -38,7 +42,7 @@ export function SegmentedTabs<K extends string>({
           aria-selected={mode === 'tabs' ? item.id === value : undefined}
           aria-pressed={mode === 'pressed' ? item.id === value : undefined}
           aria-controls={item.panelId}
-          tabIndex={roving ? (item.id === (focused ?? value) ? 0 : -1) : undefined}
+          tabIndex={roving ? (item === tabStop ? 0 : -1) : undefined}
           onFocus={() => {
             if (roving) setFocused(item.id);
           }}
@@ -46,7 +50,7 @@ export function SegmentedTabs<K extends string>({
             if (!event.currentTarget.parentElement?.contains(event.relatedTarget as Node)) setFocused(null);
           }}
           onKeyDown={(event) => {
-            if (!roving) return;
+            if (!roving || event.nativeEvent.isComposing) return;
             const buttons = Array.from(
               event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
             );

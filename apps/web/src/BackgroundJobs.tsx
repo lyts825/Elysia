@@ -1,6 +1,7 @@
 /** 后台命令的启动回执、进程结束与副作用核验分开展示，失败读回不清空既有结果。 */
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { Pagination } from './Pagination';
+import { ErrorBlock } from './ErrorBlock';
 import { useEffect, useRef, useState } from 'react';
 import type { BackgroundJob, BackgroundJobSummary } from '../../../packages/contracts/src/background-jobs';
 import { useSurfaceClient } from './SurfaceClientContext';
@@ -85,7 +86,7 @@ export function BackgroundJobs({
   const { api, mutation } = useSurfaceClient();
   const [open, setOpen] = useState(false),
     [page, setPage] = useState<JobPage>();
-  const [error, setError] = useState(''),
+  const [error, setError] = useState<{ message: string; silent: boolean }>(),
     [loading, setLoading] = useState(false),
     [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
@@ -94,10 +95,15 @@ export function BackgroundJobs({
   const cursor = useRef(before);
   cursor.current = before;
   const active = useRef<AbortController | undefined>(undefined);
+  const reading = useRef(false);
   const cancellation = useRef<{ jobId: string; commandId: string; expectedRevision: number } | undefined>(
     undefined,
   );
-  const read = async (target: string | undefined, direction?: 'next' | 'previous' | 'latest') => {
+  const read = async (
+    target: string | undefined,
+    direction?: 'next' | 'previous' | 'latest',
+    silent = false,
+  ) => {
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
@@ -115,10 +121,10 @@ export function BackgroundJobs({
       if (direction === 'latest') setTrail([]);
       setBefore(target);
       setPage(value);
-      setError('');
+      setError(undefined);
     } catch (issue) {
       if (!controller.signal.aborted)
-        setError(issue instanceof Error ? issue.message : '读取失败，保留上次作业状态。');
+        setError({ message: issue instanceof Error ? issue.message : '作业状态读取失败。', silent });
     } finally {
       if (active.current === controller) {
         active.current = undefined;
@@ -128,11 +134,13 @@ export function BackgroundJobs({
   };
   useEffect(() => {
     if (!open) return;
+    reading.current = true;
     void read(cursor.current);
     const timer = setInterval(() => {
-      if (!active.current) void read(cursor.current);
+      if (!active.current) void read(cursor.current, undefined, true);
     }, 3000);
     return () => {
+      reading.current = false;
       clearInterval(timer);
       active.current?.abort();
       active.current = undefined;
@@ -152,7 +160,7 @@ export function BackgroundJobs({
       });
       cancellation.current = undefined;
       setActionError('');
-      await read(cursor.current);
+      if (reading.current) await read(cursor.current);
     } catch (issue) {
       const rejected =
         issue instanceof ApiError &&
@@ -174,13 +182,24 @@ export function BackgroundJobs({
       setBusy(false);
     }
   };
+  const needsReview = page?.jobs.some((job) => job.status === 'FAILED' || job.status === 'UNCERTAIN');
+  const summary = actionError
+    ? '取消结果需核对'
+    : error
+      ? '读取失败'
+      : page
+        ? `${page.total} 项${needsReview ? ' · 本页有失败或待核验作业' : ''}`
+        : open && loading
+          ? '正在读取'
+          : '未读取';
   return (
     <details
       className="native-inbox-receipts background-jobs"
       open={open}
+      data-warning={!!(actionError || error || needsReview) || undefined}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>后台作业{page ? ` · ${page.total}` : ''}</summary>
+      <summary>后台作业 · {summary}</summary>
       <p className="field-help">作业登记、命令退出和任务完成分别记录。取消不会撤销已发生的副作用。</p>
       {actionError && (
         <p className="inbox-receipt-error" role="alert">
@@ -188,12 +207,14 @@ export function BackgroundJobs({
         </p>
       )}
       {error && (
-        <p className="inbox-receipt-error" role="alert">
-          {error}{' '}
-          <button type="button" disabled={loading} onClick={() => void read(cursor.current)}>
-            刷新
-          </button>
-        </p>
+        <ErrorBlock
+          title="后台作业读取失败"
+          detail={error.message + (page ? ' 当前显示上次已读作业。' : '')}
+          onRetry={() => void read(cursor.current)}
+          retryLabel="刷新"
+          busy={loading}
+          announcement={error.silent ? 'none' : 'alert'}
+        />
       )}
       {!page && loading && <p>正在读取后台作业…</p>}
       {page && (
@@ -213,6 +234,9 @@ export function BackgroundJobs({
                 </p>
                 {job.error && <p>{job.error}</p>}
                 <JobDetails runId={runId} job={job} />
+                {disabledReason && (job.status === 'RUNNING' || job.status === 'UNCERTAIN') && (
+                  <p className="field-help">{disabledReason}</p>
+                )}
                 <div className="inbox-receipt-pages">
                   {job.status === 'RUNNING' && (
                     <button

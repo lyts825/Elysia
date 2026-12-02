@@ -89,13 +89,16 @@ export function NativeInboxReceipts({ runId }: { runId: string }) {
   const [before, setBefore] = useState<string>();
   const [trail, setTrail] = useState<(string | undefined)[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [refresh, setRefresh] = useState(0);
+  const [error, setError] = useState<{ message: string; silent: boolean }>();
   const current = useRef<{ controller: AbortController; target?: string } | undefined>(undefined);
   const cursor = useRef(before);
   cursor.current = before;
 
-  const read = async (target: string | undefined, navigation?: 'next' | 'previous' | 'latest') => {
+  const read = async (
+    target: string | undefined,
+    navigation?: 'next' | 'previous' | 'latest',
+    silent = false,
+  ) => {
     current.current?.controller.abort();
     const request = { controller: new AbortController(), target };
     current.current = request;
@@ -113,10 +116,10 @@ export function NativeInboxReceipts({ runId }: { runId: string }) {
       else if (navigation === 'latest') setTrail([]);
       setBefore(target);
       setResult(value);
-      setError('');
+      setError(undefined);
     } catch (issue) {
       if (!request.controller.signal.aborted && current.current === request)
-        setError(issue instanceof Error ? issue.message : '消息状态读取失败，保留上次已读内容。');
+        setError({ message: issue instanceof Error ? issue.message : '消息状态读取失败。', silent });
     } finally {
       if (!request.controller.signal.aborted && current.current === request) {
         current.current = undefined;
@@ -128,47 +131,44 @@ export function NativeInboxReceipts({ runId }: { runId: string }) {
     if (!open) return;
     void read(cursor.current);
     const timer = setInterval(() => {
-      if (!current.current) void read(cursor.current);
+      if (!current.current) void read(cursor.current, undefined, true);
     }, 5000);
     return () => {
       clearInterval(timer);
       current.current?.controller.abort();
       current.current = undefined;
     };
-  }, [api, runId, open, refresh]);
+  }, [api, runId, open]);
 
+  const summary = error
+    ? '读取失败'
+    : result && !result.coverage.complete
+      ? '有记录无法核验'
+      : result
+        ? `${result.total} 条${result.pending ? ` · 待应用 ${result.pending}` : ''}`
+        : open && loading
+          ? '正在读取'
+          : '未读取';
   return (
     <details
       className="native-inbox-receipts"
       open={open}
+      data-warning={!!error || (result && !result.coverage.complete) || undefined}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>补充消息状态{result ? ` · 待应用 ${result.pending}` : ''}</summary>
+      <summary>补充消息状态 · {summary}</summary>
       <p className="field-help">加入上下文表示执行器已保存这条消息，不代表模型已读或工作已完成。</p>
       {error && (
         <ErrorBlock
-          structured
-          title="读取问题"
-          detail={
-            <>
-              <p>
-                {error}
-                {result ? ' 当前显示上次已读状态。' : ''}
-              </p>
-            </>
-          }
-          actions={
-            <>
-              <button type="button" className="secondary" onClick={() => setRefresh((value) => value + 1)}>
-                重试
-              </button>
-            </>
-          }
-          announcement="alert"
+          title="消息状态读取失败"
+          detail={error.message + (result ? ' 当前显示上次已读状态。' : '')}
+          onRetry={() => void read(cursor.current)}
+          busy={loading}
+          announcement={error.silent ? 'none' : 'alert'}
         />
       )}
       {result && !result.coverage.complete && (
-        <p className="inbox-receipt-error" role="status">
+        <p className="inbox-receipt-error">
           本页有 {result.coverage.unavailable} 条记录无法核验，不能据此判断全部消息已处理。
         </p>
       )}
@@ -179,7 +179,7 @@ export function NativeInboxReceipts({ runId }: { runId: string }) {
             共 {result.total} 条，当前已读 {result.items.length} 条。状态读取于{' '}
             {new Date(result.capturedAt).toLocaleTimeString()}。
           </p>
-          {!result.total && <p>尚无补充消息。</p>}
+          {!result.total && result.coverage.complete && <p>尚无补充消息。</p>}
           <ol className="inbox-receipt-list">
             {result.items.map((item) => (
               <Receipt key={item.id} runId={runId} item={item} />

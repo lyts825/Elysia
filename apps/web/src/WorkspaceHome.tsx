@@ -6,7 +6,7 @@
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { Notice } from './Notice';
 import type { AgentTerminalProfile, Project } from '../../../packages/contracts/src/index';
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, type ReactNode } from 'react';
 import type { SelectableProvider } from './ModelPicker';
 import type { ModelChoice } from './ModelPicker';
 import { ComposerModelPicker } from './ComposerModelPicker';
@@ -22,8 +22,10 @@ import './workspace-home.css';
  * EN: Show parent-owned draft/model/terminal/context readiness. Chat starts directly; project tasks open parent setup. Terminal without a project asks for project selection. Button and Ctrl/Cmd+Enter share readiness gates, and IME composition never submits.
  */
 export function WorkspaceHome({
+  embedded = false,
   project,
   providers,
+  providerReadState = 'ready',
   modelChoice,
   changeModel,
   modelReady,
@@ -41,8 +43,10 @@ export function WorkspaceHome({
   changeTerminalProfile,
   openProject,
 }: {
+  embedded?: boolean;
   project?: Project;
   providers: SelectableProvider[];
+  providerReadState?: 'loading' | 'ready' | 'error';
   modelChoice: ModelChoice;
   changeModel: (choice: ModelChoice) => void;
   modelReady: boolean;
@@ -64,43 +68,56 @@ export function WorkspaceHome({
   const selectedTerminal = terminalProfiles.find((profile) => profile.id === terminalProfileId);
   const selectedProvider = providers.find((provider) => provider.id === modelChoice.providerId);
   const id = useId();
+  useEffect(() => {
+    if (!terminal && !connected) setModelReady(false);
+  }, [terminal, connected, setModelReady]);
+  const connectionLabel =
+    providerReadState === 'ready'
+      ? '未连接模型'
+      : providerReadState === 'loading'
+        ? '正在读取模型连接…'
+        : '模型连接读取失败';
   const sendReason = project?.archived
     ? '此项目已归档'
     : busy
       ? '正在处理当前操作…'
       : !modelReady
-        ? '模型尚未就绪'
+        ? !terminal && !connected
+          ? connectionLabel
+          : '模型尚未就绪'
         : !contextReady
           ? '请调整上下文窗口'
           : !draft.trim()
             ? '输入内容后可发送'
             : '';
   return (
-    <div className="welcome workspace-home">
-      <div className="welcome-content">
-        <header className="home-heading">
-          <div className="home-identity" aria-hidden="true">
-            <BrandGlyph size={24} />
-          </div>
-          <h1>{project ? '新建任务' : terminal ? 'Agent 终端' : '新建对话'}</h1>
-          <p>
-            {project
-              ? '在当前项目中，把想法变成成果。'
-              : terminal
-                ? '选择项目，在 Docker 中运行所选 Agent CLI。'
-                : '从一个想法开始，一起把它完成。'}
-          </p>
-          {project && (
-            <p
-              className="home-project-reading"
-              role="region"
-              aria-label="当前项目完整名称"
-              ref={observeReadingOverflow}
-            >
-              {project.name}
+    <div className={embedded ? 'workspace-home' : 'welcome workspace-home'}>
+      <div className={embedded ? 'home-embedded-content' : 'welcome-content'}>
+        {!embedded && (
+          <header className="home-heading">
+            <div className="home-identity" aria-hidden="true">
+              <BrandGlyph size={24} />
+            </div>
+            <h1>{project ? '新建任务' : terminal ? 'Agent 终端' : '新建对话'}</h1>
+            <p>
+              {project
+                ? '在当前项目中，把想法变成成果。'
+                : terminal
+                  ? '选择项目，在 Docker 中运行所选 Agent CLI。'
+                  : '从一个想法开始，一起把它完成。'}
             </p>
-          )}
-        </header>
+            {project && (
+              <p
+                className="home-project-reading"
+                role="region"
+                aria-label="当前项目完整名称"
+                ref={observeReadingOverflow}
+              >
+                {project.name}
+              </p>
+            )}
+          </header>
+        )}
         {(project?.archived || (!terminal && (!connected || !modelReady || !contextReady))) && (
           <Notice
             tone={project?.archived || (!terminal && !contextReady) ? 'warning' : 'info'}
@@ -108,14 +125,17 @@ export function WorkspaceHome({
               project?.archived
                 ? '此项目已归档，当前无法创建任务。'
                 : !connected
-                  ? '连接模型后即可开始。'
+                  ? providerReadState === 'ready'
+                    ? '连接模型后即可开始。'
+                    : connectionLabel
                   : !modelReady
                     ? '当前模型未就绪。请检查所选型号和连接。'
                     : '窗口分配超出所选模型的范围。请调整上下文窗口。'
             }
             actions={
               !terminal &&
-              !connected && (
+              !connected &&
+              providerReadState === 'ready' && (
                 <button type="button" className="primary" disabled={busy} onClick={openSettings}>
                   连接模型
                   <Icon name="arrow" size={14} />
@@ -123,7 +143,7 @@ export function WorkspaceHome({
               )
             }
           >
-            {project?.archived && !terminal && !connected && <p>当前模型尚未连接。</p>}
+            {project?.archived && !terminal && !connected && <p>{connectionLabel}</p>}
             {project?.archived && !terminal && connected && !modelReady && (
               <p>当前模型未就绪。请检查所选型号和连接。</p>
             )}
@@ -200,14 +220,28 @@ export function WorkspaceHome({
                   </>
                 ) : (
                   <>
-                    <ComposerModelPicker
-                      providers={providers}
-                      value={modelChoice}
-                      change={changeModel}
-                      ready={setModelReady}
-                      disabled={busy}
-                      settings={openSettings}
-                    />
+                    {connected ? (
+                      <ComposerModelPicker
+                        providers={providers}
+                        value={modelChoice}
+                        change={changeModel}
+                        ready={setModelReady}
+                        disabled={busy}
+                        settings={openSettings}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        className="composer-model composer-picker-trigger"
+                        aria-label={connectionLabel + '，打开模型与连接设置'}
+                        aria-haspopup="dialog"
+                        disabled={busy}
+                        onClick={openSettings}
+                      >
+                        <Icon name="spark" size={16} />
+                        <span>{connectionLabel}</span>
+                      </button>
+                    )}
                     {contextControl}
                   </>
                 )}
@@ -247,7 +281,7 @@ export function WorkspaceHome({
             )}
           </section>
         )}
-        {!terminal && (
+        {!terminal && connected && (
           <details className="home-current-model">
             <summary>
               <Icon name="chevron" size={14} />

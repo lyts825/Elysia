@@ -14,12 +14,12 @@
   font-size: var(--font-sm);
 }
 /*
- * 列数随容器宽度变化；每列以 7rem 为目标下限，容器更窄时不超过容器宽度。
- * EN: Column count follows container width, targeting a 7rem minimum per column without exceeding a narrower container.
+ * 按分类文字和数值所需宽度换列，窄容器允许单列收缩。
+ * EN: Wrap columns to fit category labels and counts; let a single column shrink in narrow containers.
  */
 .project-todos .project-todo-counts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
   gap: var(--space-2);
 }
 .project-todo-counts > div {

@@ -32,6 +32,8 @@
   overflow-wrap: anywhere;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+  padding-block-end: var(--space-2);
+  scroll-padding-block-end: var(--space-2);
   line-height: var(--leading-body);
 }
 .delivery-criteria-reading {
@@ -54,6 +56,7 @@
 
 .delivery-criteria {
   container-type: inline-size;
+  padding-block-end: var(--space-4);
 }
 .delivery-criteria-layout {
   display: grid;
