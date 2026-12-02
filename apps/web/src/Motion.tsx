@@ -217,11 +217,13 @@ export function MotionTabs({
   label,
   className,
   children,
+  role,
 }: {
   value: string;
   label: string;
   className: string;
   children: ReactNode;
+  role?: 'tablist';
 }) {
   const ref = useRef<HTMLElement>(null);
   const marker = useRef<HTMLSpanElement>(null);
@@ -232,7 +234,7 @@ export function MotionTabs({
     (animate: boolean) => {
       const nav = ref.current,
         indicator = marker.current;
-      const selected = nav?.querySelector<HTMLElement>('button[aria-pressed="true"]');
+      const selected = nav?.querySelector<HTMLElement>('button[aria-pressed="true"], button[aria-selected="true"]');
       if (!nav || !indicator || !selected) return;
       const before = indicator.getBoundingClientRect();
       active.current?.cancel();
@@ -267,7 +269,7 @@ export function MotionTabs({
     };
   }, [place]);
   return (
-    <nav ref={ref} className={`${className} motion-tabs`} aria-label={label}>
+    <nav role={role} ref={ref} className={`${className} motion-tabs`} aria-label={label}>
       <span className="tab-indicator" aria-hidden="true" ref={marker} />
       {children}
     </nav>

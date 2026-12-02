@@ -6,6 +6,13 @@
  * 本模块负责任务列表的筛选、游标分页、周期刷新、打开详情及通知偏好交互；筛选轨迹由父层持有，列表投影只供展示，实际导航由外层读取完整详情后处理。
  * EN: Owns task-list filtering, cursor paging, periodic refresh, detail opening, and notification preferences. The parent retains filter history; list projections support display while outer navigation rereads full detail.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { SegmentedTabs } from './SegmentedTabs';
+import { groupTaskCenterPage } from './TaskCenterPresentation';
+import { StatusBadge } from './StatusBadge';
+import { ErrorBlock } from './ErrorBlock';
+import { Pagination } from './Pagination';
+import { EmptyState } from './EmptyState';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Project } from '../../../packages/contracts/src/index';
 import type {
@@ -227,6 +234,12 @@ export function TaskCenter({
       clearTimeout(start);
     };
   }, [api, state, changeState, retry, surface]);
+  const filtered = !!(state.filter !== 'attention' || state.query || state.projectId || state.reviewFilter);
+  const restoreFilters = () => {
+    changeState({ ...state, filter: 'attention', query: '', projectId: '', reviewFilter: undefined, before: '', trail: [] });
+    queryInput.current?.focus({ preventScroll: true });
+  };
+  const groups = groupTaskCenterPage(result?.items ?? [], state.filter === 'attention');
   return (
     <Modal
       title="任务中心"
@@ -236,21 +249,12 @@ export function TaskCenter({
       className="task-center"
     >
       <div className="task-center-body">
-        <nav className="task-center-filters" aria-label="任务状态筛选">
-          {(Object.keys(labels) as (keyof typeof labels)[]).map((filter) => (
-            <button
-              key={filter}
-              className="quiet-button"
-              aria-pressed={filter === state.filter}
-              onClick={() => changeState({ ...state, filter, before: '', trail: [] })}
-            >
-              {labels[filter]}
-            </button>
-          ))}
-        </nav>
+        <SegmentedTabs label="任务状态筛选" className="task-center-filters" keyboard="roving" value={state.filter}
+          items={(Object.keys(labels) as TaskCenterFilter[]).map(id => ({ id, label: labels[id] }))}
+          onChange={filter => changeState({ ...state, filter, before: '', trail: [] })} />
         {state.filter === 'attention' && (
           <p className="task-center-attention-summary">
-            等待你回应、核验或复核的任务，以及失败和读取异常。自动等待和主动暂停可在“全部”查看。
+            这里显示待回应、待核验、待复核的任务，以及失败和读取异常。自动等待和主动暂停请到“全部”查看。
           </p>
         )}
         {surface === 'native' && (
@@ -325,25 +329,14 @@ export function TaskCenter({
             当前项目：{projectsById.get(state.projectId)?.name || '原项目不可用'}
           </p>
         )}
-        {(state.filter !== 'attention' || state.query || state.projectId || state.reviewFilter) && (
+        {filtered && (
           <div className="task-center-filter-summary">
             <span>当前视图：{labels[state.filter]}，按所选条件筛选任务</span>
             <button
               type="button"
               className="quiet-button"
               aria-label="恢复默认任务筛选"
-              onClick={() => {
-                changeState({
-                  ...state,
-                  filter: 'attention',
-                  query: '',
-                  projectId: '',
-                  reviewFilter: undefined,
-                  before: '',
-                  trail: [],
-                });
-                queryInput.current?.focus({ preventScroll: true });
-              }}
+              onClick={restoreFilters}
             >
               <Icon name="close" size={14} />
               恢复默认筛选
@@ -394,19 +387,12 @@ export function TaskCenter({
           </p>
         )}
         {notificationHealth.pending > 0 && (
-          <p role="status" className="task-center-empty">
+          <p className="task-center-empty">
             {notificationHealth.pending} 项状态通知正在重试…
           </p>
         )}
         {error && (
-          <div role="alert" className="task-center-error">
-            <p className="task-center-error-detail" role="region" aria-label="任务读取失败详情" tabIndex={0}>
-              {error}
-            </p>
-            <button className="secondary" disabled={loading} onClick={() => setRetry((value) => value + 1)}>
-              重试
-            </button>
-          </div>
+          <ErrorBlock title="任务列表读取失败" detail={error} onRetry={() => setRetry(value => value + 1)} busy={loading} />
         )}
         {result?.projectionCoverage && !result.projectionCoverage.complete && (
           <div className="task-center-review-issue" role="status">
@@ -449,7 +435,9 @@ export function TaskCenter({
           </div>
         )}
         <div className="task-center-list" aria-busy={loading}>
-          {result?.items.map((item) => {
+          {groups.map(group => <section key={group.label || 'results'} className="center-result-group">
+            {group.label && <h3>{group.label} <small>本页 {group.items.length} 项</small></h3>}
+            {group.items.map((item) => {
             const presentation = taskCenterPresentation(item);
             return (
               <div key={item.id} className="task-center-item">
@@ -510,7 +498,7 @@ export function TaskCenter({
                       .finally(() => setOpening(''));
                   }}
                 >
-                  <span className={'task-center-status ' + item.category}>{presentation.status}</span>
+                  <StatusBadge tone={item.readIssue || item.reviewIssue || item.category === 'unavailable' || item.category === 'failed' ? 'danger' : item.category === 'running' ? 'accent' : item.category === 'done' ? 'neutral' : 'warning'} label={presentation.status} />
                   <span className="task-center-description">
                     <strong title={item.title}>{item.title}</strong>
                     <small>
@@ -534,7 +522,7 @@ export function TaskCenter({
                     className="task-center-item-issue"
                     role="region"
                     aria-label={`${item.title}的读取问题`}
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     {item.readIssue
                       ? item.readIssue.message
@@ -557,26 +545,14 @@ export function TaskCenter({
                 )}
               </div>
             );
-          })}
-          {!result?.items.length && (
-            <p className="task-center-empty" role="status">
-              {loading
-                ? '正在读取任务…'
-                : error
-                  ? '任务暂时无法读取'
-                  : state.filter === 'attention' &&
-                      ((result?.projectionCoverage && !result.projectionCoverage.complete) ||
-                        (result?.reviewCoverage && !result.reviewCoverage.complete))
-                    ? '当前没有可列出的匹配项，仍有读取异常待处理。'
-                    : state.filter === 'attention'
-                      ? '当前筛选范围内暂无需要处理的任务'
-                      : '暂无此类任务'}
-            </p>
-          )}
+          })}</section>)}
+          {!result?.items.length && (loading ? <p className="field-help">正在读取任务…</p> : !error && result ?
+            <EmptyState title={((result.projectionCoverage && !result.projectionCoverage.complete) || (result.reviewCoverage && !result.reviewCoverage.complete))
+              ? '当前没有可列出的匹配项，仍有读取异常待处理。' : filtered ? '当前筛选无匹配任务' : '当前范围没有需要处理的事项'}
+              action={filtered && <button type="button" className="text-button" onClick={restoreFilters}>清除筛选</button>} /> : null)}
         </div>
       </div>
-      <footer className="modal-footer task-center-pagination">
-        <span role="status">
+      <Pagination label="任务中心分页" busy={loading} summary={<span>
           {result
             ? `${result.projectionCoverage && !result.projectionCoverage.complete ? '当前可列出' : (state.reviewFilter || state.filter === 'attention') && result.reviewCoverage && !result.reviewCoverage.complete ? '已知匹配' : '共'} ${result.page.total} 项`
             : '每页最多 40 项'}
@@ -585,8 +561,7 @@ export function TaskCenter({
               第 {state.trail.length + 1} 页 · 本页 {result.items.length} 项
             </small>
           )}
-        </span>
-        <div className="task-center-page-actions">
+        </span>}>
           <button
             className="secondary"
             disabled={loading || !state.trail.length}
@@ -609,8 +584,7 @@ export function TaskCenter({
           >
             下一页
           </button>
-        </div>
-      </footer>
+      </Pagination>
     </Modal>
   );
 }

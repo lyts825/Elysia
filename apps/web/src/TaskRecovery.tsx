@@ -6,6 +6,7 @@
  * 本模块为原生模型任务计算局部恢复入口和禁用原因，必要时定位依赖失败来源；实际恢复命令交给父层，预算、授权和任务生命周期由后端核验。
  * EN: Computes local recovery actions/disabled reasons for native model tasks and locates failed dependencies when needed. The parent issues recovery commands; the backend validates budgets, authorization, and lifecycle.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useId } from 'react';
 import type { Operation, RequestRecord, Run, Task } from '../../../packages/contracts/src/index';
 import { modelTaskCanContinue, taskResumeReason } from './ModelSwitchGuards';
@@ -72,7 +73,7 @@ export function TaskRecovery({
                     className="task-recovery-reading"
                     role="region"
                     aria-label={`依赖路径 ${index + 1}`}
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     <ol>
                       {cause.chain.map((id, chainIndex) => (
@@ -103,7 +104,7 @@ export function TaskRecovery({
             相同工具错误重复发生，已暂停此代理。请先调整输入、权限问题或模型，再继续；累计预算保持。
           </p>
           {!!task.noProgress?.failures.length && (
-            <div className="task-recovery-reading" role="region" aria-label="重复工具错误记录" tabIndex={0}>
+            <div className="task-recovery-reading" role="region" aria-label="重复工具错误记录" ref={observeReadingOverflow}>
               <ul className="task-recovery-failures">
                 {task.noProgress.failures.map((failure) => (
                   <li className="task-recovery-failure" key={failure.fingerprint}>
@@ -152,7 +153,7 @@ export function TaskRecovery({
           id={reasonId}
           role="region"
           aria-label="暂不可恢复原因"
-          tabIndex={0}
+          ref={observeReadingOverflow}
         >
           {reason}
         </p>

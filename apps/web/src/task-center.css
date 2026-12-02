@@ -12,6 +12,10 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
+.center-result-group { display: grid; gap: var(--space-2); min-width: 0; }
+.center-result-group > h3 { margin: var(--space-2) 0 0; font-size: var(--font-md); }
+.center-result-group > h3 small { font-size: var(--font-xs); color: var(--muted); }
+.task-center > .ui-pagination { flex: none; padding-inline: var(--space-4); }
 .task-center-filters {
   display: flex;
   gap: var(--space-2);

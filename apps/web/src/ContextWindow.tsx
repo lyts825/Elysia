@@ -130,7 +130,7 @@ export function ContextWindowDetails({ projection }: { projection: ContextProjec
         {projection.metrics ? '占用随编译与生成更新，为本机估算。' : '尚未编译上下文，当前用量未知。'}
       </p>
       {compression?.status === 'completed' && (
-        <p className="context-status-note" role="status">
+        <p className="context-status-note">
           已压缩 {compression.summarizedMessages} 条历史、精简 {compression.prunedToolMessages} 条工具结果；
           估算输入 {count(compression.beforeTokens)} → {count(compression.afterTokens)} Token。原始记录保留。
         </p>
@@ -264,13 +264,13 @@ export function ContextWindowModal({
             <p className="field-help">当前窗口已由上级模型分配。</p>
           )}
           {!projection.safeToConfigure && (
-            <p className="inline-warning" role="status">
+            <p className="inline-warning">
               {projection.configureReason || '当前仅可查看窗口，暂停后再调整。'}
             </p>
           )}
           {stale && (
             <p className="inline-warning" role="status">
-              会话已更新，请重新打开窗口设置后修改。
+              会话已更新。重新打开窗口设置后可继续修改。
             </p>
           )}
           <TaskWorkingState runId={runId} taskId={projection.taskId} cache={cache} />

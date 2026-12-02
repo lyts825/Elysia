@@ -6,22 +6,14 @@
  * 本模块按已读取的任务及依赖边绘制运行结构，单独呈现未接受的计划；层级算法服务于可视化，数据不完整或依赖成环时不声称已完成业务校验。
  * EN: Renders run structure from read tasks/edges and shows unaccepted plans separately. Ranking serves visualization and does not claim domain validation for incomplete or cyclic graphs.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { StatusBadge, statusTone, runStatusLabels } from './StatusBadge';
 import { useId } from 'react';
 import type { Run, Task } from '../../../packages/contracts/src/index';
 import { Icon } from './Icon';
 import type { DetailReadState } from './DetailReadState';
 import './task-graph.css';
 
-const statusLabels: Record<Task['status'], string> = {
-  DRAFT: '待开始',
-  READY: '就绪',
-  RUNNING: '执行中',
-  WAITING: '等待',
-  VERIFYING: '待验收',
-  DONE: '已完成',
-  FAILED: '失败',
-  CANCELLED: '已取消',
-};
 export type TaskGraphDetail = DetailReadState & {
   run: Pick<
     Run,
@@ -46,7 +38,7 @@ const taskStatus = (task: TaskGraphDetail['tasks'][number]) =>
     ? '依赖阻塞'
     : task.status === 'WAITING' && task.waitReason === 'no_progress'
       ? '重复错误暂停'
-      : statusLabels[task.status];
+      : runStatusLabels[task.status] || task.status;
 
 /**
  * 根据已读任务和依赖边绘制分层状态图，未接受计划以候选计划单独提示，不伪造已创建子任务。
@@ -132,17 +124,15 @@ export function TaskGraph({
           {rootLabel}
         </span>
         {root && (
-          <span className="graph-status" data-status={root.status.toLowerCase()}>
-            {taskStatus(root)}
-          </span>
+          <StatusBadge tone={statusTone(root.status)} label={taskStatus(root)} />
         )}
-        {!root && incomplete && <span className="graph-status">记录暂不可读</span>}
+        {!root && incomplete && <StatusBadge tone="warning" label="记录暂不可读" />}
       </div>
       {incomplete && (
-        <p className="field-help">任务记录不完整，仅展示已读任务；完整依赖关系与完成数量仍未知。</p>
+        <p className="field-help">仅显示已读任务。记录不完整，全部依赖关系和已完成数量仍未知。</p>
       )}
       {pendingPlan && !incomplete && (
-        <div className="graph-single" role="status">
+        <div className="graph-single">
           {awaitingPlan
             ? pendingPlan.tasks.length
               ? `计划待接受，${pendingPlan.tasks.length} 个子任务尚未创建。`
@@ -197,7 +187,7 @@ export function TaskGraph({
                             id={`${id}-${task.id}`}
                             role="region"
                             aria-label="任务完整名称"
-                            tabIndex={0}
+                            ref={observeReadingOverflow}
                           >
                             {task.spec.title}
                           </p>
@@ -210,7 +200,7 @@ export function TaskGraph({
                                 className="graph-dependency-reading"
                                 role="region"
                                 aria-label="依赖任务完整名称"
-                                tabIndex={0}
+                                ref={observeReadingOverflow}
                               >
                                 <ul>
                                   {names.map((name, index) => (

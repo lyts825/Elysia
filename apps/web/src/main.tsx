@@ -5,6 +5,8 @@
  * 装配双入口界面、导航、请求协调器、草稿同步与实时事件流。异步结果以请求序号、实体和导航代次核对归属；具体领域面板与缓存实现分别委托给独立模块。
  * EN: Assemble dual surfaces, navigation, request coordination, draft synchronization, and event streams. Check async ownership by request, entity, and navigation epoch, delegating domain panels and cache mechanics to modules.
  */
+import { SegmentedTabs } from './SegmentedTabs';
+import { Pagination } from './Pagination';
 import { StatusBadge, statusTone, runStatusLabels } from './StatusBadge';
 import { OverflowMenu } from './OverflowMenu';
 import { Notice, NoticeStack } from './Notice';
@@ -238,7 +240,7 @@ import { detailReadReason, type DetailReadState } from './DetailReadState';
 import { DetailReadNotice } from './DetailReadNotice';
 import type { RunCurrentQuestions, RunStopCurrentResult } from '../../../packages/contracts/src/run-reads';
 import { ContractModal } from './ContractModal';
-import { MotionContent, MotionTabs, Presence, usePositionMotion } from './Motion';
+import { MotionContent, Presence, usePositionMotion } from './Motion';
 import { useDrawerFocus, useViewportMatch } from './ResponsiveLayout';
 type Detail = DetailReadState & {
   run: Run;
@@ -3321,7 +3323,7 @@ function App({
                 {conversationSearchOpen && (
                   <React.Suspense
                     fallback={
-                      <p className="field-help" role="status">
+                      <p className="field-help">
                         正在载入搜索…
                       </p>
                     }
@@ -3387,7 +3389,7 @@ function App({
                           ? '继续更早消息'
                           : '更早消息'}
                       </button>
-                      <span role="status">
+                      <span>
                         {historyLoading
                           ? '读取历史…'
                           : detail.messagePage?.before || detail.messagePage?.hasNewer
@@ -3683,7 +3685,6 @@ function App({
                       <div
                         className="message assistant pending-response"
                         key={'pending:' + t.id}
-                        role="status"
                       >
                         <div className="message-avatar assistant">
                           <Icon name="spark" size={17} />
@@ -4334,8 +4335,8 @@ function App({
                       <Icon name="close" size={17} />
                     </button>
                   </div>
-                  <MotionTabs className="detail-tabs" label="任务详情" value={tab}>
-                    {(isChat
+                  <SegmentedTabs className="detail-tabs" label={isChat ? '模型与用量' : '任务详情'} value={tab}
+                    items={(isChat
                       ? [
                           { key: 'agents', icon: 'chat', title: '模型' },
                           { key: 'usage', icon: 'chart', title: '用量' },
@@ -4346,28 +4347,15 @@ function App({
                           { key: 'artifacts', icon: 'file', title: '产物' },
                           { key: 'usage', icon: 'chart', title: '用量' },
                         ]
-                    ).map((t) => (
-                      <button
-                        key={t.key}
-                        className={tab === t.key ? 'active' : ''}
-                        aria-pressed={tab === t.key}
-                        onClick={() => {
-                          setTab(t.key);
-                          if (['agents', 'artifacts', 'usage'].includes(t.key) && detail.summaryDeferred)
-                            void loadDetailedSummary();
-                        }}
-                      >
-                        <Icon name={t.icon} size={15} />
-                        {t.title}
-                      </button>
-                    ))}
-                  </MotionTabs>
+                    ).map(t => ({id: t.key, label: <><Icon name={t.icon} size={15} />{t.title}</>}))}
+                    onChange={key => {
+                      setTab(key);
+                      if (['agents', 'artifacts', 'usage'].includes(key) && detail.summaryDeferred) void loadDetailedSummary();
+                    }} />
                   <MotionContent className="detail-content" motionKey={tab}>
                     {(tab === 'tasks' || tab === 'agents') && detail.taskPage && (
-                      <div className="panel-heading agent-pagination" aria-label="代理分页">
-                        <span>
-                          本页 {detail.agents.length} 个代理（含总代理和上级），共 {detail.taskPage.total} 个
-                        </span>
+                      <Pagination label="代理分页" busy={agentPaging}
+                        summary={<>本页 {detail.agents.length} · 共 {detail.taskPage.total} 个代理（含总代理和上级）</>}>
                         <button
                           className="secondary"
                           disabled={agentPaging || !detail.taskPage.after}
@@ -4394,7 +4382,7 @@ function App({
                         >
                           下一页
                         </button>
-                      </div>
+                      </Pagination>
                     )}
                     {tab === 'tasks' && (
                       <>
@@ -4821,7 +4809,7 @@ function App({
             <React.Suspense
               fallback={
                 <Modal title="外观与启动" close={() => setModal('')}>
-                  <p role="status">正在准备设置…</p>
+                  <p>正在准备设置…</p>
                 </Modal>
               }
             >
@@ -5025,7 +5013,7 @@ function App({
                     <React.Suspense
                       fallback={
                         <Modal title="终端管理" close={() => setModal('')}>
-                          <div className="form-body" role="status">
+                          <div className="form-body">
                             正在加载终端管理…
                           </div>
                         </Modal>
@@ -5059,7 +5047,7 @@ function App({
                     </React.Suspense>
                   ) : (
                     <Modal title="终端管理" close={() => setModal('')}>
-                      <div className="form-body" role="status">
+                      <div className="form-body">
                         {readIssue ? readIssue.message : '正在读取终端模板…'}
                         <button
                           type="button"
@@ -5093,7 +5081,7 @@ function App({
                             )
                           }
                         >
-                          <div className="form-body" role="status">
+                          <div className="form-body">
                             正在加载模型设置…
                           </div>
                         </Modal>
@@ -5195,7 +5183,7 @@ function App({
                 )}
                 {modal.startsWith('context:') && detail && !contextAgent && (
                   <Modal title="上下文设置" close={() => setModal('')}>
-                    <p className="field-help" role="status">
+                    <p className="field-help">
                       {contextReading ? '正在读取上下文…' : '上下文暂时不可用。'}
                     </p>
                     {!contextReading && (
@@ -5526,7 +5514,7 @@ function UsagePanel({
         资料快照复用、厂商 Prompt 缓存和会话续接分别记录。未返回用量的请求保留预算预留；成本需要有效价格配置。
       </div>
       {(summary?.unknownCount ?? unknown.length) > 0 && (
-        <p className="info-note" role="status">
+        <p className="info-note">
           部分模型调用尚未确认实际用量。请结合服务商记录核对下方请求清单；预算预留仍保留，打开此页不会恢复执行。
         </p>
       )}
@@ -5778,9 +5766,9 @@ function ProjectModal({
               </button>
             </div>
           </label>
-          {choosing && <p role="status">正在选择文件夹…</p>}
+          {choosing && <p>正在选择文件夹…</p>}
           {inspecting && (
-            <p role="status">
+            <p>
               正在读取文件夹…{' '}
               <button type="button" className="text-button" disabled={busy} onClick={cancelRead}>
                 取消读取
@@ -5905,7 +5893,7 @@ function DecisionModal({
       >
         <div className="form-body">
           {disabledReason && (
-            <p role="status" className="field-help">
+            <p className="field-help">
               {disabledReason}
             </p>
           )}
