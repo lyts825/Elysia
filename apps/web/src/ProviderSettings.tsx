@@ -162,9 +162,11 @@ export function ProviderSettings({
       const selected = list.querySelector<HTMLElement>('.provider-card.selected');
       if (!selected) return;
       const listBounds = list.getBoundingClientRect();
+      const heading = list.querySelector<HTMLElement>('.section-heading');
+      const visibleTop = heading?.getBoundingClientRect().bottom ?? listBounds.top;
       const selectedBounds = selected.getBoundingClientRect();
-      if (selectedBounds.top < listBounds.top || selectedBounds.bottom > listBounds.bottom) {
-        list.scrollTop += selectedBounds.top - listBounds.top;
+      if (selectedBounds.top < visibleTop || selectedBounds.bottom > listBounds.bottom) {
+        list.scrollTop += selectedBounds.top - visibleTop;
       }
     };
     revealSelection();
@@ -981,7 +983,7 @@ export function ProviderSettings({
                   {notice}
                 </p>
               )}
-              <ActionBar className="provider-footer" sticky>
+              <ActionBar className="provider-footer">
                 <span>{busy ? '正在处理…' : dirty ? '未保存' : '已保存'}</span>
                 <button
                   className={verifyUnavailable ? 'primary' : 'secondary'}

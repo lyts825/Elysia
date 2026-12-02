@@ -126,7 +126,10 @@ export function Modal({
       inert={!top}
       style={layer ? { zIndex: `calc(var(--z-modal) + ${layer})` } : undefined}
       onMouseDown={(event) => {
-        if (top && event.target === event.currentTarget && !busy) close();
+        if (top && event.target === event.currentTarget && !busy) {
+          event.preventDefault();
+          close();
+        }
       }}
     >
       <section

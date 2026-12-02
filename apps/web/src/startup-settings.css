@@ -11,7 +11,7 @@
   min-height: 0;
   overflow: auto;
   scrollbar-gutter: stable;
-  padding: var(--space-4) var(--space-5) var(--space-5);
+  padding: var(--space-4) var(--space-5) var(--space-6);
 }
 .startup-preferences-group {
   min-width: 0;
@@ -25,9 +25,13 @@
   line-height: var(--leading-heading);
 }
 .startup-preferences-group .startup-settings-toggle {
+  width: fit-content;
+  max-width: 100%;
+  justify-content: flex-start;
+  gap: var(--space-2);
   margin: 0 0 var(--space-3);
   min-height: var(--control-lg);
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
   background: var(--surface-soft);
@@ -136,15 +140,21 @@
   overflow-wrap: anywhere;
 }
 .startup-preferences-panel .startup-preferences-actions {
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--border);
+  margin-top: 0;
+}
+.startup-preferences-panel .dialog-notice > span {
+  min-width: min(100%, 14rem);
+  overflow-wrap: anywhere;
 }
 .startup-preferences-actions > button {
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .startup-preferences-panel .startup-settings-fields input {
+    min-height: var(--control-lg);
+  }
 }
 /*
  * 短窗口让启动设置面板整体滚动并固定标题，释放内容区的滚动约束。

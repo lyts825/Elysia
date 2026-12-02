@@ -19,7 +19,7 @@
  * EN: Scrolls overflowing content within this region and prevents scroll chaining to the outer surface.
  */
 .provider-list {
-  padding: var(--space-5) var(--space-3);
+  padding: 0 var(--space-3) var(--space-5);
   background: var(--surface-soft);
   border-right: 1px solid var(--border);
   overflow-y: auto;
@@ -97,7 +97,7 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  padding: var(--space-2);
+  padding: var(--space-5) var(--space-2) var(--space-2);
   background: var(--surface-soft);
   border-bottom: 1px solid var(--border);
 }
@@ -143,6 +143,8 @@
 }
 .provider-card-model {
   max-width: 100%;
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
 }
 .provider-card > span:not(.provider-card-title) {
   font-size: var(--font-sm);
@@ -396,10 +398,6 @@
   font-size: var(--font-md);
   color: var(--text);
 }
-.provider-card-model {
-  font-family: var(--font-mono);
-  overflow-wrap: anywhere;
-}
 .provider-footer {
   display: flex;
   gap: var(--space-2);
@@ -490,9 +488,6 @@
   .provider-editor {
     padding: var(--space-5) var(--space-6) 0;
   }
-  .connection-panel {
-    padding: var(--space-4);
-  }
 }
 /*
  * 窄屏调整供应商中心的尺寸和列表、编辑区布局。
@@ -509,21 +504,40 @@
     grid-template-rows: auto minmax(0, 1fr);
   }
   .provider-list {
-    display: block;
-    padding: var(--space-3) var(--space-3);
-    overflow: auto;
+    padding-bottom: var(--space-2);
     border-right: 0;
     border-bottom: 1px solid var(--border);
     max-height: 12rem;
   }
-  .provider-list .section-heading {
-    margin-bottom: var(--space-2);
-    padding: var(--space-2) 0;
+  .section-heading {
+    flex-wrap: wrap;
   }
-  .provider-list .provider-card {
-    margin-bottom: var(--space-2);
-    padding: var(--space-3) var(--space-3);
-    gap: var(--space-1);
+  .provider-list .section-heading {
+    margin-bottom: var(--space-1);
+    padding: var(--space-1) 0;
+  }
+  button.provider-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    grid-template-areas: 'title status' 'model protocol';
+    gap: var(--space-1) var(--space-2);
+    padding: var(--space-2);
+  }
+  .provider-card-title {
+    grid-area: title;
+  }
+  .provider-card .status-badge {
+    grid-area: status;
+    justify-self: end;
+  }
+  .provider-card-model {
+    grid-area: model;
+    padding-left: 0;
+  }
+  .provider-card > small {
+    grid-area: protocol;
+    padding-left: 0;
+    text-align: end;
   }
   .provider-list .provider-symbol {
     width: 22px;
@@ -536,11 +550,11 @@
   .provider-editor .provider-advanced .form-columns {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .provider-tools {
-    gap: var(--space-2);
+  .provider-editor {
+    padding: var(--space-3) var(--space-3) 0;
+    scroll-padding-bottom: var(--space-2);
   }
   .provider-footer {
-    gap: var(--space-2);
     padding: var(--space-3) 0;
     position: static;
     box-shadow: none;
@@ -553,8 +567,8 @@
   .provider-editor .form-columns {
     gap: var(--space-3);
   }
-  .connection-panel {
-    padding: var(--space-4);
+  .connection-stages {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .provider-editor .model-selection {
     flex-wrap: wrap;
@@ -583,57 +597,24 @@
   .provider-editor .deepseek-model-presets button {
     padding: var(--space-2);
   }
-  .provider-footer {
-    flex-wrap: wrap;
-  }
   .provider-footer > span {
     width: 100%;
   }
 }
-/*
- * 窄屏调整供应商卡片和底部操作的对齐与换行。
- * EN: Adjusts provider-card/footer-action alignment and wrapping on narrow screens.
- */
-@media (max-width: 760px) {
-  .provider-card-model,
-  .provider-card > small {
-    padding-left: 0;
-  }
-  .provider-footer {
-    flex-wrap: wrap;
-  }
-  .provider-footer > span {
-    width: 100%;
-  }
-  .provider-editor {
-    padding: var(--space-4) var(--space-3) 0;
-  }
-}
-
 @media (max-width: 760px) and (max-height: 600px) {
-  .provider-workspace {
+  .modal.provider-center {
     display: block;
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+  .provider-workspace {
+    display: block;
+    overflow: visible;
+  }
   .provider-list {
-    max-height: 10rem;
+    max-height: min(9rem, 30dvh);
   }
   .provider-editor {
     overflow: visible;
-  }
-}
-
-/*
- * 窄屏调整连接步骤的网格并允许标题换行。
- * EN: Changes the connection-step grid and lets headings wrap on narrow screens.
- */
-@media (max-width: 760px) {
-  .connection-stages {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .section-heading {
-    flex-wrap: wrap;
   }
 }

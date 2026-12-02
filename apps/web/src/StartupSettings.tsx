@@ -3,9 +3,9 @@
  * 编辑启动视觉偏好并导入本地媒体，区分未保存输入、预览和已保存状态；通过偏好存储模块验证及持久化。
  * EN: Edits startup appearance and media preferences. Edits startup visuals and imports local media while separating unsaved input, preview, and saved state, delegating validation/persistence to preference storage.
  */
-import { observeReadingOverflow } from './useOverflowFocusable';
+import { observeReadingOverflow, useReadingRef } from './useOverflowFocusable';
 import { ActionBar } from './ActionBar';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Modal } from './Modal';
 import { RuntimeDiagnostics } from './RuntimeDiagnostics';
 import { StartupVisual, startupColors } from './StartupTransition';
@@ -54,6 +54,7 @@ export function StartupSettings({ close }: { close: () => void }) {
   const fieldsId = useId();
   const [draft, setDraft] = useState<StartupPreferences>(config);
   const [dirty, setDirty] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -61,6 +62,13 @@ export function StartupSettings({ close }: { close: () => void }) {
   const [diagnostics, setDiagnostics] = useState<StartupDiagnosticSnapshot>();
   const [diagnosticError, setDiagnosticError] = useState('');
   const input = useRef<HTMLInputElement>(null);
+  const titleInput = useRef<HTMLInputElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const closePrompt = useRef<HTMLDivElement>(null);
+  const resumeEditing = useRef<HTMLElement | null>(null);
+  const errorText = useRef<HTMLParagraphElement>(null);
+  const errorReader = useReadingRef(errorText);
+  const locateActionError = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -71,6 +79,28 @@ export function StartupSettings({ close }: { close: () => void }) {
   useEffect(() => {
     if (!dirty) setDraft(config);
   }, [config, dirty]);
+  useLayoutEffect(() => {
+    if (confirmClose) {
+      closePrompt.current?.focus();
+    } else if (resumeEditing.current) {
+      resumeEditing.current.focus();
+      resumeEditing.current = null;
+    }
+  }, [confirmClose]);
+  useLayoutEffect(() => {
+    if (!busy && error && locateActionError.current) {
+      locateActionError.current = false;
+      errorText.current?.focus();
+    }
+  }, [busy, error]);
+  function requestClose() {
+    if (!dirty) return close();
+    if (confirmClose) return closePrompt.current?.focus();
+    const active = document.activeElement;
+    resumeEditing.current =
+      active instanceof HTMLElement && body.current?.contains(active) ? active : titleInput.current;
+    setConfirmClose(true);
+  }
   /**
    * 合并启动偏好局部修改，标记脏状态并撤销旧成功提示和错误，使保存反映当前输入。
    * EN: Merges partial startup-preference edits, marks the form dirty, and clears old success/error feedback so saving reflects the current input.
@@ -98,7 +128,10 @@ export function StartupSettings({ close }: { close: () => void }) {
         }
       }
     } catch (cause) {
-      if (mounted.current) setError(cause instanceof Error ? cause.message : '导入失败');
+      if (mounted.current) {
+        locateActionError.current = true;
+        setError(cause instanceof Error ? cause.message || '导入失败' : '导入失败');
+      }
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -118,7 +151,10 @@ export function StartupSettings({ close }: { close: () => void }) {
         setUpload(undefined);
       }
     } catch (cause) {
-      if (mounted.current) setError(cause instanceof Error ? cause.message : '保存失败');
+      if (mounted.current) {
+        locateActionError.current = true;
+        setError(cause instanceof Error ? cause.message || '保存失败' : '保存失败');
+      }
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -127,11 +163,22 @@ export function StartupSettings({ close }: { close: () => void }) {
     <Modal
       title="外观与启动"
       subtitle="在这台设备上保存；两种工作台入口共用。"
-      close={close}
+      close={requestClose}
       className="startup-settings startup-preferences-panel"
       busy={busy}
     >
-      <div className="startup-settings-body">
+      {confirmClose && (
+        <div className="dialog-notice" role="alert" ref={closePrompt} tabIndex={-1}>
+          <span>启动设置尚未保存。可继续编辑，也可舍弃并关闭。</span>
+          <button className="secondary" onClick={() => setConfirmClose(false)}>
+            继续编辑
+          </button>
+          <button className="text-button" onClick={close}>
+            舍弃并关闭
+          </button>
+        </div>
+      )}
+      <div className="startup-settings-body" ref={body} inert={confirmClose}>
         <div className="startup-settings-preview" style={startupColors(draft)}>
           <StartupVisual config={draft} upload={upload} onError={setError} />
           <strong>{draft.title || 'Elysia'}</strong>
@@ -142,7 +189,7 @@ export function StartupSettings({ close }: { close: () => void }) {
           <p
             className="startup-settings-error startup-preferences-reading"
             role="alert"
-            ref={observeReadingOverflow}
+            ref={errorReader}
             aria-label="启动外观完整错误"
           >
             {error || readError}
@@ -151,13 +198,13 @@ export function StartupSettings({ close }: { close: () => void }) {
         <section className="startup-preferences-group" aria-label="启动行为设置">
           <h3>启动行为</h3>
           <label className="startup-settings-toggle">
-            <span>启动时显示动画</span>
             <input
               type="checkbox"
               checked={draft.enabled}
               disabled={busy}
               onChange={(event) => change({ enabled: event.target.checked })}
             />
+            <span>启动时显示动画</span>
           </label>
           <div className="startup-styles" role="group" aria-label="动画样式">
             {(
@@ -186,6 +233,7 @@ export function StartupSettings({ close }: { close: () => void }) {
             <label>
               标题
               <input
+                ref={titleInput}
                 aria-describedby={`${fieldsId}-title-help`}
                 aria-invalid={!draft.title.trim() || undefined}
                 value={draft.title}
@@ -381,42 +429,42 @@ export function StartupSettings({ close }: { close: () => void }) {
           {diagnostics && !diagnostics.records.length && <p>暂无启动记录</p>}
         </details>
         <RuntimeDiagnostics />
-        <ActionBar className="startup-preferences-actions">
-          <button
-            className="secondary"
-            disabled={busy}
-            onClick={() => {
-              setDraft({ ...defaultStartupPreferences });
-              setDirty(true);
-              setSaved(false);
-              setError('');
-              setUpload(undefined);
-            }}
-          >
-            恢复默认
-          </button>
-          <span role="status">
-            {busy
-              ? '正在处理本机外观设置…'
-              : saved
-                ? '已保存，将在下次启动时应用'
-                : !loaded
-                  ? '正在读取偏好…'
-                  : dirty
-                    ? '当前预览有未保存修改'
-                    : readError
-                      ? '偏好读取有问题，请核对上方说明'
-                      : '显示已读偏好，修改后需保存'}
-          </span>
-          <button
-            className="primary"
-            disabled={busy || !loaded || !draft.title.trim()}
-            onClick={() => void save()}
-          >
-            {busy ? '处理中…' : '保存'}
-          </button>
-        </ActionBar>
       </div>
+      <ActionBar className="modal-footer startup-preferences-actions" inert={confirmClose}>
+        <button
+          className="secondary"
+          disabled={busy}
+          onClick={() => {
+            setDraft({ ...defaultStartupPreferences });
+            setDirty(true);
+            setSaved(false);
+            setError('');
+            setUpload(undefined);
+          }}
+        >
+          恢复默认
+        </button>
+        <span role="status">
+          {busy
+            ? '正在处理本机外观设置…'
+            : saved
+              ? '已保存，将在下次启动时应用'
+              : !loaded
+                ? '正在读取偏好…'
+                : dirty
+                  ? '当前预览有未保存修改'
+                  : readError
+                    ? '偏好读取有问题，请核对上方说明'
+                    : '显示已读偏好，修改后需保存'}
+        </span>
+        <button
+          className="primary"
+          disabled={busy || !loaded || !draft.title.trim()}
+          onClick={() => void save()}
+        >
+          {busy ? '处理中…' : '保存'}
+        </button>
+      </ActionBar>
     </Modal>
   );
 }
