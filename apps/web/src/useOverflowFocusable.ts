@@ -2,7 +2,7 @@ import { useLayoutEffect, type RefObject } from 'react';
 
 /** 仅让实际溢出的阅读区进入 Tab 顺序。尺寸变化和字体载入不会移动焦点。
  * EN: Make a reader tabbable only while it overflows, without moving focus on resize or font load. */
-export function observeReadingOverflow(node: HTMLElement | null) {
+export function observeReadingOverflow(node: HTMLElement | null, programmatic = false) {
   if (!node) return;
   let frame = 0;
   const measure = () => {
@@ -10,6 +10,7 @@ export function observeReadingOverflow(node: HTMLElement | null) {
     const overflowing = node.getClientRects().length > 0 &&
       (node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1);
     if (overflowing) node.tabIndex = 0;
+    else if (programmatic) node.tabIndex = -1;
     else node.removeAttribute('tabindex');
   };
   const schedule = () => {
@@ -33,5 +34,5 @@ export function observeReadingOverflow(node: HTMLElement | null) {
 
 /** 供需要保留原有 ref 的宿主使用。 EN: Keep existing imperative focus and scroll refs intact. */
 export function useOverflowFocusable(ref: RefObject<HTMLElement | null>, contentKey?: unknown) {
-  useLayoutEffect(() => observeReadingOverflow(ref.current), [ref, contentKey]);
+  useLayoutEffect(() => observeReadingOverflow(ref.current, true), [ref, contentKey]);
 }

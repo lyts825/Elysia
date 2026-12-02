@@ -3,6 +3,7 @@
  * 读取本地代理目录、预览和导入状态，并管理选择、更新和卸载入口；实际文件扫描和代理安装由宿主服务执行。
  * EN: Manages local agent resources and settings. Reads local-agent catalogs, previews, and import state and manages selection/update/removal controls; host services perform file scans and installation.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { ActionBar } from './ActionBar';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useSurfaceClient } from './SurfaceClientContext';
@@ -398,13 +399,13 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
                     className="local-agent-candidate-list"
                     role="region"
                     aria-label="待同步条目列表"
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     {scan.candidates.map((entry, index) => (
                       <article className="local-capability-candidate" key={entry.id}>
                         <h4
                           className="local-capability-reading"
-                          tabIndex={0}
+                          ref={observeReadingOverflow}
                           aria-label={`第 ${index + 1} 个候选完整名称`}
                           id={`${identity}-candidate-${index}`}
                         >
@@ -429,7 +430,7 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
                         <dl
                           className="local-capability-identity local-capability-reading"
                           role="region"
-                          tabIndex={0}
+                          ref={observeReadingOverflow}
                           aria-label={`第 ${index + 1} 个候选完整来源与说明`}
                         >
                           <div>
@@ -532,9 +533,9 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
             {notice}
           </p>
         )}
-        {!overview && !error && <p role="status">正在读取本机能力…</p>}
+        {!overview && !error && <p>正在读取本机能力…</p>}
         {overview && busy === '读取' && (
-          <p className="local-capability-read-status" role="status">
+          <p className="local-capability-read-status">
             正在重新读取，以下保留上次目录。
           </p>
         )}
@@ -585,7 +586,7 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
                   <h4
                     id={`${identity}-entry-${index}`}
                     className="local-capability-reading"
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                     aria-label={`已同步第 ${index + 1} 项完整名称`}
                   >
                     {entry.name}
@@ -602,7 +603,7 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
                     <dl
                       className="local-capability-identity local-capability-reading"
                       role="region"
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                       aria-label={`已同步第 ${index + 1} 项完整来源与说明`}
                     >
                       <div>
@@ -824,7 +825,7 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
             <header>
               <div>
                 <small>内容预览</small>
-                <strong className="local-capability-reading" tabIndex={0} aria-label="内容预览完整条目名称">
+                <strong className="local-capability-reading" ref={observeReadingOverflow} aria-label="内容预览完整条目名称">
                   {view.item.name}
                 </strong>
               </div>
@@ -847,7 +848,7 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
               className="local-agent-preview-content"
               role="region"
               aria-label={`${view.item.name}的预览正文`}
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {view.item.kind === 'skill' ? (
                 <>
@@ -890,7 +891,7 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
               className="local-agent-preview-content local-agent-tool-list"
               role="region"
               aria-label="MCP 可用工具列表"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {tools.tools.map((tool) => (
                 <div className="local-agent-tool" key={tool.name}>
@@ -904,7 +905,7 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
         )}
       </div>
       <ActionBar className="modal-footer">
-        <span className="field-help" role="status">
+        <span className="field-help">
           {busy ? `${busy}中…` : '同步不会修改来源配置或已有对话。'}
         </span>
         {busy === '扫描' && (

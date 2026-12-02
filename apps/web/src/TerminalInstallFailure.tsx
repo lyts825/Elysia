@@ -6,6 +6,7 @@
  * 本模块只解释失败的安装记录，保留错误证据并提供已知修复类别入口；修复回调携带原安装记录，是否导航或执行后续操作由父层决定。
  * EN: Explains failed installation records, retaining error evidence and offering known repair categories. Repair callbacks carry the original job; the parent decides navigation or subsequent execution.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useId } from 'react';
 import type { TerminalCliInstallationJob } from '../../../packages/contracts/src/index';
 import {
@@ -69,7 +70,7 @@ export function TerminalInstallFailure({
         <summary>查看失败记录</summary>
         <dl
           className="terminal-operation-reading"
-          tabIndex={0}
+          ref={observeReadingOverflow}
           role="region"
           aria-label="终端安装失败完整记录"
         >

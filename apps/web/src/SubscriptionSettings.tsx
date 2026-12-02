@@ -3,6 +3,7 @@
  * 管理订阅账号登录尝试、轮询和选择，完成回执必须匹配本窗口尝试ID；认证流程和凭据由服务端管理。
  * EN: Manages direct subscription authorization settings. Manages subscription sign-in attempts, polling, and account selection, matching completion receipts to this view attempt ID; the server owns authentication and credentials.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useSurfaceClient } from './SurfaceClientContext';
 import { manageUsage } from './desktop';
@@ -191,13 +192,13 @@ export function SubscriptionSettings({
     <section className="subscription-card subscription-settings" aria-label="ChatGPT 订阅配置">
       <header className="subscription-heading">
         <h3>使用 ChatGPT 订阅</h3>
-        <span className="subscription-readiness" data-ready={valid} role="status">
+        <span className="subscription-readiness" data-ready={valid}>
           {valid ? '模型可用' : busy ? '正在处理' : loading ? '正在读取模型' : '尚未就绪'}
         </span>
       </header>
       <p className="field-help">通过 OpenAI 官方授权使用账号可用的模型和额度。登录时会打开系统浏览器。</p>
       {!status?.available && (
-        <p className="inline-warning subscription-reading" tabIndex={0} aria-label="订阅可用性说明">
+        <p className="inline-warning subscription-reading" ref={observeReadingOverflow} aria-label="订阅可用性说明">
           {status?.message ||
             (status
               ? '当前环境尚未提供可用的订阅接入。'
@@ -229,7 +230,7 @@ export function SubscriptionSettings({
         <p
           className="inline-warning subscription-reading"
           role="status"
-          tabIndex={0}
+          ref={observeReadingOverflow}
           aria-label="当前订阅账号选择问题"
         >
           当前选择的账号不在本次已读列表中：<code>{accountId}</code>。请重新选择账号后核对模型。
@@ -241,7 +242,7 @@ export function SubscriptionSettings({
           <dl
             className="subscription-reading subscription-identity"
             id={accountHelpId}
-            tabIndex={0}
+            ref={observeReadingOverflow}
             aria-label="当前订阅账号完整名称与标识"
           >
             <div>
@@ -311,13 +312,13 @@ export function SubscriptionSettings({
             <p
               className="inline-warning subscription-reading"
               role="alert"
-              tabIndex={0}
+              ref={observeReadingOverflow}
               aria-label="订阅登录失败详情"
             >
               {status.attempt.message}
             </p>
           ) : (
-            <p className="subscription-reading" role="status" tabIndex={0} aria-label="订阅授权进度详情">
+            <p className="subscription-reading" role="status" ref={observeReadingOverflow} aria-label="订阅授权进度详情">
               {status?.attempt?.message || '请完成系统浏览器中的授权，或使用取消登录停止等待。'}
             </p>
           )}
@@ -348,7 +349,7 @@ export function SubscriptionSettings({
           )}
           <label className="subscription-field">
             账号可用模型
-            <small className="subscription-catalog-status" role="status">
+            <small className="subscription-catalog-status">
               {loading
                 ? '正在读取所选账号的模型目录…'
                 : catalogCurrent
@@ -388,7 +389,7 @@ export function SubscriptionSettings({
               <dl
                 className="subscription-reading subscription-identity"
                 id={modelHelpId}
-                tabIndex={0}
+                ref={observeReadingOverflow}
                 aria-label="当前订阅模型完整名称与标识"
               >
                 {chosenModel?.name && (
@@ -407,7 +408,7 @@ export function SubscriptionSettings({
               {chosenModel?.description && (
                 <details>
                   <summary>模型说明</summary>
-                  <p className="subscription-reading" tabIndex={0} aria-label="当前订阅模型完整说明">
+                  <p className="subscription-reading" ref={observeReadingOverflow} aria-label="当前订阅模型完整说明">
                     {chosenModel.description}
                   </p>
                 </details>
@@ -469,7 +470,7 @@ export function SubscriptionSettings({
         </button>
       )}
       {notice && (
-        <p className="field-help subscription-reading" role="status" tabIndex={0} aria-label="订阅操作结果">
+        <p className="field-help subscription-reading" role="status" ref={observeReadingOverflow} aria-label="订阅操作结果">
           {notice}
         </p>
       )}

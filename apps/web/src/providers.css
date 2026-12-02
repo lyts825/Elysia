@@ -401,6 +401,8 @@
   width: 100%;
   margin: var(--space-3) 0;
 }
+.provider-field-heading { margin: var(--space-3) 0 var(--space-1); font-size: var(--font-md); color: var(--text); }
+.provider-card-model { font-family: var(--font-mono); overflow-wrap: anywhere; }
 .provider-footer {
   display: flex;
   gap: var(--space-2);

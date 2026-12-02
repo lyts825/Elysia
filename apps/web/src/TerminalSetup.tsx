@@ -6,6 +6,7 @@
  * 本模块编辑单个终端模板的代理、命令、环境变量名、镜像和资源，并调用检查接口展示配置可用性；非法命令原文保留在输入框，旧检查按配置指纹失效。
  * EN: Edits one profile’s agent, command, environment names, image, and resources and invokes availability checks. Invalid command text remains editable; configuration fingerprints invalidate stale checks.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useId, useRef, useState } from 'react';
 import {
   AgentTerminalProfile,
@@ -145,7 +146,7 @@ export function TerminalSetup({
       <details className="terminal-profile-summary">
         <summary>查看当前配置值摘要</summary>
         {issue && <p className="field-help">命令输入尚未通过解析，摘要展示当前配置值，请核对原始输入。</p>}
-        <dl className="terminal-profile-reading" tabIndex={0} role="region" aria-label="当前终端模板配置摘要">
+        <dl className="terminal-profile-reading" ref={observeReadingOverflow} role="region" aria-label="当前终端模板配置摘要">
           <div>
             <dt>名称</dt>
             <dd>{value.label}</dd>
@@ -242,7 +243,7 @@ export function TerminalSetup({
               id={commandIssueId}
               className="inline-warning terminal-profile-reading terminal-profile-command-issue"
               role="alert"
-              tabIndex={0}
+              ref={observeReadingOverflow}
               aria-label="终端配置输入问题"
             >
               {issue}
@@ -310,7 +311,7 @@ export function TerminalSetup({
         <p
           className="inline-warning terminal-profile-reading"
           role="alert"
-          tabIndex={0}
+          ref={observeReadingOverflow}
           aria-label="终端配置校验问题"
         >
           请检查镜像名称、命令参数和环境变量名称；最长时间应为 1–30 分钟。
@@ -362,7 +363,7 @@ export function TerminalSetup({
               className="field-help terminal-profile-reading"
               role="region"
               aria-label="终端环境检查完整反馈"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {status}
             </p>

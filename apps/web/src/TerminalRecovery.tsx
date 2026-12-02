@@ -61,7 +61,7 @@ export function TerminalRecovery({
           {note.length.toLocaleString()} / 60,000 字符；提交时去除说明首尾空白。
         </small>
       </label>
-      <p className="terminal-recovery-state" id={noteStateId} role="status">
+      <p className="terminal-recovery-state" id={noteStateId}>
         {disabled
           ? '当前只读或操作处理中，暂不可提交核验结果。'
           : note.trim()

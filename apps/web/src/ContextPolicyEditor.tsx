@@ -203,7 +203,7 @@ export function ContextPolicyEditor({
               : '当前模型容量无法容纳整数 K 的窗口及必要指令与输出预留。'}
           </p>
           {fractionalWindow && (
-            <p className="inline-warning" role="status">
+            <p className="inline-warning">
               当前设置为 {value.windowTokens?.toLocaleString()} Token。请选择档位或输入整数 K 后保存。
             </p>
           )}

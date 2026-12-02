@@ -6,6 +6,7 @@
  * 本模块分页展示指定应用的安装记录与阶段时长，展开面板才读取历史，并允许选择模板及修复入口；失败保留上次已读页及其来源，不把旧页当成新查询结果。
  * EN: Pages installation jobs/phase ages for one app, reading history only while expanded and offering template/repair choices. Failures retain the prior page with its source rather than relabeling it as the new query result.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useRef, useState } from 'react';
 import type {
   SurfaceTerminalSettings,
@@ -133,7 +134,7 @@ export function TerminalInstallHistory({
     >
       <summary>安装历史</summary>
       <div className="terminal-history-page-heading">
-        <p role="status">
+        <p>
           {busy
             ? '正在读取安装记录…'
             : page
@@ -155,7 +156,7 @@ export function TerminalInstallHistory({
         </p>
       )}
       {error && (
-        <p className="terminal-history-error" role="alert" aria-label="安装历史读取失败详情" tabIndex={0}>
+        <p className="terminal-history-error" role="alert" aria-label="安装历史读取失败详情" ref={observeReadingOverflow}>
           {page && <strong>仍显示上次读取的记录。 </strong>}
           {error}
         </p>
@@ -176,7 +177,7 @@ export function TerminalInstallHistory({
                 className="terminal-history-reading"
                 role="region"
                 aria-label="安装记录完整版本"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {job.result?.version || job.requestedVersion || '预设版本'}
               </strong>
@@ -194,7 +195,7 @@ export function TerminalInstallHistory({
                 className="terminal-history-reading"
                 role="region"
                 aria-label="安装记录完整标识与镜像"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 <div>
                   <dt>安装标识</dt>
@@ -251,7 +252,7 @@ export function TerminalInstallHistory({
                 className="terminal-history-reading"
                 role="region"
                 aria-label="安装记录完整说明"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {job.message}
               </p>
@@ -285,7 +286,7 @@ export function TerminalInstallHistory({
                     className="terminal-history-current-target terminal-history-reading"
                     role="region"
                     aria-label="恢复目标模板完整名称与镜像"
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     <strong>{profile.label}</strong>
                     <span>当前镜像：{profile.image}</span>

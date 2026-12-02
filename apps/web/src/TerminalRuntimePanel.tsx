@@ -6,6 +6,8 @@
  * 本模块只展示宿主提供的调度队列、终端执行阶段和资源预约快照，允许导航到相关任务；本地计时刷新经过时长，不轮询宿主、不启动任务或释放资源。
  * EN: Displays host-provided scheduler queues, terminal phases, and resource-reservation snapshots with task navigation. Local ticks refresh elapsed time without polling the host, starting work, or releasing resources.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { StatusBadge } from './StatusBadge';
 import { useEffect, useState } from 'react';
 import type { Task } from '../../../packages/contracts/src/index';
 import type {
@@ -118,7 +120,7 @@ export function TerminalRuntimePanel({
             <h4>
               排队任务 <span>{snapshot.executor.queue.length} 项</span>
             </h4>
-            <div className="terminal-runtime-list" aria-live="polite">
+            <div className="terminal-runtime-list">
               {snapshot.executor.queue.map((item) => (
                 <article className="terminal-runtime-item" key={item.taskId}>
                   <div className="terminal-runtime-item-heading">
@@ -126,17 +128,17 @@ export function TerminalRuntimePanel({
                       className="terminal-runtime-reading"
                       role="region"
                       aria-label="排队任务完整名称"
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       {names.get(item.taskId) || '终端任务'}
                     </strong>
-                    <span className="terminal-runtime-state">队列第 {item.position} 位</span>
+                    <StatusBadge label={`队列第 ${item.position} 位`} tone="neutral" />
                   </div>
                   <p
                     className="terminal-runtime-reading"
                     role="region"
                     aria-label="完整排队原因"
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     {reasons[item.reason]}
                   </p>
@@ -151,7 +153,7 @@ export function TerminalRuntimePanel({
                       className="terminal-runtime-reading"
                       role="region"
                       aria-label="排队任务完整标识"
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       <div>
                         <dt>对话</dt>
@@ -181,13 +183,11 @@ export function TerminalRuntimePanel({
                       className="terminal-runtime-reading"
                       role="region"
                       aria-label="运行任务完整名称"
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       {names.get(item.taskId) || '终端任务'}
                     </strong>
-                    <span className="terminal-runtime-state" data-phase={item.phase}>
-                      {phases[item.phase]}
-                    </span>
+                    <StatusBadge label={phases[item.phase]} tone="accent" />
                   </div>
                   <div className="terminal-runtime-times">
                     {['preparing', 'starting', 'running', 'finalizing'].includes(item.phase) && (
@@ -201,7 +201,7 @@ export function TerminalRuntimePanel({
                       className="terminal-runtime-reading"
                       role="region"
                       aria-label="运行阶段完整时间与标识"
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       <div>
                         <dt>阶段开始</dt>
@@ -275,9 +275,9 @@ export function TerminalRuntimePanel({
           {resource.status !== 'ready' && (
             <p
               className="field-help terminal-runtime-reading"
-              role="status"
+              role="region"
               aria-label="终端资源完整说明"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {resource.message}
             </p>
@@ -288,7 +288,7 @@ export function TerminalRuntimePanel({
               className="terminal-runtime-reading"
               role="region"
               aria-label="终端运行完整快照版本"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               <div>
                 <dt>执行队列</dt>
@@ -318,7 +318,7 @@ export function TerminalRuntimePanel({
                       className="terminal-runtime-owner terminal-runtime-reading"
                       role="region"
                       aria-label="暂留资源所属对话与任务全文"
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       <strong>{item.owner.runTitle}</strong>
                       <span>{item.owner.taskTitle}</span>
@@ -328,7 +328,7 @@ export function TerminalRuntimePanel({
                     className="terminal-runtime-reading"
                     role="region"
                     aria-label="资源暂留完整原因"
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     {item.owner ? item.owner.reason : item.reason || '终端停止状态尚待核验，资源暂时保留。'}
                   </p>
@@ -341,7 +341,7 @@ export function TerminalRuntimePanel({
                       className="terminal-runtime-reading"
                       role="region"
                       aria-label="暂留资源完整标识与占用"
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       <div>
                         <dt>资源标识</dt>

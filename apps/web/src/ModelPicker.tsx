@@ -3,6 +3,7 @@
  * 按连接版本共享模型目录读取，维护型号和推理档位选择并向父组件报告有效性；连接保存与运行启动由外层完成。
  * EN: Provides model selection and default choices. Shares catalog reads by connection revision, manages model/effort selection, and reports validity to the parent; outer flows save connections and launch runs.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useState } from 'react';
 import type { ProviderConfig } from '../../../packages/contracts/src/index';
 import type { SurfaceClient } from './api';
@@ -233,7 +234,7 @@ export function ModelPicker({
           </option>
         ))}
       </select>
-      <p className="model-selection-state" data-ready={valid} role="status">
+      <p className="model-selection-state" data-ready={valid}>
         {valid
           ? '当前选择可用'
           : !selected
@@ -249,7 +250,7 @@ export function ModelPicker({
           className="model-selection-identity model-selection-reading"
           role="region"
           aria-label="当前连接与型号完整名称"
-          tabIndex={0}
+          ref={observeReadingOverflow}
         >
           <strong>{selected?.label || '原连接不可用'}</strong>
           {model?.name && model.name !== value.model && <span>{model.name}</span>}
@@ -263,7 +264,7 @@ export function ModelPicker({
           <dl
             className="model-selection-reading"
             role="region"
-            tabIndex={0}
+            ref={observeReadingOverflow}
             aria-label="当前模型连接完整标识与版本"
           >
             <div>
@@ -405,7 +406,7 @@ export function ModelPicker({
           className="inline-warning model-selection-reading"
           role="alert"
           aria-label="模型目录读取失败全文"
-          tabIndex={0}
+          ref={observeReadingOverflow}
         >
           {error}
         </p>

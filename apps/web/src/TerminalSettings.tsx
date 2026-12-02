@@ -6,6 +6,7 @@
  * 本模块编辑多终端模板与默认模板，分别保留本地草稿、提交基线和最新服务端版本；脏草稿保护及冲突展示防止后台更新覆盖输入，保存通过版本化 API 提交。
  * EN: Edits profiles/default selection while retaining local drafts, submission baselines, and the latest server version separately. Dirty-state protection/conflict UI prevent background overwrites; versioned APIs perform saves.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { ActionBar } from './ActionBar';
 import { useEffect, useRef, useState } from 'react';
 import { SurfaceTerminalSettings, type AgentTerminalProfile } from '../../../packages/contracts/src/index';
@@ -252,7 +253,7 @@ export function TerminalSettings({
           </div>
           <div>
             <dt>保存条件</dt>
-            <dd role="status">
+            <dd>
               {busy ? '正在保存' : !valid ? '请修正配置输入' : !changed ? '没有待保存修改' : '可提交保存'}
             </dd>
           </div>
@@ -308,7 +309,7 @@ export function TerminalSettings({
           </div>
         )}
         {error && (
-          <p className="terminal-profile-error" role="alert" aria-label="终端模板保存失败详情" tabIndex={0}>
+          <p className="terminal-profile-error" role="alert" aria-label="终端模板保存失败详情" ref={observeReadingOverflow}>
             {error}
           </p>
         )}
@@ -379,7 +380,7 @@ export function TerminalSettings({
                 <summary>模板标识与连接版本</summary>
                 <dl
                   className="terminal-template-reading"
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                   role="region"
                   aria-label="当前模板完整标识与连接信息"
                 >
@@ -490,7 +491,7 @@ export function TerminalSettings({
                       className="terminal-template-connection-reading"
                       role="region"
                       aria-label="当前模板连接完整名称与型号"
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       <div>
                         <dt>连接</dt>

@@ -3,6 +3,7 @@
  * 读取并编辑Codex连接、登录与探测状态，按配置版本核对保存结果；认证和实际连接检查由宿主服务执行。
  * EN: Edits Codex connection configuration and related settings. Reads and edits Codex connection, sign-in, and probe state and reconciles saves by configuration revision; authentication and actual connection checks run in the host service.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useRef, useState } from 'react';
 import type { ProviderConfig } from '../../../packages/contracts/src/index';
 import { useSurfaceClient } from './SurfaceClientContext';
@@ -221,7 +222,7 @@ export function CodexSettings({
         <h3>ChatGPT 订阅连接</h3>
         <span className="provider-badge">Codex 官方通道</span>
       </div>
-      <p className="codex-readiness" data-ready={valid} role="status">
+      <p className="codex-readiness" data-ready={valid}>
         {busy
           ? '正在处理连接操作…'
           : pending
@@ -270,7 +271,7 @@ export function CodexSettings({
       {status && (
         <section className="codex-identity">
           <h4>当前读取的登录环境</h4>
-          <dl className="codex-reading" tabIndex={0} role="region" aria-label="Codex 登录环境完整信息">
+          <dl className="codex-reading" ref={observeReadingOverflow} role="region" aria-label="Codex 登录环境完整信息">
             <div>
               <dt>来源</dt>
               <dd>{source === 'local' ? '本机 Codex 登录' : 'Elysia 独立登录'}</dd>
@@ -295,7 +296,7 @@ export function CodexSettings({
         </section>
       )}
       {status?.message && (
-        <p className="inline-warning codex-reading" tabIndex={0} aria-label="Codex 连接提示全文">
+        <p className="inline-warning codex-reading" ref={observeReadingOverflow} aria-label="Codex 连接提示全文">
           {status.message}
         </p>
       )}
@@ -358,7 +359,7 @@ export function CodexSettings({
             <div className="info-note codex-login-pending" role="status">
               <p>请在授权页面完成登录，然后返回此窗口。</p>
               {status?.attempt?.userCode && (
-                <p className="codex-reading" tabIndex={0} aria-label="完整登录设备码">
+                <p className="codex-reading" ref={observeReadingOverflow} aria-label="完整登录设备码">
                   设备码：<strong className="device-code">{status.attempt.userCode}</strong>
                 </p>
               )}
@@ -368,7 +369,7 @@ export function CodexSettings({
             <p
               className="field-help codex-reading"
               role={status.attempt.status === 'failed' ? 'alert' : 'status'}
-              tabIndex={0}
+              ref={observeReadingOverflow}
               aria-label="Codex 登录进度全文"
             >
               {status.attempt.message}
@@ -379,7 +380,7 @@ export function CodexSettings({
       <div className="form-columns connection-models">
         <label>
           可用模型
-          <small className="codex-catalog-status" role="status">
+          <small className="codex-catalog-status">
             {busy
               ? '正在处理连接操作…'
               : catalogLoaded
@@ -455,7 +456,7 @@ export function CodexSettings({
       {(selected || config.model) && (
         <section className="codex-identity">
           <h4>当前所选型号</h4>
-          <dl className="codex-reading" tabIndex={0} role="region" aria-label="Codex 所选型号完整名称与标识">
+          <dl className="codex-reading" ref={observeReadingOverflow} role="region" aria-label="Codex 所选型号完整名称与标识">
             <div>
               <dt>名称</dt>
               <dd>
@@ -474,7 +475,7 @@ export function CodexSettings({
           {selected?.description && (
             <details>
               <summary>型号说明</summary>
-              <p className="codex-reading" tabIndex={0} aria-label="Codex 型号完整说明">
+              <p className="codex-reading" ref={observeReadingOverflow} aria-label="Codex 型号完整说明">
                 {selected.description}
               </p>
             </details>
@@ -506,15 +507,15 @@ export function CodexSettings({
         </button>
       </div>
       {usage !== undefined && !buckets.length && (
-        <p className="field-help" role="status">
-          已读结果未提供额度窗口，剩余比例未知。
+        <p className="field-help">
+          剩余额度比例未知。已读结果缺少额度窗口。
         </p>
       )}
       {!!buckets.length && (
         <div className="quota-grid">
           {buckets.map((bucket: any, i) => (
             <div key={bucket.limitId || i}>
-              <strong className="codex-reading" tabIndex={0} aria-label={`第 ${i + 1} 项额度完整名称`}>
+              <strong className="codex-reading" ref={observeReadingOverflow} aria-label={`第 ${i + 1} 项额度完整名称`}>
                 {bucket.limitName || bucket.limitId || '订阅额度'}
               </strong>
               {!bucket.primary && !bucket.secondary && <p>本项未提供额度窗口，剩余比例未知。</p>}

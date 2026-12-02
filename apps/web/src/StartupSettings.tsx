@@ -3,6 +3,8 @@
  * 编辑启动视觉偏好并导入本地媒体，区分未保存输入、预览和已保存状态；通过偏好存储模块验证及持久化。
  * EN: Edits startup appearance and media preferences. Edits startup visuals and imports local media while separating unsaved input, preview, and saved state, delegating validation/persistence to preference storage.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { ActionBar } from './ActionBar';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Modal } from './Modal';
 import { RuntimeDiagnostics } from './RuntimeDiagnostics';
@@ -140,7 +142,7 @@ export function StartupSettings({ close }: { close: () => void }) {
           <p
             className="startup-settings-error startup-preferences-reading"
             role="alert"
-            tabIndex={0}
+            ref={observeReadingOverflow}
             aria-label="启动外观完整错误"
           >
             {error || readError}
@@ -284,7 +286,7 @@ export function StartupSettings({ close }: { close: () => void }) {
                 className="startup-preferences-media startup-preferences-reading"
                 role="region"
                 aria-label="当前动画文件完整信息"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 <div>
                   <dt>完整文件名</dt>
@@ -334,7 +336,7 @@ export function StartupSettings({ close }: { close: () => void }) {
             <p
               role="alert"
               className="startup-preferences-reading"
-              tabIndex={0}
+              ref={observeReadingOverflow}
               aria-label="启动耗时读取失败"
             >
               {diagnosticError}。
@@ -359,7 +361,7 @@ export function StartupSettings({ close }: { close: () => void }) {
                 <dl
                   className="startup-preferences-reading"
                   role="region"
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                   aria-label={`第 ${index + 1} 次启动完整阶段耗时`}
                 >
                   {record.stages.map((mark) => (
@@ -379,7 +381,7 @@ export function StartupSettings({ close }: { close: () => void }) {
           {diagnostics && !diagnostics.records.length && <p>暂无启动记录</p>}
         </details>
         <RuntimeDiagnostics />
-        <footer className="startup-preferences-actions">
+        <ActionBar className="startup-preferences-actions">
           <button
             className="secondary"
             disabled={busy}
@@ -397,7 +399,7 @@ export function StartupSettings({ close }: { close: () => void }) {
             {busy
               ? '正在处理本机外观设置…'
               : saved
-                ? '已保存，下次启动生效'
+                ? '已保存，将在下次启动时应用'
                 : !loaded
                   ? '正在读取偏好…'
                   : dirty
@@ -413,7 +415,7 @@ export function StartupSettings({ close }: { close: () => void }) {
           >
             {busy ? '处理中…' : '保存'}
           </button>
-        </footer>
+        </ActionBar>
       </div>
     </Modal>
   );

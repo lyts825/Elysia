@@ -775,7 +775,7 @@ export function TerminalControlCenter({
           </div>
         )}
         {repairTarget && (
-          <div className="terminal-diagnostic-return" role="status">
+          <div className="terminal-diagnostic-return">
             <span>保存修复后将返回原诊断并重新检查本地配置；已有任务保持原配置。</span>
             <button
               type="button"
@@ -837,7 +837,7 @@ export function TerminalControlCenter({
           <>
             <div className="terminal-control-heading">
               <div>
-                <h3>Agent 应用</h3>
+                <h3>终端应用</h3>
                 <p>Codex CLI 和 DSH 已预设。在项目 Docker 环境中安装与运行。</p>
               </div>
               <span className="terminal-control-tag">独立工作台</span>
@@ -1621,7 +1621,7 @@ export function TerminalControlCenter({
           <TerminalDataMaintenance disabled={busy} perform={perform} />
         ) : null}
         {initialFocus?.kind === 'template' && !settingsRead && tab === 'templates' && (
-          <p role="status">正在等待读取检查项对应的模板；读取失败或取消后可重试。</p>
+          <p>正在等待读取检查项对应的模板；读取失败或取消后可重试。</p>
         )}
         {(templateVisited || tab === 'templates') &&
           !(initialFocus?.kind === 'template' && !settingsRead) && (

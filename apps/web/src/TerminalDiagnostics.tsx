@@ -6,6 +6,7 @@
  * 本模块按模板及可选项目读取配置和运行环境诊断，并把明确修复目标交给父层导航；诊断绑定配置指纹，配置变更或显式复查触发重新核验，不在界面内直接执行修复。
  * EN: Reads configuration/runtime diagnostics for a template and optional project, forwarding explicit repair targets to parent navigation. Results bind to a configuration fingerprint and changes/rechecks rerun verification; repairs are not executed here.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useRef, useState } from 'react';
 import type { TerminalProfileDiagnostics } from '../../../packages/contracts/src/index';
 import { useSurfaceClient } from './SurfaceClientContext';
@@ -171,7 +172,7 @@ export function TerminalDiagnostics({
         {busy ? '检查中…' : '检查就绪'}
       </button>
       {error && (
-        <p className="terminal-diagnosis-error" role="alert" aria-label="就绪检查失败详情" tabIndex={0}>
+        <p className="terminal-diagnosis-error" role="alert" aria-label="就绪检查失败详情" ref={observeReadingOverflow}>
           {error}
         </p>
       )}
@@ -194,7 +195,7 @@ export function TerminalDiagnostics({
                 className="terminal-diagnosis-reading"
                 role="region"
                 aria-label="诊断模板完整名称"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {result.configuration.profileLabel}
               </dd>
@@ -210,7 +211,7 @@ export function TerminalDiagnostics({
                   className="terminal-diagnosis-reading"
                   role="region"
                   aria-label="诊断连接完整名称"
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                 >
                   {result.configuration.connection.name}
                 </dd>
@@ -223,7 +224,7 @@ export function TerminalDiagnostics({
                   className="terminal-diagnosis-reading"
                   role="region"
                   aria-label="诊断完整型号"
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                 >
                   {result.configuration.connection.model}
                 </dd>
@@ -236,7 +237,7 @@ export function TerminalDiagnostics({
               className="terminal-diagnosis-context terminal-diagnosis-reading"
               role="region"
               aria-label="诊断完整来源与版本"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               <div>
                 <dt>模板标识</dt>
@@ -296,7 +297,7 @@ export function TerminalDiagnostics({
                 className="terminal-diagnosis-message"
                 role="region"
                 aria-label={`${stageLabels[key] || key}阶段完整诊断`}
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {stage.message}
               </p>
@@ -307,7 +308,7 @@ export function TerminalDiagnostics({
                     className="terminal-diagnosis-reading"
                     role="region"
                     aria-label={`${stageLabels[key] || key}阶段完整诊断代码`}
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     {stage.code}
                   </p>
@@ -346,7 +347,7 @@ export function TerminalDiagnostics({
               className="terminal-diagnosis-message"
               role="region"
               aria-label="本地运行环境完整检查结果"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {result.readiness.message}
             </p>
@@ -358,7 +359,7 @@ export function TerminalDiagnostics({
                 className="terminal-diagnosis-reading"
                 role="region"
                 aria-label="环境检查完整代码"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {result.readiness.code}
               </p>
@@ -371,7 +372,7 @@ export function TerminalDiagnostics({
                 className="terminal-diagnosis-message"
                 role="region"
                 aria-label={`配置${issue.severity === 'error' ? '问题' : '提示'}：${issue.code}`}
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {issue.message}
               </p>
@@ -381,7 +382,7 @@ export function TerminalDiagnostics({
                   className="terminal-diagnosis-reading"
                   role="region"
                   aria-label="配置完整诊断代码"
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                 >
                   {issue.code}
                 </p>

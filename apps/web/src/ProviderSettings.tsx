@@ -3,6 +3,11 @@
  * 管理模型连接的编辑、目录探测和配置版本，保留未保存输入并区分读取与验证结果；密钥存储和真实供应商请求由服务端执行。
  * EN: Manages model-provider connections and configuration. Manages connection edits, catalog probes, and configuration revision while preserving unsaved input and distinguishing reads from verification; the server stores secrets and contacts providers.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { useOverflowFocusable } from './useOverflowFocusable';
+import { StatusBadge } from './StatusBadge';
+import { Field } from './Field';
+import { ActionBar } from './ActionBar';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ProviderConfig } from '../../../packages/contracts/src/index';
 import { useSurfaceClient } from './SurfaceClientContext';
@@ -127,6 +132,7 @@ export function ProviderSettings({
   const choiceRef = useRef<HTMLDivElement>(null);
   const closePromptRef = useRef<HTMLDivElement>(null);
   const editorTitleRef = useRef<HTMLHeadingElement>(null);
+  useOverflowFocusable(editorTitleRef, adding ? undefined : config?.id);
   const providerListRef = useRef<HTMLElement>(null);
   const editingRequested = useRef(false);
   useEffect(() => {
@@ -298,7 +304,7 @@ export function ProviderSettings({
       setSavedKeyMode(keyMode);
       setApiKey('');
       await updated();
-      setNotice('配置已保存，下一步验证实际调用。');
+      setNotice('配置已保存。请验证实际调用。');
     });
   /**
    * 仅验证已保存且凭据就绪的配置，检查结果的修订身份由服务端维护。
@@ -320,6 +326,13 @@ export function ProviderSettings({
         `实际调用成功：${result.response || '已收到完整响应'}${result.usage?.inputTotal != null ? ` · 输入 ${result.usage.inputTotal} / 输出 ${result.usage.outputTotal ?? '未知'} Token` : ''}`,
       );
     });
+  const verifyUnavailable = dirty ||
+                    !saved ||
+                    (!subscription && !credentialReady) ||
+                    !!retiredModelIssue ||
+                    (subscription && !saved.keyConfigured) ||
+                    (subscription && !subscriptionReady) ||
+                    unsupportedApiModel;
   return (
     <Modal
       title="模型与连接"
@@ -333,7 +346,7 @@ export function ProviderSettings({
     >
       {confirmClose && (
         <div className="dialog-notice" role="alert" ref={closePromptRef} tabIndex={-1}>
-          <span>配置尚未保存，继续编辑或舍弃更改后关闭。</span>
+          <span>更改尚未保存。可继续编辑，也可舍弃并关闭。</span>
           <button
             className="secondary"
             onClick={() => {
@@ -410,13 +423,8 @@ export function ProviderSettings({
                       ? 'Responses API'
                       : 'Chat Completions'}
               </small>
-              <span
-                className={
-                  'provider-state ' + (p.checkedRevision === p.revision && p.keyConfigured ? 'ready' : '')
-                }
-              >
-                {!p.keyConfigured ? '待连接' : p.checkedRevision === p.revision ? '已验证' : '待验证'}
-              </span>
+              <StatusBadge tone={!p.keyConfigured ? 'neutral' : p.checkedRevision === p.revision ? 'success' : 'warning'}
+                label={!p.keyConfigured ? '待连接' : p.checkedRevision === p.revision ? '已验证' : '待验证'} />
             </button>
           ))}
           {!providers.length && <p className="field-help">从预设添加第一个连接。</p>}
@@ -469,7 +477,6 @@ export function ProviderSettings({
                 <div>
                   <h3
                     ref={editorTitleRef}
-                    tabIndex={0}
                     className="provider-heading-reading"
                     aria-label="当前模型配置完整名称"
                   >
@@ -537,11 +544,9 @@ export function ProviderSettings({
                   </button>
                 </div>
               )}
+              <h4 className="provider-field-heading">基本配置</h4>
               <div className="form-columns">
-                <label>
-                  显示名称
-                  <input value={config.label} onChange={(e) => change({ label: e.target.value })} />
-                </label>
+                <Field label="显示名称">{field => <input {...field} value={config.label} onChange={e => change({ label: e.target.value })} />}</Field>
                 <label>
                   连接方式
                   <select
@@ -598,7 +603,7 @@ export function ProviderSettings({
                 </>
               )}
               {!subscription && (
-                <section className="connection-panel">
+                <section className="connection-panel"><h4 className="provider-field-heading">连接与凭据</h4>
                   {deepSeek && (
                     <div className="deepseek-guide">
                       <div>
@@ -717,7 +722,7 @@ export function ProviderSettings({
                     </label>
                   )}
                   {credentialHelp && (
-                    <p className="inline-warning" role="status" id={credentialHelpId}>
+                    <p className="inline-warning" id={credentialHelpId}>
                       {credentialHelp}
                     </p>
                   )}
@@ -761,7 +766,7 @@ export function ProviderSettings({
                     <div
                       className="provider-model-reading"
                       role="region"
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                       aria-label="当前 API 型号完整名称与标识"
                     >
                       <strong>{selectedModel?.name || config.model}</strong>
@@ -958,16 +963,16 @@ export function ProviderSettings({
                 <p
                   className="connection-notice provider-feedback-reading"
                   role="status"
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                   aria-label="模型连接操作反馈全文"
                 >
                   {notice}
                 </p>
               )}
-              <footer className="provider-footer">
+              <ActionBar className="provider-footer" sticky>
                 <span>{busy ? '正在处理…' : dirty ? '未保存' : '已保存'}</span>
                 <button
-                  className="secondary"
+                  className={verifyUnavailable ? 'primary' : 'secondary'}
                   disabled={
                     busy ||
                     !config.label.trim() ||
@@ -982,22 +987,13 @@ export function ProviderSettings({
                   保存配置
                 </button>
                 <button
-                  className="primary"
-                  disabled={
-                    busy ||
-                    dirty ||
-                    !saved ||
-                    (!subscription && !credentialReady) ||
-                    !!retiredModelIssue ||
-                    (subscription && !saved.keyConfigured) ||
-                    (subscription && !subscriptionReady) ||
-                    unsupportedApiModel
-                  }
+                  className={verifyUnavailable ? 'secondary' : 'primary'}
+                  disabled={busy || verifyUnavailable}
                   onClick={() => void verify()}
                 >
                   验证实际调用
                 </button>
-              </footer>
+              </ActionBar>
             </fieldset>
           )}
         </MotionContent>

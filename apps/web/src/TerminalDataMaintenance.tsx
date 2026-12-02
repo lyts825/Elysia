@@ -6,6 +6,7 @@
  * 本模块展示数据占用扫描、备份历史、恢复资格及维护计划，按当前计划身份和版本提交确认操作；本地取消与远端取消分别处理，未确认计划保留以供后续核对。
  * EN: Displays usage scans, backup history, eligibility, and maintenance plans, submitting confirmations with current plan identity/revision. Local and remote cancellation are separate; unconfirmed plans remain available for reconciliation.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useRef, useState } from 'react';
 import type { Run, RunListItem } from '../../../packages/contracts/src/index';
 import type {
@@ -446,7 +447,7 @@ export function TerminalDataMaintenance({
         </button>
       </div>
       {scanning && scan && (
-        <div className="terminal-maintenance-scan" role="status" aria-label="维护扫描进度">
+        <div className="terminal-maintenance-scan" role="region" aria-label="维护扫描进度">
           <span>
             {
               (
@@ -541,7 +542,7 @@ export function TerminalDataMaintenance({
                     className="terminal-maintenance-reading"
                     role="region"
                     aria-label="暂存清理完整说明"
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     {item.message}
                   </p>
@@ -563,7 +564,7 @@ export function TerminalDataMaintenance({
               className="terminal-maintenance-reading"
               role="region"
               aria-label="会话归属与保留原因全文"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {overview.sessions.map((session) => (
                 <p key={session.taskId}>
@@ -762,7 +763,7 @@ export function TerminalDataMaintenance({
                 预览恢复
               </button>
               {backupId && (
-                <div className="terminal-backup-eligibility" role="status" aria-label="当前快照恢复资格">
+                <div className="terminal-backup-eligibility" role="region" aria-label="当前快照恢复资格">
                   <p>{eligibility?.message ?? '正在检查当前恢复资格…'}</p>
                   {eligibility && <small>{eligibility.deleteReason}</small>}
                 </div>
@@ -799,7 +800,7 @@ export function TerminalDataMaintenance({
             className="terminal-maintenance-reading terminal-maintenance-items"
             role="region"
             aria-label="维护计划完整文件清单"
-            tabIndex={0}
+            ref={observeReadingOverflow}
           >
             {plan.items.map((item) => (
               <p key={item.kind + item.ref}>
@@ -814,7 +815,7 @@ export function TerminalDataMaintenance({
               className="terminal-maintenance-reading terminal-maintenance-warnings"
               role="region"
               aria-label="维护计划完整注意事项"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {plan.warnings.map((warning) => (
                 <p className="field-help" key={warning}>

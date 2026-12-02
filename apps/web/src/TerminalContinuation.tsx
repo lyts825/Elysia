@@ -6,6 +6,7 @@
  * 本模块读取终端会话续接能力及待处理消息，并编辑父层持有的续接模式、正文和消息选择；过期或不完整读取限制可提交性，真正续接由外层命令完成。
  * EN: Reads session-continuation capabilities/pending messages and edits parent-held mode, body, and selection. Stale/incomplete reads constrain submission; outer commands perform continuation.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useRef, useState } from 'react';
 import type { Run } from '../../../packages/contracts/src/index';
 import type { TerminalCommunicationPage } from '../../../packages/contracts/src/terminal-communication';
@@ -152,7 +153,7 @@ export function TerminalContinuation({
         className={`terminal-continuation-status${issue ? ' has-error' : ''}`}
         role={issue ? 'alert' : 'status'}
         aria-label="会话能力检查结果"
-        tabIndex={0}
+        ref={observeReadingOverflow}
       >
         {issue || (sessionLoading ? '正在检查会话能力…' : session?.reason || '尚未确认会话能力。')}
         {session && !sessionReady ? ' 上次结果和草稿保留，检查成功后才能发起新的继续请求。' : ''}
@@ -223,7 +224,7 @@ export function TerminalContinuation({
             className={`terminal-continuation-status${pendingIssue ? ' has-error' : ''}`}
             role={pendingIssue ? 'alert' : 'status'}
             aria-label="待处理消息读取状态"
-            tabIndex={0}
+            ref={observeReadingOverflow}
           >
             {pendingIssue ||
               (pendingLoading
@@ -290,7 +291,7 @@ export function TerminalContinuation({
                     className="terminal-pending-text"
                     role="region"
                     aria-label={`第 ${index + 1} 条待处理消息正文`}
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     {item.text}
                   </p>

@@ -6,6 +6,7 @@
  * 本模块负责终端间接收方查询、消息分页、草稿发送及人工处理界面；草稿归父层管理，读取按任务作用域隔离，排队回执与实际加入接收方上下文分别呈现。
  * EN: Owns peer search, message paging, draft submission, and manual resolution UI. The parent owns drafts, reads are scoped to a run, and queued receipts remain distinct from inclusion in recipient context.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useRef, useState } from 'react';
 import type { Run } from '../../../packages/contracts/src/index';
 import type {
@@ -713,7 +714,7 @@ export function TerminalCommunication({
               className="terminal-resolution-original"
               role="region"
               aria-label="待处置消息原文"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {resolutionDraft.item.text}
             </p>
@@ -741,7 +742,7 @@ export function TerminalCommunication({
               <p className="field-help">已有提交记录，重试将使用原文版本和原理由核对同一次处置。</p>
             )}
             {resolutionIssue && (
-              <p className="inline-warning" role="alert" tabIndex={0} aria-label="消息处置提示">
+              <p className="inline-warning" role="alert" ref={observeReadingOverflow} aria-label="消息处置提示">
                 {resolutionIssue}
               </p>
             )}
@@ -935,7 +936,7 @@ export function TerminalCommunication({
             )}
           </div>
           {!!draft.targetRunId && (
-            <div className="terminal-selected-peer" aria-live="polite">
+            <div className="terminal-selected-peer">
               <span>接收终端：{peer?.title || (selection?.loading ? '正在核对…' : draft.targetRunId)}</span>
               {peer && (
                 <button type="button" className="text-button" onClick={() => onNavigate(peer.runId)}>
@@ -943,7 +944,7 @@ export function TerminalCommunication({
                 </button>
               )}
               {selection?.issue && (
-                <p className="inline-warning" role="region" aria-label="接收终端核对提示" tabIndex={0}>
+                <p className="inline-warning" role="region" aria-label="接收终端核对提示" ref={observeReadingOverflow}>
                   {selection.issue}
                 </p>
               )}
@@ -974,7 +975,7 @@ export function TerminalCommunication({
             <p className="field-help">上次发送结果待确认；重试会核对同一条消息，避免重复投递。</p>
           )}
           {sendIssue && (
-            <p className="inline-warning" role="alert" tabIndex={0} aria-label="消息发送提示">
+            <p className="inline-warning" role="alert" ref={observeReadingOverflow} aria-label="消息发送提示">
               {sendIssue}
             </p>
           )}

@@ -197,7 +197,7 @@ export function StartupTransition({
         <StartupVisual config={config} skipped={skipped || desktopBootShown} recordReady />
         <h1>{config.title}</h1>
         {config.caption && <p className="startup-caption">{config.caption}</p>}
-        <p className="startup-status" role="status">
+        <p className="startup-status">
           <span className="startup-status-dot" />
           正在准备工作台
         </p>

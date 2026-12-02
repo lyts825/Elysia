@@ -6,6 +6,7 @@
  * 本模块读取选定连接版本的验证状态与模型目录，提供显式检查和模型选择入口；异步结果绑定连接 ID 与 revision，候选模型不会自动覆盖用户配置。
  * EN: Reads validation and model catalogs for a selected connection revision and offers explicit checks/model selection. Responses bind to connection ID/revision; catalog candidates do not automatically overwrite configuration.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import type {
   TerminalConnectionProbeResult,
@@ -198,7 +199,7 @@ export function TerminalConnectionChecks({
               )}
               <p
                 className="terminal-check-reading"
-                tabIndex={0}
+                ref={observeReadingOverflow}
                 role="region"
                 aria-label={kind === 'check' ? '连接验证完整说明' : '模型目录完整说明'}
               >
@@ -235,7 +236,7 @@ export function TerminalConnectionChecks({
         </p>
       )}
       {enabled && !busy && catalog?.models?.length === 0 && (
-        <p className="terminal-check-empty" role="status">
+        <p className="terminal-check-empty">
           已读目录未返回可选模型，可在连接表单中手填型号。
         </p>
       )}
@@ -262,7 +263,7 @@ export function TerminalConnectionChecks({
           {selectedModel && (
             <div
               className="terminal-check-choice terminal-check-reading"
-              tabIndex={0}
+              ref={observeReadingOverflow}
               role="region"
               aria-label="所选目录模型完整名称与标识"
             >
@@ -277,7 +278,7 @@ export function TerminalConnectionChecks({
             </summary>
             <div
               className="terminal-check-reading"
-              tabIndex={0}
+              ref={observeReadingOverflow}
               role="region"
               aria-label="模型目录完整名称与标识"
             >
