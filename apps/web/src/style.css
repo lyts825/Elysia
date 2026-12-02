@@ -608,6 +608,37 @@ a {
   flex: none;
   gap: 6px;
 }
+/* 共用状态、完整阅读和分页。EN: Shared feedback, complete text readers and paging. */
+.status-badge {
+  display: inline-flex; align-items: center; gap: var(--space-1); align-self: start;
+  width: fit-content; max-width: 100%; border: 1px solid transparent; border-radius: var(--radius-pill);
+  padding: 0 var(--space-2); background: var(--surface-hover); color: var(--secondary);
+  font-size: var(--font-xs); font-weight: 600; line-height: var(--leading-body); overflow-wrap: anywhere;
+}
+.status-badge[data-size='md'] { font-size: var(--font-sm); }
+.status-badge i { width: 0.4em; height: 0.4em; flex: none; border-radius: 50%; background: currentColor; }
+.status-badge[data-tone='accent'] { color: var(--accent); background: var(--accent-pale); }
+.status-badge[data-tone='success'], .ui-notice[data-tone='success'] { color: var(--success); background: var(--success-bg); }
+.status-badge[data-tone='warning'], .ui-notice[data-tone='warning'] { color: var(--warning); background: var(--warning-bg); }
+.status-badge[data-tone='danger'], .ui-notice[data-tone='danger'] { color: var(--danger); background: var(--danger-bg); }
+.ui-notice {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2);
+  min-width: 0; padding: var(--space-2) var(--space-3); border-inline-start: 3px solid currentColor;
+  border-radius: var(--radius-sm); background: var(--info-bg); color: var(--info); font-size: var(--font-sm);
+}
+.notice-content { min-width: 0; flex: 1 1 12rem; overflow-wrap: anywhere; }
+.notice-content > strong { display: block; }
+.notice-actions, .page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.reading-region { min-width: 0; max-height: min(14rem, 38dvh); overflow: auto; overscroll-behavior: contain;
+  white-space: pre-wrap; overflow-wrap: anywhere; line-height: var(--leading-body); }
+.ui-pagination { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: space-between;
+  padding-block: var(--space-2); color: var(--secondary); font-size: var(--font-sm); font-variant-numeric: tabular-nums; }
+.empty-state { display: grid; justify-items: start; gap: var(--space-2); padding: var(--space-3);
+  background: var(--surface-soft); color: var(--secondary); border-radius: var(--radius-control); overflow-wrap: anywhere; }
+.empty-state > strong { color: var(--text); }
+@media (forced-colors: active) {
+  .status-badge, .ui-notice { border: 1px solid CanvasText; }
+}
 .primary,
 .secondary {
   display: inline-flex;
@@ -637,7 +668,7 @@ a {
 }
 .secondary {
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   color: var(--secondary);
 }
 .secondary:hover:not(:disabled) {

@@ -78,28 +78,6 @@
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.readiness-badge {
-  flex: none;
-  font-size: var(--font-xs);
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--border);
-  line-height: var(--leading-ui);
-  white-space: nowrap;
-  background: var(--surface-soft);
-  color: var(--muted);
-}
-.readiness-list > li[data-status='missing'] .readiness-badge,
-.readiness-list > li[data-status='review'] .readiness-badge {
-  color: var(--warning);
-  background: var(--warning-bg);
-  border-color: var(--warning-border);
-}
-.readiness-list > li[data-status='recorded'] .readiness-badge {
-  color: var(--info);
-  background: var(--info-bg);
-  border-color: var(--info-border);
-}
 .readiness-list p {
   margin: var(--space-2) 0;
   font-size: var(--font-md);

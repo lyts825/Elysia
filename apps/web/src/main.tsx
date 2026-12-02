@@ -4678,7 +4678,7 @@ function App({
                             kind="artifacts"
                             label="全部产物"
                             version={detail.recordVersions?.artifacts ?? detail.run.revision}
-                            total={detail.recordCounts?.artifacts ?? 0}
+                            total={detail.recordCounts?.artifacts}
                             render={(artifact: Artifact) => (
                               <button
                                 className="secondary"
@@ -4725,7 +4725,7 @@ function App({
                             kind="operations"
                             label="全部操作记录"
                             version={detail.recordVersions?.operations ?? detail.run.revision}
-                            total={detail.recordCounts?.operations ?? 0}
+                            total={detail.recordCounts?.operations}
                           />
                         )}
                       </>

@@ -29,22 +29,6 @@
   font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
-.record-history-pagination {
-  margin-block: var(--space-3);
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--border);
-}
-.record-history-pagination p {
-  margin-block: 0 var(--space-2);
-  color: var(--muted);
-  font-size: var(--font-sm);
-  font-variant-numeric: tabular-nums;
-}
-.record-history-pagination > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
 /*
  * 内容溢出时在此区域滚动，并阻止滚动继续传递到外层。
  * EN: Scrolls overflowing content within this region and prevents scroll chaining to the outer surface.
@@ -106,8 +90,7 @@
 .record-history :is(.record-history-list, .record-history-identity, pre):focus-visible {
   outline-offset: -2px;
 }
-.record-history-identity,
-.record-history-feedback > p {
+.record-history-identity {
   max-height: min(10rem, 35dvh);
   overflow: auto;
   overscroll-behavior: contain;
@@ -118,17 +101,6 @@
 .record-history-identity {
   color: var(--secondary);
   font-size: var(--font-sm);
-}
-.record-history-feedback {
-  padding: var(--space-3);
-  margin-block: var(--space-3);
-  border: 1px solid var(--danger-border);
-  border-radius: var(--radius-control);
-  color: var(--danger);
-  background: var(--danger-bg);
-}
-.record-history-feedback > p {
-  margin-block: 0 var(--space-3);
 }
 .record-history .request-detail pre {
   max-width: 100%;
