@@ -5,6 +5,9 @@
  * 装配双入口界面、导航、请求协调器、草稿同步与实时事件流。异步结果以请求序号、实体和导航代次核对归属；具体领域面板与缓存实现分别委托给独立模块。
  * EN: Assemble dual surfaces, navigation, request coordination, draft synchronization, and event streams. Check async ownership by request, entity, and navigation epoch, delegating domain panels and cache mechanics to modules.
  */
+import { StatusBadge, statusTone, runStatusLabels } from './StatusBadge';
+import { OverflowMenu } from './OverflowMenu';
+import { Notice, NoticeStack } from './Notice';
 import { ToolReviewPanel } from './ToolReviewPanel';
 import React, { Activity, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -291,16 +294,6 @@ function readIssueFor(error: unknown, request: number, runId?: string): ReadIssu
     runId,
   };
 }
-const statuses: Record<string, string> = {
-  DRAFT: '待开始',
-  READY: '就绪',
-  RUNNING: '执行中',
-  WAITING: '等待',
-  VERIFYING: '待验收',
-  DONE: '已完成',
-  FAILED: '失败',
-  CANCELLED: '已取消',
-};
 const reasons: Record<string, string> = {
   subscription_limit: 'ChatGPT 订阅额度受限，请在模型设置中管理用量',
   plan: '等待接受计划',
@@ -316,18 +309,6 @@ const reasons: Record<string, string> = {
   dependency_failed: '依赖分支失败或已取消，等待局部恢复',
   no_progress: '相同工具错误重复发生，已暂停此代理',
 };
-/**
- * 把执行状态映射为中文标签和对应 CSS 类；未知状态保留原值，便于识别新增或异常状态。
- * EN: Map execution status to a localized label and CSS class, retaining unknown values to make new or unexpected states visible.
- */
-function Badge({ status }: { status: string }) {
-  return (
-    <span className={'badge ' + status.toLowerCase()}>
-      <i />
-      {statuses[status] || status}
-    </span>
-  );
-}
 /**
  * 一个原生或终端入口的完整工作台。客户端由 Context 固定，导航、草稿、分页与流状态
  * 均属于该入口；外层 Activity 隐藏入口时保留 React 状态，读取 effect 会停止并在返回后恢复。
@@ -3064,12 +3045,18 @@ function App({
               disabled={!ready}
               onClick={() => setModal('task-center')}
             >
-              <Icon name="grid" size={17} />
+              <Icon name="grid" size={17} /><span>任务中心</span>
             </button>
-            <span className="local-chip port-chip" title={location.origin}>
+            <button type="button" className="local-chip port-chip quiet-button" popoverTarget={localSurface + '-location'} aria-label="本机地址与完整名称">
               <Icon name="lock" size={12} />
               本机
-            </span>
+            </button>
+            <div popover="auto" id={localSurface + '-location'} className="location-info">
+              <strong>当前位置</strong>
+              {project && <p>项目 · {project.name}</p>}
+              {detail && <><p>任务 · {detail.run.title || detail.run.objective}</p>{detail.run.title && <p>目标 · {detail.run.objective}</p>}</>}
+              <p>本机地址 · {location.origin}</p>
+            </div>
             <button
               className="icon-button"
               onClick={() => void connect(true)}
@@ -3078,24 +3065,15 @@ function App({
               disabled={retrying || busy}
               aria-busy={retrying}
             >
-              <Icon name="refresh" size={16} />
+              <Icon name="refresh" size={16} />{retrying && <span>刷新中…</span>}
             </button>
           </div>
         </header>
-        {error && (
-          <div className="error-banner" role="alert">
-            <span>{error}</span>
-            <button className="icon-button" onClick={() => setError('')} aria-label="关闭错误">
+        {(error || readIssue) && <NoticeStack grouped={!!error && !!readIssue} count={Number(!!error) + Number(!!readIssue)}>
+          {error && <Notice tone="danger" title="操作失败" actions={<button className="icon-button" onClick={() => setError('')} aria-label="关闭错误">
               <Icon name="close" size={16} />
-            </button>
-          </div>
-        )}
-        {readIssue && (
-          <div className="error-banner" role="alert">
-            <span>
-              {readIssue.message}
-              {readIssue.reopen && ' 请双击 Start-Elysia.vbs 重新打开 Elysia。'}
-            </span>
+            </button>}>{error}</Notice>}
+          {readIssue && <Notice tone="warning" title="连接读取异常" role="none" actions={<>
             {readIssue.retryable && (
               <button
                 className="secondary"
@@ -3115,8 +3093,8 @@ function App({
             >
               <Icon name="close" size={16} />
             </button>
-          </div>
-        )}
+          </>}>{readIssue.message}{readIssue.reopen && ' 请双击 Start-Elysia.vbs 重新打开 Elysia。'}</Notice>}
+        </NoticeStack>}
         {!runId ? (
           project && !terminalSurface ? (
             <ProjectWorkbench
@@ -3171,7 +3149,7 @@ function App({
               aria-label="执行状态"
             >
               <div className="run-status">
-                <Badge status={feedback?.displayStatus || detail.run.status} />
+                <StatusBadge tone={statusTone(feedback?.displayStatus || detail.run.status)} label={runStatusLabels[feedback?.displayStatus || detail.run.status] || (feedback?.displayStatus || detail.run.status)} />
                 <span className="run-reason" title={feedback?.text}>
                   {feedback?.text}
                 </span>
@@ -3180,63 +3158,8 @@ function App({
                     {connection === 'reconnecting' ? '实时连接中断，正在重连…' : '正在连接实时更新…'}
                   </span>
                 )}
-              </div>
-              <div className="run-controls">
-                <button
-                  className="quiet-button"
-                  aria-expanded={conversationSearchOpen}
-                  onClick={() => setConversationSearchOpen((value) => !value)}
-                >
-                  <Icon name="search" size={14} />
-                  搜索正文
-                </button>
-                <button
-                  className="quiet-button details-toggle"
-                  aria-expanded={detailsVisible}
-                  aria-controls={localSurface + '-run-details'}
-                  onClick={() => {
-                    setPreviewOpen(false);
-                    if (compactLayout) setDetailsDrawerOpen(!detailsVisible);
-                    else setDetailsCollapsed(detailsVisible);
-                    if (
-                      !detailsVisible &&
-                      detail.summaryDeferred &&
-                      ['agents', 'artifacts', 'usage'].includes(tab)
-                    )
-                      void loadDetailedSummary();
-                  }}
-                >
-                  <Icon name="panel" size={14} />
-                  {detailsVisible ? '收起详情' : isChat ? '模型与用量' : '任务详情'}
-                </button>
-                <button className="quiet-button" onClick={() => setModal('manage:runs')}>
-                  <Icon name="history" size={14} />
-                  管理对话
-                </button>
-                <button
-                  className="quiet-button preview-toggle"
-                  aria-pressed={previewOpen}
-                  aria-expanded={previewOpen}
-                  aria-controls={localSurface + '-run-preview'}
-                  onClick={() => setPreviewOpen(!previewOpen)}
-                >
-                  <Icon name="panel" size={14} />
-                  {previewOpen ? '收起预览' : '打开预览'}
-                </button>
-                {!isChat && (
-                  <button className="quiet-button" onClick={() => setModal('contract')}>
-                    <Icon name="file" size={14} />
-                    任务约定
-                  </button>
-                )}
-                {isChat && !terminalSurface && !archived && (
-                  <button className="quiet-button" disabled={busy} onClick={() => setModal('handoff')}>
-                    <Icon name="arrow" size={14} />
-                    在项目中执行
-                  </button>
-                )}
                 {feedback?.action && !legacyTerminal && (
-                  <button className="quiet-button run-next-action" disabled={busy} onClick={feedbackAction}>
+                  <button className="primary run-next-action" disabled={busy} onClick={feedbackAction}>
                     <Icon
                       name={
                         feedback.action === 'limits' ? 'chart' : feedback.action === 'new' ? 'plus' : 'arrow'
@@ -3258,15 +3181,11 @@ function App({
                     }
                   </button>
                 )}
-                {feedback?.limit && feedback.action !== 'limits' && (
-                  <button className="quiet-button" disabled={busy} onClick={() => setModal('limits')}>
-                    <Icon name="chart" size={14} />
-                    查看限制
-                  </button>
-                )}
+              </div>
+              <div className="run-controls">
                 {resumeTask && modelTaskCanContinue(resumeTask) && (
                   <button
-                    className="quiet-button"
+                    className="secondary"
                     disabled={
                       busy ||
                       !!resumeTaskReason ||
@@ -3281,7 +3200,7 @@ function App({
                 )}
                 {feedback?.control === 'pause' ? (
                   <button
-                    className="quiet-button"
+                    className="secondary"
                     disabled={busy || runReadOnly}
                     onClick={() => void runAction('pause')}
                   >
@@ -3293,7 +3212,7 @@ function App({
                 ) : (
                   (feedback?.control === 'resume' || feedback?.control === 'retry') && (
                     <button
-                      className="quiet-button"
+                      className="secondary"
                       disabled={busy || runReadOnly}
                       title={feedback.control === 'retry' ? '按已有授权重试，累计预算保持' : undefined}
                       onClick={() => void runAction('resume')}
@@ -3307,6 +3226,50 @@ function App({
                     </button>
                   )
                 )}
+                <button
+                  className="quiet-button"
+                  aria-expanded={conversationSearchOpen}
+                  onClick={() => setConversationSearchOpen((value) => !value)}
+                >
+                  <Icon name="search" size={14} />
+                  搜索正文
+                </button>
+                <button
+                  className="quiet-button details-toggle"
+                  aria-expanded={detailsVisible}
+                  aria-pressed={detailsVisible}
+                  aria-controls={localSurface + '-run-details'}
+                  onClick={() => {
+                    setPreviewOpen(false);
+                    if (compactLayout) setDetailsDrawerOpen(!detailsVisible);
+                    else setDetailsCollapsed(detailsVisible);
+                    if (
+                      !detailsVisible &&
+                      detail.summaryDeferred &&
+                      ['agents', 'artifacts', 'usage'].includes(tab)
+                    )
+                      void loadDetailedSummary();
+                  }}
+                >
+                  <Icon name="panel" size={14} />
+                  {detailsVisible ? '收起详情' : isChat ? '模型与用量' : '任务详情'}
+                </button>
+                <button
+                  className="quiet-button preview-toggle"
+                  aria-pressed={previewOpen}
+                  aria-expanded={previewOpen}
+                  aria-controls={localSurface + '-run-preview'}
+                  onClick={() => setPreviewOpen(!previewOpen)}
+                >
+                  <Icon name="panel" size={14} />
+                  {previewOpen ? '收起预览' : '打开预览'}
+                </button>
+                <OverflowMenu label="更多" items={[
+                  { id: 'manage', label: '管理对话', onSelect: () => setModal('manage:runs') },
+                  ...(!isChat ? [{ id: 'contract', label: '任务约定', onSelect: () => setModal('contract') }] : []),
+                  ...(isChat && !terminalSurface && !archived ? [{ id: 'handoff', label: '在项目中执行', disabled: busy, reason: '请等待当前操作完成', onSelect: () => setModal('handoff') }] : []),
+                  ...(feedback?.limit && feedback.action !== 'limits' ? [{ id: 'limits', label: '查看限制', disabled: busy, reason: '请等待当前操作完成', onSelect: () => setModal('limits') }] : []),
+                ]} />
                 {!['DONE', 'CANCELLED'].includes(detail.run.status) && (
                   <button
                     className="quiet-button danger"
@@ -4469,7 +4432,7 @@ function App({
                           >
                             <div>
                               <strong>{t.spec.title}</strong>
-                              <Badge status={t.status} />
+                              <StatusBadge tone={statusTone(t.status)} label={runStatusLabels[t.status] || (t.status)} />
                             </div>
                             <p>
                               {t.waitReason === 'rate_limit'

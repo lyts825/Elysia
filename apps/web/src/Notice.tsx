@@ -15,3 +15,8 @@ export function Notice({ tone = 'info', title, children, actions, collapsible = 
     {actions && <div className="notice-actions">{actions}</div>}
   </div>;
 }
+
+/** 多条全局错误共享一处展开入口。EN: Group simultaneous global notices under one named disclosure. */
+export function NoticeStack({grouped, count, children}: {grouped: boolean; count: number; children: ReactNode}) {
+  return grouped ? <details className="notice-stack"><summary>{count} 条提示 · 操作或连接异常</summary>{children}</details> : <>{children}</>;
+}

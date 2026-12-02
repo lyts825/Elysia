@@ -710,23 +710,16 @@ a {
 .sidebar-collapsed .sidebar-bottom {
   margin-top: auto;
 }
-.error-banner {
-  display: flex;
-  justify-content: space-between;
-  gap: 14px;
-  color: var(--danger);
-  background: var(--danger-bg);
-  border-bottom: 1px solid var(--danger-border);
-  padding: 11px 26px;
-  font-size: var(--font-sm);
-  flex: none;
-}
-.error-banner button {
-  border: 0;
-  background: none;
-  color: var(--danger);
-  display: flex;
-}
+.notice-stack { flex: none; max-height: 35dvh; overflow: auto; padding: var(--space-2) var(--space-4); background: var(--warning-bg); }
+.notice-stack > summary { font-weight: 600; color: var(--warning); }
+.overflow-menu, .location-info { position: fixed; inset: auto; margin: 0; max-inline-size: calc(100vw - 1rem);
+  max-block-size: calc(100dvh - 1rem); overflow: auto; padding: var(--space-2); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-control); box-shadow: var(--menu-shadow); background: var(--surface); }
+.overflow-menu:popover-open { display: grid; min-width: min(12rem, calc(100vw - 1rem)); }
+.overflow-menu [aria-disabled='true'] { color: var(--muted); }
+.overflow-menu small { display: block; }
+.location-info { inset-block-start: var(--control-lg); inset-inline-end: var(--space-3); max-width: min(32rem, 90vw); overflow-wrap: anywhere; }
+.topbar-right > button { gap: var(--space-1); }
 .run-toolbar {
   height: auto;
   border-bottom: 1px solid var(--border);
@@ -748,9 +741,10 @@ a {
 .run-toolbar .run-status {
   flex: 1 1 300px;
   min-width: 0;
-  align-items: flex-start;
+  align-items: center;
+  flex-wrap: wrap;
 }
-.run-status .badge {
+.run-status .status-badge {
   flex: none;
 }
 .run-reason {
@@ -776,12 +770,9 @@ a {
   color: var(--accent);
   background: var(--accent-pale);
 }
-.run-controls .run-next-action {
-  color: var(--accent);
-  background: var(--accent-pale);
-  box-shadow: inset 0 0 0 1px var(--border);
-  font-weight: 600;
-}
+.run-toolbar .primary, .run-controls .secondary { min-height: var(--control-sm); padding: var(--space-1) var(--space-2); font-size: var(--font-sm); }
+.run-controls .danger { border-inline-start: 1px solid var(--border-strong); }
+
 .limits-summary {
   display: grid;
   gap: 10px;
@@ -810,40 +801,6 @@ a {
 }
 .limit-tasks span {
   color: var(--muted);
-}
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) var(--space-2);
-  font-size: var(--font-xs);
-  white-space: nowrap;
-  background: var(--surface-hover);
-  color: var(--secondary);
-}
-.badge i {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.badge.running,
-.badge.ready {
-  color: var(--accent);
-  background: var(--accent-pale);
-}
-.badge.done {
-  color: var(--success);
-  background: var(--success-bg);
-}
-.badge.waiting {
-  color: var(--warning);
-  background: var(--warning-bg);
-}
-.badge.failed {
-  color: var(--danger);
-  background: var(--danger-bg);
 }
 .quiet-button {
   display: flex;
@@ -2475,10 +2432,6 @@ a {
   color: var(--accent-strong);
   text-decoration: underline;
 }
-.badge.verifying {
-  color: var(--warning);
-  background: var(--warning-bg);
-}
 .dialog-notice {
   display: flex;
   align-items: center;
@@ -2626,7 +2579,7 @@ a {
     forced-color-adjust: none;
     background: currentColor;
   }
-  :is(.new-task, .send-button, .composer, .reply-box, .badge, .task-center-status) {
+  :is(.new-task, .send-button, .composer, .reply-box, .status-badge, .task-center-status) {
     border: 1px solid ButtonText;
   }
   :is(
