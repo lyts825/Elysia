@@ -4,10 +4,26 @@
  * EN: Describes detail-read coverage and produces readable explanations. Models detail completeness and produces shared blocking reasons for handoff/model switching, without assuming an empty array proves complete data.
  */
 import type {
+  RunCurrentQuestions,
+  RunUsageSummary,
   RunDetailCoverage,
   ExecutionHold,
   EventPreviewCoverage,
 } from '../../../packages/contracts/src/run-reads';
+import type {
+  Agent,
+  Artifact,
+  ContextProjection,
+  Message,
+  Operation,
+  RequestRecord,
+  Run,
+  Task,
+} from '../../../packages/contracts/src/index';
+import type {
+  ExecutorRuntimeSnapshot,
+  TerminalRuntimeSnapshot,
+} from '../../../packages/contracts/src/terminal-runtime';
 
 /**
  * 服务端投影读取覆盖与持久执行暂停分别记录；事件预览缺口不等同于业务实体不可读。
@@ -20,6 +36,36 @@ export type DetailReadState = {
   executionHold?: ExecutionHold | null;
   detailCoverage?: RunDetailCoverage;
   eventPreviewCoverage?: EventPreviewCoverage;
+};
+
+export type RunDetail = DetailReadState & {
+  run: Run;
+  tasks: Task[];
+  agents: Agent[];
+  taskPage?: { total: number; limit: number; after: string | null; nextCursor: string | null };
+  messages: Message[];
+  messagePage?: {
+    hasMore: boolean;
+    nextBefore: string | null;
+    before: string | null;
+    limit: number;
+    anchorMessageId?: string;
+    hasNewer?: boolean;
+  };
+  artifacts: Artifact[];
+  requests: RequestRecord[];
+  operations: Operation[];
+  events: any[];
+  currentQuestions?: RunCurrentQuestions;
+  edges: { taskId: string; dependencyId: string }[];
+  contexts: ContextProjection[];
+  usageSummary?: RunUsageSummary;
+  recordCounts?: { requests: number; operations: number; artifacts: number };
+  recordsLimited?: boolean;
+  summaryDeferred?: boolean;
+  eventCursor?: number;
+  recordVersions?: { requests: string; operations: string; artifacts: string };
+  terminalRuntime?: { executor: ExecutorRuntimeSnapshot; terminal: TerminalRuntimeSnapshot };
 };
 
 /**

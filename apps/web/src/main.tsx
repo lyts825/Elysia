@@ -29,12 +29,24 @@ import {
 import { SurfaceClientContext, SurfaceRootContext, useSurfaceClient } from './SurfaceClientContext';
 import { canFocus, SurfaceModals, useSurfaceModals } from './SurfaceModals';
 import { SurfaceSwitcher } from './SurfaceSwitcher';
-import { deferredPanel } from './DeferredPanel';
+import { deferredModal, deferredPanel } from './DeferredPanel';
 import {
   ProjectPlanNavigationGuard,
   type ProjectPlanNavigationLifecycle,
   type PendingProjectPlanLeave,
 } from './ProjectPlanNavigation';
+const UsagePanel = deferredPanel(
+  () => import('./UsagePanel').then((module) => module.UsagePanel),
+  '调用与预算',
+);
+const ProjectModal = deferredModal(
+  () => import('./ProjectModal').then((module) => module.ProjectModal),
+  '新建项目',
+);
+const DecisionModal = deferredModal(
+  () => import('./DecisionModal').then((module) => module.DecisionModal),
+  '核验副作用结果',
+);
 const RunModal = deferredPanel(
   () => import('./PersistentRunSetup').then((m) => m.PersistentRunSetup),
   '任务设置',
@@ -60,11 +72,9 @@ const MarkdownDocument = deferredPanel(
   () => import('./MarkdownDocument').then((m) => m.MarkdownDocument),
   '正文',
 );
-import { manageUsage } from './desktop';
 import {
   VERSION,
   minimumContextWindowTokens,
-  terminalResourceRequirement,
   SurfaceTerminalSettings,
   type TerminalControlOverview,
   type TerminalProjectPreferences,
@@ -103,11 +113,7 @@ import {
 } from './ReplyReceipt';
 import { RecordHistory } from './RecordHistory';
 import { taskCenterDestination, type TaskCenterTarget } from './TaskCenterNavigation';
-import type { RecordPage, RunUsageSummary, RunListItem } from '../../../packages/contracts/src/run-reads';
-import type {
-  ExecutorRuntimeSnapshot,
-  TerminalRuntimeSnapshot,
-} from '../../../packages/contracts/src/terminal-runtime';
+import type { RecordPage, RunListItem } from '../../../packages/contracts/src/run-reads';
 const TerminalRuntimePanel = deferredPanel(
   () => import('./TerminalRuntimePanel').then((m) => m.TerminalRuntimePanel),
   '运行状态',
@@ -130,14 +136,10 @@ import type {
   Task,
   Project,
   ProjectSpace,
-  Agent,
-  Message,
   Artifact,
-  RequestRecord,
   Operation,
   ProviderConfig,
   ContextPolicy,
-  ContextProjection,
   ContextSnapshot,
 } from '../../../packages/contracts/src/index';
 import { Icon } from './Icon';
@@ -208,10 +210,6 @@ import { ComposerModelControl } from './ComposerModelControl';
 import { useContextPreview } from './useContextPreview';
 import { PlanAlignmentLoader } from './PlanAlignmentLoader';
 const ContextMeter = deferredPanel(() => import('./ContextWindow').then((m) => m.ContextMeter), '上下文');
-const ContextOverview = deferredPanel(
-  () => import('./ContextWindow').then((m) => m.ContextOverview),
-  '上下文',
-);
 const ContextWindowModal = deferredPanel(
   () => import('./ContextWindow').then((m) => m.ContextWindowModal),
   '上下文设置',
@@ -240,41 +238,12 @@ import {
   getRunFeedback,
   rateWaitText,
 } from './RunFeedback';
-import { detailReadReason, type DetailReadState } from './DetailReadState';
+import { detailReadReason, type RunDetail as Detail } from './DetailReadState';
 import { DetailReadNotice } from './DetailReadNotice';
-import type { RunCurrentQuestions, RunStopCurrentResult } from '../../../packages/contracts/src/run-reads';
+import type { RunStopCurrentResult } from '../../../packages/contracts/src/run-reads';
 import { ContractModal } from './ContractModal';
 import { MotionContent, Presence, usePositionMotion } from './Motion';
 import { useDrawerFocus, useViewportMatch } from './ResponsiveLayout';
-type Detail = DetailReadState & {
-  run: Run;
-  tasks: Task[];
-  agents: Agent[];
-  taskPage?: { total: number; limit: number; after: string | null; nextCursor: string | null };
-  messages: Message[];
-  messagePage?: {
-    hasMore: boolean;
-    nextBefore: string | null;
-    before: string | null;
-    limit: number;
-    anchorMessageId?: string;
-    hasNewer?: boolean;
-  };
-  artifacts: Artifact[];
-  requests: RequestRecord[];
-  operations: Operation[];
-  events: any[];
-  currentQuestions?: RunCurrentQuestions;
-  edges: { taskId: string; dependencyId: string }[];
-  contexts: ContextProjection[];
-  usageSummary?: RunUsageSummary;
-  recordCounts?: { requests: number; operations: number; artifacts: number };
-  recordsLimited?: boolean;
-  summaryDeferred?: boolean;
-  eventCursor?: number;
-  recordVersions?: { requests: string; operations: string; artifacts: string };
-  terminalRuntime?: { executor: ExecutorRuntimeSnapshot; terminal: TerminalRuntimeSnapshot };
-};
 type Provider = ProviderConfig & { keyConfigured: boolean };
 const emptyProviders: Provider[] = [];
 type HistoryPosition = { runId: string; before: string; trail: string[]; around?: string };
@@ -365,9 +334,10 @@ function App({
     [tab, setTab] = useState('tasks'),
     [previewOpen, setPreviewOpen] = useState(false),
     [previewTaskId, setPreviewTaskId] = useState(''),
-    [modal, setModalState] = useState(''),
+    [modalInstance, setModalInstance] = useState({ route: '', epoch: 0 }),
     [artifactView, setArtifactView] = useState<ArtifactView | null>(null),
     [streaming, setStreaming] = useState<Record<string, string>>({});
+  const modal = modalInstance.route;
   const providers = providerCatalog ?? emptyProviders;
   const agentPagePosition = useRef<{ runId: string; after: string; trail: string[] }>({
     runId: '',
@@ -383,8 +353,6 @@ function App({
     profileId?: string;
     terminalTab?: 'apps' | 'connections' | 'project' | 'templates';
   }>();
-  const [settingsEpoch, setSettingsEpoch] = useState(0);
-  const settingsIntent = useRef<string | undefined>(undefined);
   const [cachePanelOpen, setCachePanelOpen] = useState(false);
   const [cacheFormEpoch, setCacheFormEpoch] = useState(0);
   const cacheStateRef = useRef(cacheState);
@@ -789,22 +757,15 @@ function App({
     setDetailsDrawerOpen(false);
   }, []);
   /**
-   * 打开弹窗时收起两个抽屉；不同设置意图递增 epoch，避免退出动画中的旧表单被复用。
-   * EN: Opening settings closes both drawers; each intent advances epoch so exiting retained forms cannot be reused.
+   * 新打开的弹窗使用独立表单实例，退出动画仍可保留旧实例。同一路由内更新目标保留正在编辑的表单。
    */
   const setModal = (value: string, target?: typeof settingsTarget) => {
     closeDrawers();
-    const settings = ['settings', 'run-settings', 'handoff-settings', 'project-item-run-settings'].includes(
-      value,
-    );
-    /**
-     * 新打开不能复用仍为退出动画挂载的设置。
-     * EN: A fresh opening must not reuse settings still mounted for the exit animation.
-     */
-    if (settings && settingsIntent.current !== value) setSettingsEpoch((epoch) => epoch + 1);
-    settingsIntent.current = settings ? value : undefined;
     setSettingsTarget(target);
-    setModalState(value);
+    setModalInstance((current) => {
+      if (current.route === value) return current;
+      return { route: value, epoch: value ? current.epoch + 1 : current.epoch };
+    });
   };
   const sidebarRef = useRef<HTMLElement>(null);
   const detailsRef = useRef<HTMLElement>(null);
@@ -1953,14 +1914,14 @@ function App({
   useEffect(() => {
     setAssignmentReady({});
   }, [assignmentKey]);
-  useEffect(() => setError(''), [modal]);
+  useEffect(() => setError(''), [modalInstance]);
   /**
    * 关闭或替换来源弹窗会废弃尚未完成的导航请求。
    * EN: Closing or replacing a source dialog retires its unfinished navigation request.
    */
   React.useLayoutEffect(() => {
     projectLeaveGuard.begin();
-  }, [modal, projectLeaveGuard]);
+  }, [modalInstance, projectLeaveGuard]);
   /**
    * 串行化用户写操作并统一呈现错误。动作成功后刷新配置、列表与详情；失败不清空草稿，
    * 返回布尔值供调用方决定是否关闭弹窗或重置自身输入。
@@ -4972,7 +4933,7 @@ function App({
           {modal === 'local-agents' && <LocalAgentSettings close={() => setModal('')} />}
           <Presence>
             {modal ? (
-              <React.Fragment key={modal}>
+              <React.Fragment key={modalInstance.epoch}>
                 {modal === 'readiness' && (
                   <ReadinessPanel
                     projectId={project?.id}
@@ -5176,7 +5137,6 @@ function App({
                       }
                     >
                       <TerminalControlCenter
-                        key={`terminal-settings:${settingsEpoch}`}
                         initial={terminalSettings}
                         initialTab={settingsTarget?.terminalTab ?? 'apps'}
                         initialConnectionId={settingsTarget?.connectionId}
@@ -5242,7 +5202,6 @@ function App({
                       }
                     >
                       <ProviderSettings
-                        key={`provider-settings:${settingsEpoch}`}
                         providers={providers}
                         initialProviderId={settingsTarget?.providerId}
                         close={() =>
@@ -5499,592 +5458,6 @@ function App({
         </Modal>
       )}
     </div>
-  );
-}
-/**
- * 呈现运行的可观测用量。优先使用服务端完整汇总，旧数据回退到当前请求列表；
- * 未知费用、缺失缓存指标与终端未观测用量明确保留为未知，不以零代替。
- * EN: Show observable usage, preferring complete server summary and falling back to visible requests for legacy data. Keep unknown cost/cache/terminal measurement unknown instead of zero.
- */
-function UsagePanel({
-  detail,
-  totalTokens,
-  configureContext,
-  summaryLoading,
-  loadSummary,
-}: {
-  detail: Detail;
-  totalTokens: number;
-  configureContext: (projection: ContextProjection) => void;
-  summaryLoading: boolean;
-  loadSummary: () => void;
-}) {
-  if (detail.run.execution?.kind === 'docker-agent') {
-    const resources = terminalResourceRequirement(detail.run.execution.profile.resourcePreset);
-    return (
-      <div className="terminal-activity">
-        <h3>Docker Agent 执行</h3>
-        <p>
-          {detail.run.execution.profile.label} · {detail.run.execution.profile.image}
-        </p>
-        <p className="field-help">
-          外部 Agent 管理模型请求与用量，Elysia 未观测其 Token 与费用。请结合终端日志及服务商用量复核。
-        </p>
-        <p className="field-help">
-          最长 {detail.run.limits.maxMinutes} 分钟 · 容器 {resources.cpus} CPU / {resources.memoryMiB / 1024}{' '}
-          GiB 内存
-        </p>
-      </div>
-    );
-  }
-  if (detail.summaryDeferred)
-    return (
-      <div className="info-note">
-        <p>详细用量与上下文按需读取。</p>
-        <button className="secondary" disabled={summaryLoading} onClick={loadSummary}>
-          {summaryLoading ? '正在读取…' : '读取完整统计'}
-        </button>
-      </div>
-    );
-  const settled = detail.requests.filter((r) => r.status === 'SETTLED'),
-    unknown = detail.requests.filter((r) => r.status === 'UNKNOWN');
-  /**
-   * 当前列表只在每条已结算记录都有费用值时展示合计；服务端汇总可覆盖分页限制。
-   * EN: Sum visible records only when all settled records have cost; full server summary can span pagination.
-   */
-  const totalCostKnown = settled.length && settled.every((r) => r.usage?.cost !== null);
-  const costs = settled.reduce((sum, r) => sum + (r.usage?.cost || 0), 0);
-  const summary = detail.usageSummary;
-  const requestCount = summary?.requestCount ?? detail.requests.length;
-  const providerMetrics =
-    summary?.providers ??
-    [...new Set(detail.requests.map((r) => r.providerId))].map((providerId) => {
-      const rows = detail.requests.filter((r) => r.providerId === providerId && r.usage);
-      const ttft = rows.flatMap((r) => (typeof r.usage?.ttftMs === 'number' ? [r.usage.ttftMs] : []));
-      return {
-        providerId,
-        input: rows.reduce((s, r) => s + (r.usage?.inputTotal ?? 0), 0),
-        cacheRead:
-          rows.length && rows.every((r) => typeof r.usage?.cacheRead === 'number')
-            ? rows.reduce((s, r) => s + (r.usage?.cacheRead ?? 0), 0)
-            : null,
-        ttftMs: ttft.length ? ttft.reduce((a, b) => a + b, 0) / ttft.length : null,
-      };
-    });
-  return (
-    <>
-      <ContextOverview
-        contexts={detail.contexts || []}
-        titleFor={(projection) =>
-          detail.tasks.find((task) => task.id === projection.taskId)?.spec.title || '当前代理'
-        }
-        configure={configureContext}
-      />
-      <div className="panel-heading">
-        <h3>调用与预算</h3>
-        <span>按 requestId 去重</span>
-      </div>
-      <div className="metric-grid">
-        <div>
-          <span>模型请求</span>
-          <strong>
-            {requestCount}
-            <small> / {detail.run.contract.budget.maxRequests}</small>
-          </strong>
-        </div>
-        <div>
-          <span>实际 Token</span>
-          <strong>{totalTokens.toLocaleString()}</strong>
-        </div>
-        <div>
-          <span>已知成本</span>
-          <strong>
-            {(summary?.costKnown ?? totalCostKnown) ? (summary?.cost ?? costs).toFixed(4) : '—'}
-          </strong>
-        </div>
-        <div>
-          <span>待核验调用</span>
-          <strong>{summary?.unknownCount ?? unknown.length}</strong>
-        </div>
-      </div>
-      {summary?.readCoverage && !summary.readCoverage.complete && (
-        <p className="field-error" role="status">
-          {summary.readCoverage.unavailable}{' '}
-          条请求用量暂不可读取。请求总数包含这些记录，Token、厂商指标仅含可读取部分，完整成本未知。
-        </p>
-      )}
-      <div className="budget-bar">
-        <i
-          style={{
-            transform: `scaleX(${Math.min(1, requestCount / detail.run.contract.budget.maxRequests)})`,
-          }}
-        />
-      </div>
-      <div className="panel-heading">
-        <h3>厂商缓存观测</h3>
-      </div>
-      {providerMetrics.map(({ providerId, input, cacheRead: cache, ttftMs }) => {
-        const cacheKnown = cache !== null;
-        return (
-          <div className="cache-card" key={providerId}>
-            <div>
-              <strong>{providerId}</strong>
-              <span>{cacheKnown && input ? Math.round((cache! / input) * 100) + '% 命中' : '待观测'}</span>
-            </div>
-            <p>
-              读取 {cacheKnown ? cache!.toLocaleString() : '—'} / 输入 {input.toLocaleString()} Token
-            </p>
-            <small>平均首字 {ttftMs === null ? '—' : Math.round(ttftMs) + ' ms'}</small>
-          </div>
-        );
-      })}
-      {!requestCount && (
-        <EmptyState
-          artwork={<EmptyArtwork kind="workspace" />}
-          title="等待真实调用"
-          description="使用供应商返回的用量，缺失指标显示为未知。"
-        />
-      )}
-      <div className="info-note">
-        资料快照复用、厂商 Prompt 缓存和会话续接分别记录。未返回用量的请求保留预算预留；成本需要有效价格配置。
-      </div>
-      {(summary?.unknownCount ?? unknown.length) > 0 && (
-        <p className="info-note">
-          部分模型调用尚未确认实际用量。请结合服务商记录核对下方请求清单；预算预留仍保留，打开此页不会恢复执行。
-        </p>
-      )}
-      {detail.agents.some((a) => ['chatgpt', 'codex'].includes(a.providerBinding.authMode || '')) && (
-        <div className="info-note">
-          此任务使用 ChatGPT 订阅；API 单价不适用于订阅调用。
-          <button className="text-button" onClick={manageUsage}>
-            管理 ChatGPT 用量
-          </button>
-        </div>
-      )}
-      <div className="panel-heading">
-        <h3>请求清单</h3>
-      </div>
-      {detail.recordsLimited ? (
-        <RecordHistory
-          runId={detail.run.id}
-          kind="requests"
-          label="请求清单"
-          version={detail.recordVersions?.requests ?? detail.run.revision}
-          total={requestCount}
-        />
-      ) : (
-        detail.requests.map((r) => (
-          <details className="request-detail" key={r.id}>
-            <summary>
-              <span>{r.providerBinding.model}</span>
-              <small>{r.status}</small>
-            </summary>
-            <pre>
-              {JSON.stringify(
-                { requestId: r.id, manifest: r.manifest, usage: r.usage, error: r.error },
-                null,
-                2,
-              )}
-            </pre>
-          </details>
-        ))
-      )}
-    </>
-  );
-}
-/**
- * 新建项目先检查本机目录，再允许提交规范化路径和 Git 基线。目录选择器与检查请求
- * 使用同一递增序号互斥，关闭或卸载时取消；自动名称只在用户尚未编辑名称时填写。
- * EN: Check local directory before project creation and submit normalized path/Git baseline. Chooser/check share sequence, cancel/invalidate on close/unmount, and auto-name only while name untouched.
- */
-function ProjectModal({
-  spaces,
-  projects,
-  initialSpaceId,
-  close,
-  busy,
-  submit,
-}: {
-  spaces: ProjectSpace[];
-  projects: Project[];
-  initialSpaceId: string;
-  close: () => void;
-  busy: boolean;
-  submit: (body: any) => void;
-}) {
-  const { api } = useSurfaceClient();
-  const [name, setName] = useState(''),
-    [root, setRoot] = useState(''),
-    [baseline, setBaseline] = useState('HEAD'),
-    [spaceId, setSpaceId] = useState(initialSpaceId);
-  const [folder, setFolder] = useState<any>(),
-    [inspecting, setInspecting] = useState(false),
-    [choosing, setChoosing] = useState(false),
-    [error, setError] = useState('');
-  const mounted = useRef(true),
-    readSequence = useRef(0),
-    inspection = useRef<{ sequence: number; controller: AbortController } | null>(null),
-    chooser = useRef<number | null>(null),
-    nameEdited = useRef(false),
-    creating = useRef(busy);
-  creating.current = busy;
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      readSequence.current++;
-      inspection.current?.controller.abort();
-      inspection.current = null;
-      chooser.current = null;
-    };
-  }, []);
-  /**
-   * 同时失效原生选择器结果和可取消的目录检查，防止关闭后回填表单。
-   * EN: Invalidate both native chooser and cancellable directory checks to prevent post-close form updates.
-   */
-  const cancelRead = () => {
-    readSequence.current++;
-    inspection.current?.controller.abort();
-    inspection.current = null;
-    chooser.current = null;
-    setInspecting(false);
-    setChoosing(false);
-    setError('');
-  };
-  /**
-   * 项目创建中保持弹窗；其余情况下先取消在途目录读取再关闭，阻止迟到结果更新已关闭界面。
-   * EN: Keep the dialog open during project creation; otherwise cancel in-flight directory reading before closing to prevent late UI updates.
-   */
-  const closeProject = () => {
-    if (creating.current) return;
-    cancelRead();
-    close();
-  };
-  const existing = projects.find(
-    (item) =>
-      item.spaceId === spaceId && item.workspaceRoot.toLowerCase() === folder?.workspaceRoot?.toLowerCase(),
-  );
-  /**
-   * 检查服务器实际可用的工作区根路径；只发布当前序号的结果，失败保留错误供用户处理。
-   * EN: Check server-usable root and publish only current-sequence results; preserve errors for correction.
-   */
-  const inspect = async (directory: string) => {
-    if (creating.current || inspection.current || chooser.current !== null || !mounted.current) return;
-    const sequence = ++readSequence.current,
-      controller = new AbortController();
-    inspection.current = { sequence, controller };
-    /**
-     * 同时核对组件存活、读取取消信号和请求序号，仅接收当前目录读取结果。
-     * EN: Accept directory results only while mounted, not aborted, and still associated with the current read sequence.
-     */
-    const current = () => mounted.current && !controller.signal.aborted && readSequence.current === sequence;
-    setInspecting(true);
-    setError('');
-    setFolder(undefined);
-    try {
-      const info = await api('/projects/inspect', { workspaceRoot: directory }, 'POST', controller.signal);
-      if (!current()) return;
-      setRoot(info.workspaceRoot);
-      if (!nameEdited.current) setName(info.name.slice(0, 80));
-      setBaseline('HEAD');
-      setFolder(info);
-    } catch (e) {
-      if (current()) setError((e as Error).message);
-    } finally {
-      if (inspection.current?.sequence === sequence) {
-        inspection.current = null;
-        if (mounted.current) setInspecting(false);
-      }
-    }
-  };
-  /**
-   * 原生目录选择不能被 AbortController 取消，故用序号和 mounted 双重检查丢弃迟到结果。
-   * EN: Native chooser is not abortable, so sequence and mounted checks discard late results.
-   */
-  const chooseFolder = async () => {
-    if (creating.current || inspection.current || chooser.current !== null || !window.elysia) return;
-    const sequence = ++readSequence.current;
-    chooser.current = sequence;
-    setChoosing(true);
-    setError('');
-    try {
-      const directory = await window.elysia.chooseDirectory();
-      if (!mounted.current || readSequence.current !== sequence || creating.current) return;
-      chooser.current = null;
-      setChoosing(false);
-      if (directory) {
-        setRoot(directory);
-        await inspect(directory);
-      }
-    } catch (e) {
-      if (mounted.current && readSequence.current === sequence) setError((e as Error).message);
-    } finally {
-      if (chooser.current === sequence) {
-        chooser.current = null;
-        if (mounted.current) setChoosing(false);
-      }
-    }
-  };
-  return (
-    <Modal
-      title="新建项目"
-      subtitle="选择资料目录与所属项目空间，再在项目下新建任务"
-      close={closeProject}
-      busy={busy}
-    >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (
-            creating.current ||
-            inspecting ||
-            choosing ||
-            inspection.current ||
-            chooser.current !== null ||
-            !folder ||
-            !name.trim()
-          )
-            return;
-          submit({ name, workspaceRoot: root, spaceId, ...(folder?.gitAvailable ? { baseline } : {}) });
-        }}
-      >
-        <div className="form-body">
-          <label>
-            所属项目空间
-            <select
-              aria-label="新项目所属空间"
-              value={spaceId}
-              disabled={busy}
-              onChange={(e) => setSpaceId(e.target.value)}
-            >
-              {spaces.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            type="button"
-            className="folder-picker"
-            disabled={busy || inspecting || choosing || !window.elysia}
-            onClick={() => void chooseFolder()}
-          >
-            <Icon name="folder" size={25} />
-            <strong>选择本机文件夹</strong>
-            <span>代码仓库、文档或资料目录</span>
-          </button>
-          {!window.elysia && (
-            <p className="field-help">命令行模式可填写下方路径；桌面入口支持系统文件夹选择。</p>
-          )}
-          <label>
-            文件夹路径
-            <div className="folder-path-row">
-              <input
-                required
-                value={root}
-                disabled={busy || choosing}
-                onChange={(e) => {
-                  cancelRead();
-                  setRoot(e.target.value);
-                  setFolder(undefined);
-                }}
-                placeholder="D:\项目或资料目录"
-              />
-              <button
-                type="button"
-                className="secondary"
-                disabled={busy || inspecting || choosing || !root.trim()}
-                onClick={() => void inspect(root)}
-              >
-                读取目录
-              </button>
-            </div>
-          </label>
-          {choosing && <p>正在选择文件夹…</p>}
-          {inspecting && (
-            <p>
-              正在读取文件夹…{' '}
-              <button type="button" className="text-button" disabled={busy} onClick={cancelRead}>
-                取消读取
-              </button>
-            </p>
-          )}
-          {error && (
-            <p className="inline-warning" role="alert">
-              {error}
-            </p>
-          )}
-          {folder && (
-            <div className="folder-inspection">
-              <strong>
-                {existing
-                  ? existing.archived
-                    ? '该空间中已有归档项目，可打开后恢复'
-                    : '当前空间中已有此项目，点击下方按钮即可打开'
-                  : folder.gitAvailable
-                    ? '已识别 Git 项目'
-                    : '已识别本机文件夹'}
-              </strong>
-              <p className="field-help">
-                {folder.gitAvailable
-                  ? '根据 Git 基线创建任务目录，保留主目录中的未提交改动。'
-                  : folder.gitRoot
-                    ? '当前目录是仓库子目录或还没有提交；代理可读取资料，并在独立任务目录生成结果。'
-                    : '代理可读取此目录中的资料，并在独立任务目录生成结果。'}
-              </p>
-              <div className="folder-entries">
-                {folder.entries.map((e: any) => (
-                  <span key={e.name}>
-                    {e.directory ? '▸ ' : ''}
-                    {e.name}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-          <label>
-            项目名称
-            <input
-              required
-              value={name}
-              disabled={busy}
-              onChange={(e) => {
-                nameEdited.current = true;
-                setName(e.target.value);
-              }}
-              placeholder="例如：我的研究项目"
-            />
-          </label>
-          {folder?.gitAvailable && (
-            <label>
-              Git 基线
-              <input
-                required
-                value={baseline}
-                disabled={busy}
-                onChange={(e) => setBaseline(e.target.value)}
-              />
-              <span className="field-help">解析并保存具体 commit，不复制主目录的未提交改动。</span>
-            </label>
-          )}
-        </div>
-        <ActionBar className="modal-footer">
-          <button type="button" className="secondary" disabled={busy} onClick={closeProject}>
-            取消
-          </button>
-          <button className="primary" disabled={busy || inspecting || choosing || !folder || !name.trim()}>
-            {existing ? '打开已有项目' : '打开文件夹作为项目'}
-            <Icon name="arrow" size={15} />
-          </button>
-        </ActionBar>
-      </form>
-    </Modal>
-  );
-}
-/**
- * 收集未知副作用的人工核验结论与证据说明。可选结果必须先通过 JSON 解析；
- * disabledReason 来自外层当前运行状态，核验记录本身不会在此组件中被改写。
- * EN: Collect human verification/outcome/evidence for unknown effects. Parse optional result JSON first; outer run state supplies disabledReason. This form does not itself rewrite verification records.
- */
-function DecisionModal({
-  operation,
-  close,
-  submit,
-  busy,
-  disabledReason,
-}: {
-  operation: Operation;
-  close: () => void;
-  submit: (body: any) => void;
-  busy: boolean;
-  disabledReason: string;
-}) {
-  const [outcome, setOutcome] = useState('confirmed'),
-    [processStopped, setProcessStopped] = useState(false),
-    [note, setNote] = useState(''),
-    [result, setResult] = useState(''),
-    [parseError, setParseError] = useState('');
-  return (
-    <Modal title="核验副作用结果" subtitle="请先检查本机文件或进程证据，再提交决定" close={close} busy={busy}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (busy || disabledReason || (operation.name === 'job_execution' && !processStopped)) return;
-          try {
-            const parsed = result.trim() ? JSON.parse(result) : undefined;
-            setParseError('');
-            submit({
-              operationId: operation.id,
-              outcome,
-              note,
-              result: parsed,
-              ...(operation.name === 'job_execution' ? { processStopped } : {}),
-            });
-          } catch {
-            setParseError('结果需要是合法 JSON');
-          }
-        }}
-      >
-        <div className="form-body">
-          {disabledReason && <p className="field-help">{disabledReason}</p>}
-          <pre>{JSON.stringify(operation.evidence || operation.args, null, 2)}</pre>
-          {operation.name === 'job_execution' && (
-            <label className="checkbox-label">
-              <input
-                type="checkbox"
-                required
-                checked={processStopped}
-                disabled={busy || !!disabledReason}
-                onChange={(event) => setProcessStopped(event.target.checked)}
-              />
-              已核验命令及其子进程停止，并在证据说明中记录依据。停止不代表副作用已撤销。
-            </label>
-          )}
-          <label>
-            核验结论
-            <select
-              disabled={busy || !!disabledReason}
-              value={outcome}
-              onChange={(e) => setOutcome(e.target.value)}
-            >
-              <option value="confirmed">确认已应用</option>
-              <option value="not_applied">确认未应用 / 失败</option>
-            </select>
-          </label>
-          <label>
-            证据说明
-            <textarea
-              required
-              minLength={operation.name === 'job_execution' ? 5 : 1}
-              maxLength={operation.name === 'job_execution' ? 2000 : undefined}
-              disabled={busy || !!disabledReason}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-            />
-          </label>
-          <label>
-            工具结果 JSON（可选）
-            <textarea
-              disabled={busy || !!disabledReason}
-              className="code-input"
-              placeholder="留空时使用证据说明作为核验结果"
-              value={result}
-              onChange={(e) => setResult(e.target.value)}
-            />
-          </label>
-          {parseError && <p role="alert">{parseError}</p>}
-        </div>
-        <ActionBar className="modal-footer">
-          <button type="button" className="secondary" disabled={busy} onClick={close}>
-            返回
-          </button>
-          <button className="primary" disabled={busy || !!disabledReason}>
-            提交决定
-          </button>
-        </ActionBar>
-      </form>
-    </Modal>
   );
 }
 /**

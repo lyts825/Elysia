@@ -25,7 +25,13 @@ import type { CacheEntry } from './WorkbenchCache';
 import './sessions.css';
 import { surfacePopupHost, useSurfaceClient, useSurfaceRoot } from './SurfaceClientContext';
 import { captureHistoryAnchor, historyViewportVisible, restoreHistoryAnchor } from './HistoryScroll';
-import { ProjectArchiveDeleteNotice, type ProjectArchiveDeleteConsent } from './ProjectDeliveryArchive';
+import type { ProjectArchiveDeleteConsent } from './ProjectDeliveryArchive';
+import { deferredPanel } from './DeferredPanel';
+
+const ProjectArchiveDeleteNotice = deferredPanel(
+  () => import('./ProjectDeliveryArchive').then((module) => module.ProjectArchiveDeleteNotice),
+  '项目保存包删除核对',
+);
 
 type Target = { kind: 'project'; item: Project } | { kind: 'run'; item: RunListItem };
 /**
