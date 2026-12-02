@@ -47,8 +47,12 @@ export function useDrawerFocus(ref: RefObject<HTMLElement | null>, open: boolean
      * EN: Handles keys only for the top drawer while menus own their navigation. Escape closes it and Tab cycles among visible usable controls to keep focus out of the background.
      */
     const keydown = (event: KeyboardEvent) => {
-      const dialogs = (surfaceRoot?.current || document).querySelectorAll('[role="dialog"]');
-      if (event.defaultPrevented || dialogs[dialogs.length - 1] !== drawer) return;
+      if (event.defaultPrevented || drawer.closest('[inert]')) return;
+      const dialogs = (surfaceRoot?.current || document).querySelectorAll<HTMLElement>('[role="dialog"]');
+      const top = Array.from(dialogs).findLast(
+        (node) => !node.closest('[inert]') && node.getClientRects().length,
+      );
+      if (top !== drawer) return;
       /**
        * portal 会话菜单自行处理键盘导航。
        * EN: A portalled session menu owns its keyboard navigation.

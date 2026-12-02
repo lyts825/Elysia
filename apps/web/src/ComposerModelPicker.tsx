@@ -3,7 +3,7 @@
  * 在入口根节点中挂载原生popover，维护展开、定位和焦点；模型目录、有效性与选值由ModelPicker和父组件共同管理。
  * EN: Selects a model from the message composer. Mounts a native popover under the surface root and owns opening, placement, and focus; ModelPicker and the parent manage catalog validity and selected values.
  */
-import { useSurfaceRoot } from './SurfaceClientContext';
+import { surfacePopupHost, useSurfaceRoot } from './SurfaceClientContext';
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from './Icon';
@@ -204,7 +204,7 @@ export function ComposerModelPicker({
             </button>
           </div>
         </div>,
-        surfaceRoot?.current || document.body,
+        surfacePopupHost(surfaceRoot),
       )}
     </>
   );

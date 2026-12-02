@@ -5,7 +5,7 @@
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useSurfaceClient, useSurfaceRoot } from './SurfaceClientContext';
+import { surfacePopupHost, useSurfaceClient, useSurfaceRoot } from './SurfaceClientContext';
 import { BrandIcon } from './Brand';
 import { Icon } from './Icon';
 import './surface.css';
@@ -183,7 +183,7 @@ export function SurfaceSwitcher({
               </button>
             ))}
           </div>,
-          surfaceRoot?.current || document.body,
+          surfacePopupHost(surfaceRoot),
         )}
     </>
   );

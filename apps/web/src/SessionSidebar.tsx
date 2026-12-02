@@ -23,7 +23,7 @@ import { Icon } from './Icon';
 import { Modal } from './Modal';
 import type { CacheEntry } from './WorkbenchCache';
 import './sessions.css';
-import { useSurfaceClient, useSurfaceRoot } from './SurfaceClientContext';
+import { surfacePopupHost, useSurfaceClient, useSurfaceRoot } from './SurfaceClientContext';
 import { captureHistoryAnchor, historyViewportVisible, restoreHistoryAnchor } from './HistoryScroll';
 import { ProjectArchiveDeleteNotice, type ProjectArchiveDeleteConsent } from './ProjectDeliveryArchive';
 
@@ -992,7 +992,7 @@ export function SessionSidebar({
               </button>
             ))}
           </div>,
-          surfaceRoot?.current || document.body,
+          surfacePopupHost(surfaceRoot),
         )}
       {dialog &&
         createPortal(

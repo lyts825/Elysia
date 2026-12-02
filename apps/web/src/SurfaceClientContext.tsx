@@ -22,3 +22,12 @@ export const useSurfaceClient = () => useContext(SurfaceClientContext);
  * EN: Get surface DOM root; scope portals/focus/dialog queries to it first.
  */
 export const useSurfaceRoot = () => useContext(SurfaceRootContext);
+
+/** Floating workspace menus share the background's modal isolation. */
+export function surfacePopupHost(root: RefObject<HTMLDivElement | null> | null) {
+  return (
+    root?.current?.querySelector<HTMLElement>(':scope > [data-surface-popups]') ??
+    root?.current ??
+    document.body
+  );
+}

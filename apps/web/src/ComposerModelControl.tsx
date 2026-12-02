@@ -7,7 +7,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { createPortal } from 'react-dom';
 import type { ContextProjection, ProviderConfig } from '../../../packages/contracts/src/index';
 import { Icon } from './Icon';
-import { useSurfaceRoot } from './SurfaceClientContext';
+import { surfacePopupHost, useSurfaceRoot } from './SurfaceClientContext';
 import './composer-model-control.css';
 
 /**
@@ -358,7 +358,7 @@ export function ComposerModelControl({
               )}
             </div>
           </div>,
-          surfaceRoot?.current || document.body,
+          surfacePopupHost(surfaceRoot),
         )}
     </div>
   );

@@ -83,6 +83,14 @@
   --shadow-panel: 0 24px 72px rgb(48 25 39 / 18%), 0 4px 12px rgb(48 25 39 / 6%);
   --menu-shadow: var(--shadow-popover);
   --composer-shadow: 0 4px 20px rgb(48 25 39 / 5%), var(--shadow-sm);
+  --z-sticky: 1;
+  --z-popover: 20;
+  --z-drawer-scrim: 30;
+  --z-drawer: 40;
+  --z-navigation-scrim: 50;
+  --z-navigation: 60;
+  --z-menu: 70;
+  --z-modal: 80;
   --conversation-width: 52rem;
   --motion-press: 70ms;
   --motion-fast: 120ms;

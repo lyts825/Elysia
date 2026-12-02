@@ -7,6 +7,8 @@ import { ErrorBlock } from './ErrorBlock';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useSurfaceRoot } from './SurfaceClientContext';
 import { createContext, useContext, useLayoutEffect, useId, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { canFocus, ParentModal, SurfaceModals } from './SurfaceModals';
 import { Icon } from './Icon';
 import { usePresenceMotion } from './Motion';
 
@@ -14,9 +16,9 @@ export const ModalErrorContext = createContext('');
 
 /**
  * 通用模态容器：在当前入口内隔离背景交互，顶层弹窗拥有 Tab 环和 Esc 行为。
- * busy 阻止背景点击和 Esc 关闭；退出动画期间立即取消交互，销毁后恢复原 inert 和焦点。
+ * busy 阻止背景点击和 Esc 关闭；退出动画开始时将交互与焦点交给新的栈顶。
  * 最新 close/busy 保存在 ref 中，使长期键盘监听不捕获过期回调。
- * EN: Isolate background interaction per surface. Only the top modal traps Tab/Escape; busy blocks backdrop/Escape closure. Disable interaction at exit start, then restore prior inert/focus state on removal. Refs keep keyboard handlers on the latest close/busy values.
+ * EN: Portal outside the inert workspace and hand focus to the new top layer at exit start.
  */
 export function Modal({
   title,
@@ -43,6 +45,12 @@ export function Modal({
   const closeRef = useRef(close);
   const busyRef = useRef(busy);
   const titleId = useId();
+  const stack = useContext(SurfaceModals);
+  const parent = useContext(ParentModal);
+  const register = stack?.register;
+  const layer = stack?.layers.findIndex((item) => item.id === titleId) ?? 0;
+  const top = present && (!stack || stack.layers.at(-1)?.id === titleId);
+  const lastFocus = useRef<HTMLElement | null>(null);
   const descriptionId = useId();
   const error = useContext(ModalErrorContext);
   const errorRef = useRef<HTMLDivElement>(null);
@@ -52,32 +60,25 @@ export function Modal({
   closeRef.current = close;
   busyRef.current = busy;
   useLayoutEffect(() => {
-    if (!present) return;
-    /**
-     * 弹窗展示时使主内容和侧栏不可交互，关闭时恢复它们原本的 inert 状态。
-     * EN: Make main content and sidebar inert while displayed, restoring their original inert values on close.
-     */
-    const previous = document.activeElement as HTMLElement | null;
-    const returnPanels = new Set<string>();
-    for (let node = previous?.parentElement; node; node = node.parentElement) {
-      if (node.id) returnPanels.add(node.id);
-    }
+    if (present) return register?.(titleId, parent);
+  }, [present, register, titleId, parent]);
+  useLayoutEffect(() => {
+    if (!top) return;
     const dialog = ref.current!;
-    const shell = (surfaceRoot?.current || document).querySelector<HTMLElement>('.main');
-    const sidebar = (surfaceRoot?.current || document).querySelector<HTMLElement>('.sidebar');
-    const targets = [shell, sidebar].filter((node): node is HTMLElement => !!node);
-    const inert = targets.map((node) => node.inert);
-    targets.forEach((node) => {
-      node.inert = true;
-    });
-    dialog.focus();
+    const scope = surfaceRoot?.current ?? document;
+    for (const popup of scope.querySelectorAll<HTMLElement>(':popover-open')) {
+      if (!dialog.contains(popup)) popup.hidePopover();
+    }
+    if (!dialog.contains(document.activeElement)) {
+      const target = canFocus(lastFocus.current) ? lastFocus.current : dialog;
+      target.focus({ preventScroll: true });
+    }
     /**
      * 只让当前入口最上层弹窗响应键盘：非输入法组合状态下处理Escape，并将Tab焦点循环限制在可操作控件内。
      * EN: Lets only the top dialog in the current surface handle keys: Escape closes outside IME composition, and Tab cycles through usable controls inside the dialog.
      */
     const keydown = (event: KeyboardEvent) => {
-      const dialogs = (surfaceRoot?.current || document).querySelectorAll('[role="dialog"]');
-      if (dialogs[dialogs.length - 1] !== dialog) return;
+      if (event.defaultPrevented || dialog.closest('[inert], [hidden]')) return;
       if (event.key === 'Escape' && !event.isComposing) {
         event.preventDefault();
         if (!busyRef.current) closeRef.current();
@@ -115,50 +116,27 @@ export function Modal({
       }
     };
     document.addEventListener('keydown', keydown);
-    return () => {
-      document.removeEventListener('keydown', keydown);
-      targets.forEach((node, i) => {
-        node.inert = inert[i];
-      });
-      const visible = (node: HTMLElement) =>
-        node.isConnected &&
-        !node.closest('[inert]') &&
-        !node.matches(':disabled') &&
-        !!node.getClientRects().length &&
-        getComputedStyle(node).visibility === 'visible';
-      if (previous && visible(previous)) {
-        previous.focus({ preventScroll: true });
-      } else if (returnPanels.size) {
-        // 原面板随窗口收起时，返回它的可见开关。EN: A collapsed pane returns focus to its visible opener.
-        const opener = Array.from(
-          (surfaceRoot?.current || document).querySelectorAll<HTMLButtonElement>('button[aria-controls]'),
-        ).find(
-          (button) =>
-            visible(button) &&
-            button
-              .getAttribute('aria-controls')
-              ?.split(/\s+/)
-              .some((id) => returnPanels.has(id)),
-        );
-        opener?.focus({ preventScroll: true });
-      }
-    };
-  }, [present]);
-  return (
+    return () => document.removeEventListener('keydown', keydown);
+  }, [top, surfaceRoot]);
+  const content = (
     <div
       ref={overlay}
       className="overlay"
       data-leaving={!present || undefined}
-      inert={!present}
+      inert={!top}
+      style={layer ? { zIndex: `calc(var(--z-modal) + ${layer})` } : undefined}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !busy) close();
+        if (top && event.target === event.currentTarget && !busy) close();
       }}
     >
       <section
         ref={ref}
         className={`modal ${wide ? 'wide' : ''} ${className}`}
-        role={present ? 'dialog' : undefined}
-        aria-modal={present ? 'true' : undefined}
+        role={top ? 'dialog' : undefined}
+        aria-modal={top || undefined}
+        onFocusCapture={(event) => {
+          if (event.currentTarget.contains(event.target)) lastFocus.current = event.target;
+        }}
         aria-labelledby={titleId}
         aria-describedby={subtitle ? descriptionId : undefined}
         tabIndex={-1}
@@ -190,7 +168,7 @@ export function Modal({
             <Icon name="close" />
           </button>
         </header>
-        {children}
+        <ParentModal.Provider value={titleId}>{children}</ParentModal.Provider>
         {error && (
           <div ref={errorRef} className="modal-action-error">
             <ErrorBlock title="操作失败" detail={error} announcement="alert" />
@@ -199,4 +177,5 @@ export function Modal({
       </section>
     </div>
   );
+  return surfaceRoot?.current ? createPortal(content, surfaceRoot.current) : content;
 }

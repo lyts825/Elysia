@@ -26,6 +26,7 @@ import {
   type SurfaceClient,
 } from './api';
 import { SurfaceClientContext, SurfaceRootContext, useSurfaceClient } from './SurfaceClientContext';
+import { SurfaceModals, useSurfaceModals } from './SurfaceModals';
 import { SurfaceSwitcher } from './SurfaceSwitcher';
 import { deferredPanel } from './DeferredPanel';
 import {
@@ -341,6 +342,7 @@ function App({
    * EN: The client is permanently bound to native or terminal; later reads/writes keep that scope.
    */
   const terminalSurface = localSurface === 'terminal';
+  const modalOpen = !!React.useContext(SurfaceModals)?.layers.length;
   const [ready, setReady] = useState(false),
     [error, setError] = useState(''),
     [readIssues, setReadIssues] = useState<Partial<Record<ReadSource, ReadIssue>>>({}),
@@ -779,13 +781,16 @@ function App({
   const [navigationOpen, setNavigationOpen] = useState(false);
   const [detailsCollapsed, setDetailsCollapsed] = useState(false);
   const [detailsDrawerOpen, setDetailsDrawerOpen] = useState(false);
+  const closeDrawers = useCallback(() => {
+    setNavigationOpen(false);
+    setDetailsDrawerOpen(false);
+  }, []);
   /**
    * 打开弹窗时收起两个抽屉；不同设置意图递增 epoch，避免退出动画中的旧表单被复用。
    * EN: Opening settings closes both drawers; each intent advances epoch so exiting retained forms cannot be reused.
    */
   const setModal = (value: string, target?: typeof settingsTarget) => {
-    setNavigationOpen(false);
-    setDetailsDrawerOpen(false);
+    closeDrawers();
     const settings = ['settings', 'run-settings', 'handoff-settings', 'project-item-run-settings'].includes(
       value,
     );
@@ -834,7 +839,10 @@ function App({
       new ProjectPlanNavigationGuard(
         () => ({ ...navigation.current, epoch: navigationEpoch.current }),
         () => workbenchNavigation.current,
-        setPendingProjectLeave,
+        (pending) => {
+          if (pending) closeDrawers();
+          setPendingProjectLeave(pending);
+        },
       ),
   );
   /**
@@ -842,6 +850,7 @@ function App({
    * EN: Cancel pending project-leave confirmation and open draft persistence so unsaved content can be handled first.
    */
   const openPersistence = () => {
+    closeDrawers();
     projectLeaveGuard.cancel();
     setCachePanelOpen(true);
   };
@@ -2830,7 +2839,7 @@ function App({
         role={navigationDrawerOpen ? 'dialog' : undefined}
         aria-modal={navigationDrawerOpen || undefined}
         aria-label="项目与会话导航"
-        inert={(narrowLayout && !navigationOpen) || detailsOverlayOpen}
+        inert={modalOpen || (narrowLayout && !navigationOpen) || detailsOverlayOpen}
         tabIndex={navigationDrawerOpen ? -1 : undefined}
       >
         <div className="brand surface-brand">
@@ -2993,7 +3002,7 @@ function App({
           </div>
         </div>
       </aside>
-      <main className="main" ref={mainMotion.ref} inert={navigationDrawerOpen}>
+      <main className="main" ref={mainMotion.ref} inert={modalOpen || navigationDrawerOpen}>
         <header className="topbar" inert={detailsOverlayOpen}>
           <div className="breadcrumb">
             <button
@@ -6068,6 +6077,7 @@ function SurfaceEntry({
   notificationTarget?: { taskId: string; sequence: number };
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const { stack, rememberFocus } = useSurfaceModals(root, active);
   return (
     <div
       ref={root}
@@ -6075,19 +6085,23 @@ function SurfaceEntry({
       data-surface-active={active}
       hidden={!active}
       inert={!active}
+      onFocusCapture={(event) => rememberFocus(event.target)}
     >
       <SurfaceClientContext.Provider value={client}>
         <SurfaceRootContext.Provider value={root}>
-          <Activity name={client.surface} mode={active ? 'visible' : 'hidden'}>
-            <App
-              changeSurface={changeSurface}
-              registerCache={registerCache}
-              registerSession={registerSession}
-              notificationTarget={notificationTarget}
-            />
-          </Activity>
+          <SurfaceModals.Provider value={stack}>
+            <Activity name={client.surface} mode={active ? 'visible' : 'hidden'}>
+              <App
+                changeSurface={changeSurface}
+                registerCache={registerCache}
+                registerSession={registerSession}
+                notificationTarget={notificationTarget}
+              />
+            </Activity>
+          </SurfaceModals.Provider>
         </SurfaceRootContext.Provider>
       </SurfaceClientContext.Provider>
+      <div data-surface-popups="" inert={!!stack.layers.length} />
     </div>
   );
 }

@@ -94,7 +94,7 @@
  */
 .composer-context-popover {
   position: fixed;
-  z-index: 45;
+  z-index: var(--z-popover);
   width: min(350px, calc(100vw - 16px));
   padding: var(--space-4);
   overflow: auto;
