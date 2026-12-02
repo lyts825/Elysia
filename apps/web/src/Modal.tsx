@@ -58,6 +58,10 @@ export function Modal({
      * EN: Make main content and sidebar inert while displayed, restoring their original inert values on close.
      */
     const previous = document.activeElement as HTMLElement | null;
+    const returnPanels = new Set<string>();
+    for (let node = previous?.parentElement; node; node = node.parentElement) {
+      if (node.id) returnPanels.add(node.id);
+    }
     const dialog = ref.current!;
     const shell = (surfaceRoot?.current || document).querySelector<HTMLElement>('.main');
     const sidebar = (surfaceRoot?.current || document).querySelector<HTMLElement>('.sidebar');
@@ -116,7 +120,28 @@ export function Modal({
       targets.forEach((node, i) => {
         node.inert = inert[i];
       });
-      if (previous?.isConnected && !previous.closest('[inert]')) previous.focus({ preventScroll: true });
+      const visible = (node: HTMLElement) =>
+        node.isConnected &&
+        !node.closest('[inert]') &&
+        !node.matches(':disabled') &&
+        !!node.getClientRects().length &&
+        getComputedStyle(node).visibility === 'visible';
+      if (previous && visible(previous)) {
+        previous.focus({ preventScroll: true });
+      } else if (returnPanels.size) {
+        // 原面板随窗口收起时，返回它的可见开关。EN: A collapsed pane returns focus to its visible opener.
+        const opener = Array.from(
+          (surfaceRoot?.current || document).querySelectorAll<HTMLButtonElement>('button[aria-controls]'),
+        ).find(
+          (button) =>
+            visible(button) &&
+            button
+              .getAttribute('aria-controls')
+              ?.split(/\s+/)
+              .some((id) => returnPanels.has(id)),
+        );
+        opener?.focus({ preventScroll: true });
+      }
     };
   }, [present]);
   return (

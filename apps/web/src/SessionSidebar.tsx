@@ -257,11 +257,17 @@ export function SessionSidebar({
     event.preventDefault();
     event.stopPropagation();
     if (busy) return;
-    const rect = event.currentTarget.getBoundingClientRect();
+    const row = event.currentTarget;
+    const clickedButton = event.target instanceof Element ? event.target.closest('button') : null;
+    const trigger =
+      clickedButton && row.contains(clickedButton)
+        ? clickedButton
+        : (row.querySelector<HTMLElement>('.history-item, .project-item') ?? row);
+    const rect = row.getBoundingClientRect();
     setClipboardError('');
     setMenu({
       target,
-      trigger: event.currentTarget,
+      trigger,
       x: event.type === 'contextmenu' ? event.clientX : rect.right,
       y: event.type === 'contextmenu' ? event.clientY : rect.bottom,
     });
@@ -738,6 +744,26 @@ export function SessionSidebar({
             touchY.current = next;
           }}
           onKeyDown={(event) => {
+            const rowSelector = 'button.history-item, button.project-item';
+            const direction = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+            if (
+              direction &&
+              !event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.shiftKey &&
+              event.target instanceof HTMLButtonElement &&
+              event.target.matches(rowSelector)
+            ) {
+              const visible = Array.from(
+                event.currentTarget.querySelectorAll<HTMLButtonElement>(rowSelector),
+              ).filter((row) => !row.disabled && row.getClientRects().length);
+              const next = visible[visible.indexOf(event.target) + direction];
+              if (next) {
+                event.preventDefault();
+                next.focus();
+              }
+            }
             if (!['ArrowDown', 'PageDown', 'End', ' '].includes(event.key)) return;
             treeIntentUntil.current = performance.now() + 1000;
             requestOlderList();
