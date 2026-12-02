@@ -399,7 +399,6 @@
 }
 .session-pagination button:disabled {
   color: var(--muted);
-  opacity: 0.6;
 }
 .session-error {
   display: block;

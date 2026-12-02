@@ -190,11 +190,6 @@
   margin: 0;
   min-width: 0;
 }
-.provider-fields:disabled input,
-.provider-fields:disabled select,
-.provider-fields:disabled textarea {
-  opacity: 0.75;
-}
 .deepseek-guide {
   margin-bottom: var(--space-5);
 }

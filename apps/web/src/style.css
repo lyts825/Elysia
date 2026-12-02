@@ -39,7 +39,9 @@ button {
 }
 button:disabled {
   cursor: not-allowed;
-  opacity: 0.6;
+  color: var(--muted);
+  background-color: var(--surface-soft);
+  border-color: var(--border);
 }
 /*
  * 键盘焦点使用清晰轮廓，方便定位当前可操作或可阅读区域。
@@ -1493,7 +1495,7 @@ a {
 }
 .send-button {
   border: 0;
-  color: var(--surface);
+  color: var(--on-accent);
   background: var(--accent);
   padding: 7px;
   border-radius: 50%;
@@ -2508,12 +2510,12 @@ a {
   gap: var(--space-2);
 }
 .chatgpt-signin {
-  border: 1px solid var(--terminal-bg);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-control);
   padding: 11px 18px;
   font: inherit;
   background: var(--terminal-bg);
-  color: var(--on-accent);
+  color: var(--terminal-text);
   cursor: pointer;
 }
 .subscription-welcome {
@@ -2706,6 +2708,7 @@ a {
     .history-item[aria-current='page'],
     .project-item[aria-current='page'],
     .project-tabs button.active,
+    .detail-tabs button[aria-pressed='true'],
     .provider-card.selected,
     .workspace-manager-modal .management-tabs [aria-selected='true'],
     .local-agent-tabs [aria-selected='true'],

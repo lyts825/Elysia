@@ -5,18 +5,21 @@
  */
 import { observeReadingOverflow, useReadingRef } from './useOverflowFocusable';
 import { ActionBar } from './ActionBar';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Modal } from './Modal';
 import { RuntimeDiagnostics } from './RuntimeDiagnostics';
-import { StartupVisual, startupColors } from './StartupTransition';
+import { StartupVisual, startupAppearance } from './StartupTransition';
 import {
   defaultStartupPreferences,
   importStartupFile,
+  samePreferences,
+  sameStartupMedia,
   saveStartupPreferences,
   useStartupPreferences,
   validateStartupMedia,
   type StartupPreferences,
   type StartupMediaUpload,
+  type WorkbenchTheme,
 } from './StartupPreferences';
 import {
   readStartupDiagnostics,
@@ -24,6 +27,18 @@ import {
   type StartupStage,
 } from './StartupDiagnostics';
 import './startup-settings.css';
+
+const themeOptions: { value: WorkbenchTheme; label: string }[] = [
+  { value: 'system', label: '跟随系统' },
+  { value: 'light', label: '浅色' },
+  { value: 'dark', label: '深色' },
+];
+const styleOptions = [
+  ['bloom', '柔光'],
+  ['orbit', '环绕'],
+  ['minimal', '简约'],
+  ['media', '本地动画'],
+] as const;
 
 const stageLabels: Record<StartupStage, string> = {
   /**
@@ -44,54 +59,105 @@ const stageLabels: Record<StartupStage, string> = {
   'media-ready': '动画就绪',
 };
 
-function samePreferences(left: StartupPreferences, right: StartupPreferences) {
-  return (
-    left.enabled === right.enabled &&
-    left.style === right.style &&
-    left.title === right.title &&
-    left.caption === right.caption &&
-    left.accent === right.accent &&
-    left.background === right.background &&
-    left.media?.id === right.media?.id &&
-    left.media?.name === right.media?.name &&
-    left.media?.mime === right.media?.mime &&
-    left.media?.size === right.media?.size
+type FieldKey = Exclude<keyof StartupPreferences, 'version'>;
+type PreferenceEdits = { base: StartupPreferences; changes: Partial<Pick<StartupPreferences, FieldKey>> };
+const fieldGroups: { label: string; keys: FieldKey[] }[] = [
+  { label: '工作台主题', keys: ['theme'] },
+  { label: '启动时显示动画', keys: ['enabled'] },
+  { label: '动画样式与文件', keys: ['style', 'media'] },
+  { label: '标题', keys: ['title'] },
+  { label: '短句', keys: ['caption'] },
+  { label: '点缀色', keys: ['accent'] },
+  { label: '背景色', keys: ['background'] },
+];
+
+function sameFields(keys: FieldKey[], left: StartupPreferences, right: StartupPreferences) {
+  return keys.every((key) =>
+    key === 'media' ? sameStartupMedia(left.media, right.media) : left[key] === right[key],
   );
+}
+function describeField(key: FieldKey, preferences: StartupPreferences) {
+  if (key === 'theme') return themeOptions.find(({ value }) => value === preferences.theme)?.label;
+  if (key === 'enabled') return preferences.enabled ? '开启' : '关闭';
+  if (key === 'style' || key === 'media') {
+    const style = styleOptions.find(([value]) => value === preferences.style)?.[1];
+    const file = preferences.media;
+    return file
+      ? `${style} · ${file.name}（${file.mime}，${file.size} 字节） · SHA-256 ${file.id}`
+      : `${style} · 无本地文件`;
+  }
+  return preferences[key] || '空';
 }
 
 /**
  * 本次编辑使用独立草稿和待上传媒体，预览不立即写入偏好。
- * 共享配置更新只在当前草稿未编辑时跟随；导入先完成实际解码，保存成功才清除 dirty 和上传对象。
- * EN: Edit independent draft/upload and do not persist preview immediately. Follow shared updates only while draft is clean. Import requires actual decoding; clear dirty/upload only after successful save.
+ * 未修改的字段跟随共享配置；同组字段两边都已修改时保留两个值供核对。媒体解码通过后才加入草稿。
+ * EN: Follow shared values for untouched fields and retain both values for overlapping edits. Decode media before adding it to the draft.
  */
 export function StartupSettings({ close }: { close: () => void }) {
   const { config, loaded, error: readError } = useStartupPreferences();
   const fieldsId = useId();
-  const [edited, setEdited] = useState<StartupPreferences>();
-  const draft = edited ?? config;
+  const [edited, setEdited] = useState<PreferenceEdits>();
+  const draft = edited ? { ...config, ...edited.changes } : config;
+  const conflicts = edited
+    ? fieldGroups.filter(
+        ({ keys }) =>
+          keys.some((key) => Object.hasOwn(edited.changes, key)) &&
+          !sameFields(keys, config, edited.base) &&
+          !sameFields(keys, config, draft),
+      )
+    : [];
+  const previewTheme = draft.theme !== config.theme ? draft.theme : undefined;
   const [confirmClose, setConfirmClose] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [upload, setUpload] = useState<StartupMediaUpload>();
-  const dirty = !!edited || !!upload;
+  const dirty = !!upload || (!!edited && (!!readError || !samePreferences(draft, config)));
   const [diagnostics, setDiagnostics] = useState<StartupDiagnosticSnapshot>();
   const [diagnosticError, setDiagnosticError] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const closePrompt = useRef<HTMLDivElement>(null);
+  const conflictNotice = useRef<HTMLDivElement>(null);
   const resumeEditing = useRef<HTMLElement | null>(null);
   const errorText = useRef<HTMLParagraphElement>(null);
   const errorReader = useReadingRef(errorText);
   const locateActionError = useRef(false);
   const mounted = useRef(true);
-  useEffect(() => {
+  const pendingFormUpdates = useRef<(() => void)[]>([]);
+  useLayoutEffect(() => {
+    setEdited((previous) => {
+      if (!previous) return previous;
+      const desired = { ...config, ...previous.changes };
+      const settled = fieldGroups.filter(
+        ({ keys }) =>
+          keys.some((key) => Object.hasOwn(previous.changes, key)) &&
+          !sameFields(keys, previous.base, config) &&
+          sameFields(keys, desired, config),
+      );
+      if (!settled.length) return previous;
+      const changes = { ...previous.changes };
+      for (const { keys } of settled) for (const key of keys) delete changes[key];
+      return Object.keys(changes).length ? { ...previous, changes } : undefined;
+    });
+  }, [config]);
+  useLayoutEffect(() => {
     mounted.current = true;
+    pendingFormUpdates.current.splice(0).forEach((update) => update());
     return () => {
       mounted.current = false;
     };
   }, []);
+  useLayoutEffect(() => {
+    if (!previewTheme) return;
+    const root = document.documentElement;
+    root.dataset.previewTheme = previewTheme;
+    return () => {
+      delete root.dataset.previewTheme;
+    };
+  }, [previewTheme]);
   useLayoutEffect(() => {
     if (confirmClose) {
       closePrompt.current?.focus();
@@ -118,13 +184,44 @@ export function StartupSettings({ close }: { close: () => void }) {
    * 改回已读值后结束编辑，仍有待上传媒体时保留关闭确认。
    * EN: Reverting to the loaded values ends the edit. A pending media upload still needs confirmation.
    */
-  function change(value: Partial<StartupPreferences>) {
+  function change(value: PreferenceEdits['changes']) {
     setSaved(false);
     setError('');
     setEdited((previous) => {
-      const next = { ...(previous ?? config), ...value };
-      return samePreferences(next, config) ? undefined : next;
+      const current = { ...config, ...previous?.changes };
+      const next = { ...current, ...value };
+      const base = { ...(previous?.base ?? config) };
+      const changes = { ...previous?.changes };
+      for (const { keys } of fieldGroups) {
+        if (!keys.some((key) => Object.hasOwn(value, key))) continue;
+        const wasClean = sameFields(keys, current, config);
+        const reverted = sameFields(keys, next, config);
+        for (const key of keys) {
+          if (wasClean) Object.assign(base, { [key]: config[key] });
+          if (reverted) delete changes[key];
+          else Object.assign(changes, { [key]: next[key] });
+        }
+      }
+      return Object.keys(changes).length ? { base, changes } : undefined;
     });
+  }
+  function resolveConflicts(takeSaved: boolean) {
+    if (!edited) return;
+    const changes = { ...edited.changes };
+    if (takeSaved) {
+      for (const { keys } of conflicts) {
+        for (const key of keys) delete changes[key];
+        if (keys.includes('media')) setUpload(undefined);
+      }
+    }
+    setEdited(Object.keys(changes).length ? { base: config, changes } : undefined);
+    setError('');
+    body.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
+  }
+  // Activity keeps the draft while its effects are disconnected. Apply a completed operation on return.
+  function updateForm(update: () => void) {
+    if (mounted.current) update();
+    else pendingFormUpdates.current.push(update);
   }
   /**
    * 浏览器 File 或桌面选择器统一校验为媒体上传对象；卸载后不回写表单。
@@ -137,18 +234,18 @@ export function StartupSettings({ close }: { close: () => void }) {
       const imported = file ? await importStartupFile(file) : await window.elysia?.importStartupMedia?.();
       if (imported) {
         await validateStartupMedia(imported.media, imported);
-        if (mounted.current) {
+        updateForm(() => {
           setUpload(imported);
           change({ media: imported.media, style: 'media', enabled: true });
-        }
+        });
       }
     } catch (cause) {
-      if (mounted.current) {
+      updateForm(() => {
         locateActionError.current = true;
         setError(cause instanceof Error ? cause.message || '导入失败' : '导入失败');
-      }
+      });
     } finally {
-      if (mounted.current) setBusy(false);
+      updateForm(() => setBusy(false));
     }
   }
   /**
@@ -159,19 +256,19 @@ export function StartupSettings({ close }: { close: () => void }) {
     setBusy(true);
     setError('');
     try {
-      await saveStartupPreferences(draft, upload);
-      if (mounted.current) {
+      await saveStartupPreferences(draft, upload, config);
+      updateForm(() => {
         setEdited(undefined);
         setSaved(true);
         setUpload(undefined);
-      }
+      });
     } catch (cause) {
-      if (mounted.current) {
+      updateForm(() => {
         locateActionError.current = true;
         setError(cause instanceof Error ? cause.message || '保存失败' : '保存失败');
-      }
+      });
     } finally {
-      if (mounted.current) setBusy(false);
+      updateForm(() => setBusy(false));
     }
   }
   return (
@@ -184,7 +281,7 @@ export function StartupSettings({ close }: { close: () => void }) {
     >
       {confirmClose && (
         <div className="dialog-notice" role="alert" ref={closePrompt} tabIndex={-1}>
-          <span>启动设置尚未保存。可继续编辑，也可舍弃并关闭。</span>
+          <span>外观与启动设置尚未保存。可继续编辑，也可舍弃并关闭。</span>
           <button className="secondary" onClick={() => setConfirmClose(false)}>
             继续编辑
           </button>
@@ -204,12 +301,65 @@ export function StartupSettings({ close }: { close: () => void }) {
             {error || readError}
           </p>
         )}
-        <div className="startup-settings-preview" style={startupColors(draft)}>
+        {!!conflicts.length && (
+          <div className="startup-preferences-conflict" role="alert" ref={conflictNotice} tabIndex={-1}>
+            <p>另一入口已更新以下设置。请核对要保留的值。</p>
+            <div
+              className="startup-preferences-reading"
+              ref={observeReadingOverflow}
+              role="region"
+              aria-label="设置冲突对照"
+            >
+              {conflicts.map(({ label, keys }) => (
+                <dl key={keys[0]}>
+                  <dt>{label}</dt>
+                  <dd>已保存 · {describeField(keys[0], config)}</dd>
+                  <dd>我的修改 · {describeField(keys[0], draft)}</dd>
+                </dl>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={() => resolveConflicts(false)}
+            >
+              保留我的修改
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={() => resolveConflicts(true)}
+            >
+              采用已保存值
+            </button>
+          </div>
+        )}
+        <fieldset className="startup-theme-picker" disabled={busy || !loaded}>
+          <legend>工作台主题</legend>
+          <div className="startup-theme-options">
+            {themeOptions.map(({ value, label }) => (
+              <label className="startup-theme-option" key={value}>
+                <input
+                  type="radio"
+                  name={`${fieldsId}-theme`}
+                  value={value}
+                  checked={draft.theme === value}
+                  onChange={() => change({ theme: value })}
+                />
+                <span>{label}</span>
+                <span className="startup-theme-sample" aria-hidden="true" data-preview-theme={value} />
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <div className="startup-settings-preview" {...startupAppearance(draft)}>
           <StartupVisual config={draft} upload={upload} onError={setError} />
           <strong>{draft.title || 'Elysia'}</strong>
           <p>{draft.caption}</p>
         </div>
-        <p className="startup-settings-hint">上方为当前草稿预览；保存后供下次启动使用。</p>
+        <p className="startup-settings-hint">启动画面预览。保存后将在下次启动时使用。</p>
         <section className="startup-preferences-group" aria-label="启动行为设置">
           <h3>启动行为</h3>
           <label className="startup-settings-toggle">
@@ -222,14 +372,7 @@ export function StartupSettings({ close }: { close: () => void }) {
             <span>启动时显示动画</span>
           </label>
           <div className="startup-styles" role="group" aria-label="动画样式">
-            {(
-              [
-                ['bloom', '柔光'],
-                ['orbit', '环绕'],
-                ['minimal', '简约'],
-                ['media', '本地动画'],
-              ] as const
-            ).map(([style, label]) => (
+            {styleOptions.map(([style, label]) => (
               <button
                 key={style}
                 className={'secondary' + (draft.style === style ? ' selected' : '')}
@@ -450,9 +593,10 @@ export function StartupSettings({ close }: { close: () => void }) {
           className="secondary"
           disabled={busy}
           onClick={() => {
+            const { version: _version, ...defaults } = defaultStartupPreferences;
             setEdited(
               readError || !samePreferences(defaultStartupPreferences, config)
-                ? defaultStartupPreferences
+                ? { base: config, changes: { ...defaults, media: undefined } }
                 : undefined,
             );
             setSaved(false);
@@ -466,21 +610,28 @@ export function StartupSettings({ close }: { close: () => void }) {
           {busy
             ? '正在处理本机外观设置…'
             : saved
-              ? '已保存，将在下次启动时应用'
-              : !loaded
-                ? '正在读取偏好…'
-                : readError
-                  ? dirty
-                    ? '保存将用当前设置替换原启动偏好'
-                    : '原偏好已保留。修改设置或选择恢复默认后可保存。'
-                  : dirty
-                    ? '当前预览有未保存修改'
-                    : '显示已读偏好，修改后需保存'}
+              ? '外观与启动设置已保存'
+              : conflicts.length
+                ? '有设置与另一入口的修改冲突'
+                : !loaded
+                  ? '正在读取偏好…'
+                  : readError
+                    ? dirty
+                      ? '保存将用当前设置替换原外观与启动偏好'
+                      : '原偏好已保留。修改设置或选择恢复默认后可保存。'
+                    : dirty
+                      ? '当前预览有未保存修改'
+                      : '显示已读偏好，修改后需保存'}
         </span>
+        {!!conflicts.length && (
+          <button type="button" className="secondary" onClick={() => conflictNotice.current?.focus()}>
+            核对冲突
+          </button>
+        )}
         <button
           className="primary"
           aria-describedby={`${fieldsId}-save-status`}
-          disabled={busy || !loaded || !draft.title.trim() || (!!readError && !dirty)}
+          disabled={busy || !loaded || !!conflicts.length || !draft.title.trim() || (!!readError && !dirty)}
           onClick={() => void save()}
         >
           {busy ? '处理中…' : '保存'}

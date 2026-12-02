@@ -14,8 +14,10 @@ export type StartupMedia = {
   size: number;
 };
 export type StartupMediaUpload = { media: StartupMedia; dataUrl?: string; blob?: Blob };
+export type WorkbenchTheme = 'system' | 'light' | 'dark';
 export type StartupPreferences = {
   version: 2;
+  theme: WorkbenchTheme;
   enabled: boolean;
   style: 'bloom' | 'orbit' | 'minimal' | 'media';
   title: string;
@@ -26,6 +28,7 @@ export type StartupPreferences = {
 };
 export const defaultStartupPreferences: StartupPreferences = {
   version: 2,
+  theme: 'system',
   enabled: true,
   style: 'bloom',
   title: 'Elysia',
@@ -33,6 +36,26 @@ export const defaultStartupPreferences: StartupPreferences = {
   accent: '#8c4d64',
   background: '#faf8f9',
 };
+export function sameStartupMedia(left: StartupMedia | undefined, right: StartupMedia | undefined) {
+  return (
+    left?.id === right?.id &&
+    left?.name === right?.name &&
+    left?.mime === right?.mime &&
+    left?.size === right?.size
+  );
+}
+export function samePreferences(left: StartupPreferences, right: StartupPreferences) {
+  return (
+    left.theme === right.theme &&
+    left.enabled === right.enabled &&
+    left.style === right.style &&
+    left.title === right.title &&
+    left.caption === right.caption &&
+    left.accent === right.accent &&
+    left.background === right.background &&
+    sameStartupMedia(left.media, right.media)
+  );
+}
 export const startupMediaLimit = 4 * 1024 * 1024;
 const storageKey = 'elysia:startup:v2',
   legacyStorageKey = 'elysia:startup:v1';
@@ -95,8 +118,11 @@ export function normalizeStartupPreferences(value: unknown): StartupPreferences 
     !/^#[0-9a-f]{6}$/i.test(v.background)
   )
     throw new Error('启动偏好无效');
+  const theme = Object.hasOwn(v, 'theme') ? v.theme : defaultStartupPreferences.theme;
+  if (theme !== 'system' && theme !== 'light' && theme !== 'dark') throw new Error('工作台主题无效');
   const config: StartupPreferences = {
     version: 2,
+    theme,
     enabled: v.enabled,
     style: v.style as StartupPreferences['style'],
     title: v.title.trim(),
@@ -249,6 +275,8 @@ const listeners = new Set<() => void>();
  * EN: Replaces module-level preference state and notifies every subscriber so useSyncExternalStore observes a consistent snapshot.
  */
 function publish(next: PreferenceState) {
+  if (!next.error && typeof document !== 'undefined')
+    document.documentElement.dataset.theme = next.config.theme;
   state = next;
   listeners.forEach((listener) => listener());
 }
@@ -458,17 +486,24 @@ export async function validateStartupMedia(
  * 桌面分支通过受限桥发送配置及校验后的 data URL，原始文件不由页面直接写本机目录。
  * EN: Serialize normalized saves and verify enabled animation decoding first. Browser writes media before metadata, rolling back newly created media only on config failure. Publish state/clean old media after commit. Desktop sends validated config/data URL through restricted bridge, not arbitrary filesystem writes.
  */
-export function saveStartupPreferences(value: StartupPreferences, upload?: StartupMediaUpload) {
+export function saveStartupPreferences(
+  value: StartupPreferences,
+  upload?: StartupMediaUpload,
+  expected?: StartupPreferences,
+) {
   const config = normalizeStartupPreferences(value);
+  const baseline = expected && normalizeStartupPreferences(expected);
   const job = saving
     .catch(() => undefined)
     .then(async () => {
       await loadStartupPreferences();
+      const previous = state.config;
+      if (baseline && !samePreferences(previous, baseline))
+        throw new Error('其他入口刚刚保存了外观偏好。已保留本次修改，请核对后重新保存。');
       if (upload && (!config.media || config.media.id !== upload.media.id))
         throw new Error('动画文件信息已改变');
       if (config.media && (upload || (config.style === 'media' && config.enabled)))
         await validateStartupMedia(config.media, upload);
-      const previous = state.config;
       if (window.elysia?.saveStartup) {
         let nativeUpload: { media: StartupMedia; dataUrl: string } | undefined;
         if (upload) {

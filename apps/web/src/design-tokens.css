@@ -7,7 +7,7 @@
  * EN: Shared by both execution surfaces and every feature module.
  */
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   --font-sans: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
   --font-mono: 'Cascadia Code', Consolas, monospace;
   --font-xs: 0.75rem;
@@ -37,52 +37,6 @@
   --control-sm: 2rem;
   --control-md: 2.375rem;
   --control-lg: 2.75rem;
-  --text: #302a32;
-  --secondary: #514650;
-  --muted: #665b64;
-  --accent: #8c4d64;
-  --accent-strong: #713b50;
-  --accent-pale: #f6eaf0;
-  --on-accent: #ffffff;
-  --border: #e0d7dd;
-  --border-strong: #9b8995;
-  --surface: #ffffff;
-  --surface-soft: #f8f5f7;
-  --surface-hover: #f0e8ed;
-  --surface-selected: #ead9e2;
-  --canvas: #faf8f9;
-  --sidebar-background: #f2edf0;
-  --focus-ring: rgb(140 77 100 / 18%);
-  --scrollbar: #b5a7b1;
-  --scrim: rgb(36 25 33 / 36%);
-  --scrim-strong: rgb(36 25 33 / 75%);
-  --success: #2d694d;
-  --success-bg: #edf6f0;
-  --success-border: #b9d5c3;
-  --warning: #805619;
-  --warning-bg: #fcf5e8;
-  --warning-border: #dfc89d;
-  --danger: #a23e4d;
-  --danger-bg: #fbedef;
-  --danger-border: #dfb4bf;
-  --info: #3c5e89;
-  --info-bg: #edf2fa;
-  --info-border: #bdcce3;
-  --code-bg: #f3eff4;
-  --code-text: #413747;
-  --terminal-bg: #25212a;
-  --terminal-text: #f2eaf5;
-  --brand-dsh: #526cdd;
-  --brand-dsh-bg: #eef3ff;
-  --brand-claude: #a95b3b;
-  --brand-claude-bg: #fff1e8;
-  --brand-gemini: #8064d6;
-  --brand-gemini-bg: #f0edff;
-  --shadow-sm: 0 1px 3px rgb(48 25 39 / 6%);
-  --shadow-popover: 0 12px 36px rgb(48 25 39 / 12%), 0 2px 6px rgb(48 25 39 / 5%);
-  --shadow-panel: 0 24px 72px rgb(48 25 39 / 18%), 0 4px 12px rgb(48 25 39 / 6%);
-  --menu-shadow: var(--shadow-popover);
-  --composer-shadow: 0 4px 20px rgb(48 25 39 / 5%), var(--shadow-sm);
   --z-sticky: 1;
   --z-popover: 20;
   --z-drawer-scrim: 30;
@@ -100,15 +54,87 @@
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
 }
 
+:root[data-theme='light']:not([data-preview-theme]),
+[data-preview-theme='light'] {
+  color-scheme: light;
+}
+:root[data-theme='dark']:not([data-preview-theme]),
+[data-preview-theme='dark'] {
+  color-scheme: dark;
+}
+[data-preview-theme='system'] {
+  color-scheme: light dark;
+}
+
+/* 独立预览在自己的色彩方案内解析变量。 */
+:root,
+[data-preview-theme],
+.startup-screen,
+.startup-settings-preview {
+  --text: light-dark(#302a32, #f1eaee);
+  --secondary: light-dark(#514650, #d9cdd5);
+  --muted: light-dark(#665b64, #bcacb6);
+  --accent: light-dark(#8c4d64, #e5a6bd);
+  --accent-strong: light-dark(#713b50, #f5c4d6);
+  --accent-pale: light-dark(#f6eaf0, #402e38);
+  --on-accent: light-dark(#ffffff, #311c26);
+  --border: light-dark(#e0d7dd, #554a53);
+  --border-strong: light-dark(#9b8995, #95838f);
+  --surface: light-dark(#ffffff, #29252a);
+  --surface-soft: light-dark(#f8f5f7, #302b31);
+  --surface-hover: light-dark(#f0e8ed, #3a323a);
+  --surface-selected: light-dark(#ead9e2, #483741);
+  --canvas: light-dark(#faf8f9, #201d21);
+  --sidebar-background: light-dark(#f2edf0, #252126);
+  --focus-ring: light-dark(rgb(140 77 100 / 18%), rgb(229 166 189 / 28%));
+  --scrollbar: light-dark(#b5a7b1, #857680);
+  --scrim: light-dark(rgb(36 25 33 / 36%), rgb(9 6 10 / 56%));
+  --scrim-strong: light-dark(rgb(36 25 33 / 75%), rgb(9 6 10 / 83%));
+  --success: light-dark(#2d694d, #99d4ad);
+  --success-bg: light-dark(#edf6f0, #26382e);
+  --success-border: light-dark(#b9d5c3, #466953);
+  --warning: light-dark(#805619, #ecc489);
+  --warning-bg: light-dark(#fcf5e8, #3b3125);
+  --warning-border: light-dark(#dfc89d, #735c3c);
+  --danger: light-dark(#a23e4d, #f0a6b1);
+  --danger-bg: light-dark(#fbedef, #402a31);
+  --danger-border: light-dark(#dfb4bf, #79505a);
+  --info: light-dark(#3c5e89, #a8c8ed);
+  --info-bg: light-dark(#edf2fa, #293441);
+  --info-border: light-dark(#bdcce3, #4d6480);
+  --code-bg: light-dark(#f3eff4, #322b35);
+  --code-text: light-dark(#413747, #e1d1e8);
+  --terminal-bg: light-dark(#25212a, #201c24);
+  --terminal-text: light-dark(#f2eaf5, #efe7f2);
+  --brand-dsh: light-dark(#465ec7, #adbdff);
+  --brand-dsh-bg: light-dark(#eef3ff, #2c334a);
+  --brand-claude: light-dark(#a05436, #efb295);
+  --brand-claude-bg: light-dark(#fff1e8, #3e302b);
+  --brand-gemini: light-dark(#7055c0, #c6b7f6);
+  --brand-gemini-bg: light-dark(#f0edff, #352e44);
+  --shadow-sm: 0 1px 3px light-dark(rgb(48 25 39 / 6%), rgb(6 4 7 / 26%));
+  --shadow-popover:
+    0 12px 36px light-dark(rgb(48 25 39 / 12%), rgb(6 4 7 / 43%)),
+    0 2px 6px light-dark(rgb(48 25 39 / 5%), rgb(6 4 7 / 27%));
+  --shadow-panel:
+    0 24px 72px light-dark(rgb(48 25 39 / 18%), rgb(6 4 7 / 52%)),
+    0 4px 12px light-dark(rgb(48 25 39 / 6%), rgb(6 4 7 / 34%));
+  --menu-shadow: var(--shadow-popover);
+  --composer-shadow: 0 4px 20px light-dark(rgb(48 25 39 / 5%), rgb(6 4 7 / 28%)), var(--shadow-sm);
+}
+
 /*
  * 高对比度模式覆盖共享的文字、边框和焦点环颜色，供各组件继续引用。
  * EN: Overrides shared text, border, and focus-ring colors in high-contrast mode so components keep using the same tokens.
  */
 @media (prefers-contrast: more) {
-  :root {
-    --muted: #40343d;
-    --border: #8c7c87;
-    --border-strong: #6e5a68;
-    --focus-ring: rgb(113 59 80 / 28%);
+  :root,
+  [data-preview-theme],
+  .startup-screen,
+  .startup-settings-preview {
+    --muted: light-dark(#40343d, #e3d5df);
+    --border: light-dark(#8c7c87, #988b96);
+    --border-strong: light-dark(#6e5a68, #c7b8c4);
+    --focus-ring: light-dark(rgb(113 59 80 / 28%), rgb(245 196 214 / 48%));
   }
 }

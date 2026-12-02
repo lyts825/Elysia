@@ -36,27 +36,29 @@ function useReducedMotion() {
   return reduced;
 }
 
-/**
- * 将六位背景色转为线性亮度后选择黑/白前景，生成独立于全局主题的启动页颜色变量。
- * EN: Convert six-digit background color to linear luminance, choose black/white foreground, and emit theme-independent startup CSS variables.
- */
-export function startupColors(config: StartupPreferences): CSSProperties {
-  /**
-   * 根据背景亮度选择适合的前景颜色，并以 CSS 变量传给启动视觉。
-   * EN: Choose foreground by background brightness and pass CSS variables to visuals.
-   */
-  const rgb = [1, 3, 5].map((offset) => parseInt(config.background.slice(offset, offset + 2), 16) / 255);
+/** 根据六位 sRGB 底色的相对亮度区分浅色和深色。 */
+function startupScheme(background: string) {
+  const rgb = [1, 3, 5].map((offset) => parseInt(background.slice(offset, offset + 2), 16) / 255);
   const luminance = rgb.reduce(
     (sum, value, index) =>
       sum +
       [0.2126, 0.7152, 0.0722][index] * (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4),
     0,
   );
+  return luminance > 0.179 ? 'light' : 'dark';
+}
+
+export function startupAppearance(config: StartupPreferences) {
+  const scheme = startupScheme(config.background);
   return {
-    '--startup-accent': config.accent,
-    '--startup-background': config.background,
-    '--startup-ink': luminance > 0.179 ? '#000000' : '#ffffff',
-  } as CSSProperties;
+    'data-color-scheme': scheme,
+    style: {
+      '--startup-accent': config.accent,
+      '--startup-accent-ink': `var(--startup-ink-on-${startupScheme(config.accent)})`,
+      '--startup-background': config.background,
+      '--startup-ink': `var(--startup-ink-on-${scheme})`,
+    } as CSSProperties,
+  };
 }
 
 /**
@@ -192,7 +194,7 @@ export function StartupTransition({
   const { config, desktopBootShown } = useStartupPreferences();
   const [skipped, setSkipped] = useState(false);
   return (
-    <main className={`startup-screen ${className}`} style={startupColors(config)}>
+    <main className={`startup-screen ${className}`} {...startupAppearance(config)}>
       <div className="startup-content">
         <StartupVisual config={config} skipped={skipped || desktopBootShown} recordReady />
         <h1>{config.title}</h1>

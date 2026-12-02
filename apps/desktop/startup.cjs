@@ -12,6 +12,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const MEDIA_LIMIT = 4 * 1024 * 1024;
 const DEFAULT_STARTUP = Object.freeze({
   version: 2,
+  theme: 'system',
   enabled: true,
   style: 'bloom',
   title: 'Elysia',
@@ -95,8 +96,11 @@ function normalizeStartup(value) {
     !/^#[0-9a-f]{6}$/i.test(value.background)
   )
     throw new Error('启动偏好无效');
+  const theme = Object.hasOwn(value, 'theme') ? value.theme : DEFAULT_STARTUP.theme;
+  if (theme !== 'system' && theme !== 'light' && theme !== 'dark') throw new Error('工作台主题无效');
   const config = {
     version: 2,
+    theme,
     enabled: value.enabled,
     style: value.style,
     title: value.title.trim(),

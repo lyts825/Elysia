@@ -184,6 +184,7 @@ import {
   messageHistoryWindowLimit,
 } from './HistoryWindow';
 import { StartupTransition } from './StartupTransition';
+import { loadStartupPreferences } from './StartupPreferences';
 import { ToolActivity } from './ToolActivity';
 import { RunStream, type LiveReasoning } from './RunStream';
 import { ReasoningView, type ReasoningReadings } from './ReasoningView';
@@ -5628,4 +5629,5 @@ function SurfaceWorkspaces() {
   );
 }
 if (!window.elysia) markStartupStage('web-loaded');
+void loadStartupPreferences();
 createRoot(document.getElementById('root')!).render(<SurfaceWorkspaces />);

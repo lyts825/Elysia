@@ -4,6 +4,16 @@
  */
 @import './design-tokens.css';
 
+.startup-screen,
+.startup-settings-preview {
+  color-scheme: light;
+  --startup-ink-on-light: black;
+  --startup-ink-on-dark: white;
+}
+.startup-screen[data-color-scheme='dark'],
+.startup-settings-preview[data-color-scheme='dark'] {
+  color-scheme: dark;
+}
 .startup-screen {
   --startup-accent: var(--accent);
   --startup-background: var(--canvas);
@@ -53,12 +63,18 @@
   position: relative;
 }
 .startup-emblem span {
-  color: var(--surface);
+  color: var(--startup-accent-ink, var(--on-accent));
   font:
     600 3.1rem/1 Georgia,
     serif;
   position: relative;
   z-index: 1;
+}
+/* 桌面预启动页单独加载样式，强调色由启动脚本设置。 */
+@supports (color: contrast-color(white)) {
+  .startup-screen {
+    --startup-accent-ink: contrast-color(var(--startup-accent));
+  }
 }
 .startup-emblem i {
   position: absolute;
@@ -158,8 +174,8 @@
 .startup-actions:empty {
   display: none;
 }
-.startup-actions .surface-switcher {
-  margin-inline: auto;
+.startup-actions :is(.surface-trigger, .auth-help) {
+  color: var(--startup-ink);
 }
 .startup-settings-body {
   padding: 1rem 1.25rem 1.25rem;
@@ -284,11 +300,9 @@
 @keyframes startup-breathe {
   from {
     transform: scale(0.97);
-    opacity: 0.88;
   }
   to {
     transform: scale(1);
-    opacity: 1;
   }
 }
 @keyframes startup-orbit {

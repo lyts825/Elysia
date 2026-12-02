@@ -69,7 +69,6 @@
   cursor: not-allowed;
   background: var(--surface-soft);
   color: var(--muted);
-  opacity: 0.62;
 }
 /*
  * 键盘焦点使用清晰轮廓，方便定位当前可操作或可阅读区域。
