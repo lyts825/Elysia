@@ -63,12 +63,14 @@ const labels: Record<TaskCenterFilter, string> = {
 export function TaskCenter({
   state,
   changeState,
+  onAttentionRead,
   projects,
   openRun,
   close,
 }: {
   state: TaskCenterState;
   changeState: (state: TaskCenterState) => void;
+  onAttentionRead: (count: number | null) => void;
   projects: Project[];
   openRun: (id: string, category: TaskCenterCategory | 'review') => Promise<void>;
   close: () => void;
@@ -191,6 +193,8 @@ export function TaskCenter({
       if (pending || controller.signal.aborted) return;
       pending = true;
       setLoading(true);
+      const attentionScope =
+        state.filter === 'attention' && !state.projectId && !state.query?.trim() && !state.reviewFilter;
       try {
         const query = new URLSearchParams({ filter: state.filter, limit: '40' });
         if (state.projectId) query.set('projectId', state.projectId);
@@ -208,11 +212,17 @@ export function TaskCenter({
           controller.signal,
         );
         if (!controller.signal.aborted) {
+          if (attentionScope) {
+            onAttentionRead(
+              value.projectionCoverage?.complete && value.reviewCoverage.complete ? value.page.total : null,
+            );
+          }
           setResult(value);
           setError('');
         }
       } catch (issue) {
         if (!controller.signal.aborted) {
+          if (attentionScope) onAttentionRead(null);
           if (issue instanceof ApiError && issue.code === 'RECORD_CURSOR_MISSING' && state.before)
             /**
              * 删除或重建使旧游标失效时回到首页，不能把旧页码套在新结果上。
@@ -234,7 +244,7 @@ export function TaskCenter({
       clearInterval(timer);
       clearTimeout(start);
     };
-  }, [api, state, changeState, retry, surface]);
+  }, [api, state, changeState, onAttentionRead, retry, surface]);
   const filtered = !!(state.filter !== 'attention' || state.query || state.projectId || state.reviewFilter);
   const restoreFilters = () => {
     changeState({

@@ -140,6 +140,7 @@ import type {
 } from '../../../packages/contracts/src/index';
 import { Icon } from './Icon';
 import { EmptyArtwork } from './Brand';
+import { EmptyState } from './EmptyState';
 import { Modal, ModalErrorContext } from './Modal';
 import { WorkspaceHome } from './WorkspaceHome';
 import { projectBoardKey, readProjectBoardDraft, writeProjectBoardDraft } from './ProjectBoardDraft';
@@ -413,6 +414,7 @@ function App({
   const [historySegment, setHistorySegment] = useState(0);
   const [initialHistoryAnchor, setInitialHistoryAnchor] = useState<HistoryAnchor>();
   const [conversationSearchOpen, setConversationSearchOpen] = useState(false);
+  const [lastAttentionCount, setLastAttentionCount] = useState<number | null>(null);
   const [taskCenterState, setTaskCenterState] = useState<TaskCenterState>({
     filter: 'attention',
     before: '',
@@ -3045,11 +3047,19 @@ function App({
               className="icon-button"
               aria-label="任务中心"
               title="任务中心"
+              aria-describedby={
+                ready && lastAttentionCount !== null ? localSurface + '-attention-count' : undefined
+              }
               disabled={!ready}
               onClick={() => setModal('task-center')}
             >
               <Icon name="grid" size={17} />
               <span>任务中心</span>
+              {ready && lastAttentionCount !== null && (
+                <small className="last-attention-count" id={localSurface + '-attention-count'}>
+                  上次待办 {lastAttentionCount}
+                </small>
+              )}
             </button>
             <button
               type="button"
@@ -4724,7 +4734,11 @@ function App({
                           </button>
                         ))}
                         {!detail.artifacts.length && (
-                          <Empty title="产物将在这里交付" text="报告、附件和 Git diff 会保留版本与来源。" />
+                          <EmptyState
+                            artwork={<EmptyArtwork kind="delivery" />}
+                            title="产物将在这里交付"
+                            description="报告、附件和 Git diff 会保留版本与来源。"
+                          />
                         )}
                         {detail.recordsLimited && !detail.summaryDeferred && (
                           <RecordHistory
@@ -4873,6 +4887,7 @@ function App({
               <TaskCenter
                 state={taskCenterState}
                 changeState={setTaskCenterState}
+                onAttentionRead={setLastAttentionCount}
                 projects={projects}
                 close={() => setModal('')}
                 openRun={async (id, category) => {
@@ -5443,27 +5458,6 @@ function App({
   );
 }
 /**
- * 统一空状态插画与说明，kind 只决定视觉，不隐含数据是否已经加载。
- * EN: Use common empty artwork/copy; kind selects visuals and does not imply data readiness.
- */
-function Empty({
-  kind = 'delivery',
-  title,
-  text,
-}: {
-  kind?: 'workspace' | 'delivery';
-  title: string;
-  text: string;
-}) {
-  return (
-    <div className="empty-state">
-      <EmptyArtwork kind={kind} />
-      <strong>{title}</strong>
-      <p>{text}</p>
-    </div>
-  );
-}
-/**
  * 呈现运行的可观测用量。优先使用服务端完整汇总，旧数据回退到当前请求列表；
  * 未知费用、缺失缓存指标与终端未观测用量明确保留为未知，不以零代替。
  * EN: Show observable usage, preferring complete server summary and falling back to visible requests for legacy data. Keep unknown cost/cache/terminal measurement unknown instead of zero.
@@ -5601,7 +5595,11 @@ function UsagePanel({
         );
       })}
       {!requestCount && (
-        <Empty kind="workspace" title="等待真实调用" text="使用供应商返回的 usage；缺失指标显示为未知。" />
+        <EmptyState
+          artwork={<EmptyArtwork kind="workspace" />}
+          title="等待真实调用"
+          description="使用供应商返回的用量，缺失指标显示为未知。"
+        />
       )}
       <div className="info-note">
         资料快照复用、厂商 Prompt 缓存和会话续接分别记录。未返回用量的请求保留预算预留；成本需要有效价格配置。

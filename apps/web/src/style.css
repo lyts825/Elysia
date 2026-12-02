@@ -2804,3 +2804,9 @@ a {
   overflow-wrap: anywhere;
   user-select: text;
 }
+
+.topbar-right .last-attention-count {
+  font-size: var(--font-xs);
+  color: var(--secondary);
+  white-space: nowrap;
+}

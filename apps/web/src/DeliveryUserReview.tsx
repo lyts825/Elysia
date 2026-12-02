@@ -3,9 +3,10 @@
  * 保存用户逐项备注与交付复核结论，关联标准原文和交付指纹；交付变化时保留输入并要求重新核对。
  * EN: Collects human feedback on a delivery. Stores per-criterion notes and user review conclusions bound to criterion text and delivery fingerprint, retaining input and requiring reinspection after delivery changes.
  */
+import { ActionBar } from './ActionBar';
 import { Notice } from './Notice';
 import { observeReadingOverflow } from './useOverflowFocusable';
-import { StatusBadge } from './StatusBadge';
+import { StatusBadge, runStatusLabels, statusTone } from './StatusBadge';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   DeliveryCriterion,
@@ -239,7 +240,14 @@ export function DeliveryUserReview({
     <>
       <section className="workflow-user-review delivery-user-review" aria-label="用户复核">
         <header className="delivery-review-heading">
-          <h3>用户复核</h3>
+          <h3>执行与用户复核</h3>
+          <div className="delivery-review-saved-status">
+            <span className="field-help">执行状态</span>
+            <StatusBadge
+              tone={statusTone(value.status)}
+              label={runStatusLabels[value.status] ?? value.status}
+            />
+          </div>
           <div className="delivery-review-saved-status">
             <span className="field-help">已保存结论</span>
             <StatusBadge
@@ -303,6 +311,10 @@ export function DeliveryUserReview({
                   : '当前为只读，备注与结论暂不可编辑。'}
           </p>
         )}
+      </section>
+      {children(noteEditor)}
+      <section className="workflow-user-review delivery-user-review" aria-label="复核备注与修订">
+        <h3>复核备注与修订</h3>
         <DeliveryChanges value={value.changeSummary} />
         {value.userReview?.reviewId && (
           <ArtifactChanges
@@ -412,7 +424,7 @@ export function DeliveryUserReview({
           </small>
         </label>
         <p className="field-help">
-          逐项备注已填写 {draft.criteriaNotes.length}/40 项；在下方验收标准中编辑。
+          逐项备注已填写 {draft.criteriaNotes.length}/40 项，可在对应验收标准中编辑。
         </p>
         {error && (
           <p
@@ -425,7 +437,7 @@ export function DeliveryUserReview({
           </p>
         )}
         {notice && <Notice title={<>{notice}</>} role="status" />}
-        <div className="delivery-review-actions">
+        <ActionBar className="delivery-review-actions" sticky>
           <p className="field-help" id={`${descriptionId}-save-range`}>
             本次保存当前结论、整体备注和 {draft.criteriaNotes.length} 项逐项备注。
             {draft.unlinked.length > 0 && `${draft.unlinked.length} 条未关联旧备注仍只保留在本机草稿中。`}
@@ -439,9 +451,8 @@ export function DeliveryUserReview({
           >
             {busy ? '正在保存…' : '保存复核结论'}
           </button>
-        </div>
+        </ActionBar>
       </section>
-      {children(noteEditor)}
     </>
   );
 }

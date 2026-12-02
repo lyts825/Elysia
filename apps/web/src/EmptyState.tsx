@@ -7,15 +7,17 @@ export function EmptyState({
   description,
   action,
   art,
+  artwork,
 }: {
   title: ReactNode;
   description?: ReactNode;
   action?: ReactNode;
   art?: 'workspace' | 'delivery';
+  artwork?: ReactNode;
 }) {
   return (
     <div className="empty-state">
-      {art && <Icon name={art === 'workspace' ? 'folder' : 'file'} />}
+      {artwork ?? (art && <Icon name={art === 'workspace' ? 'folder' : 'file'} />)}
       <strong>{title}</strong>
       {description && <div>{description}</div>}
       {action}
