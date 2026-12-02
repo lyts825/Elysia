@@ -5,6 +5,8 @@
  * 集中呈现分页会话与项目分组，协调右键菜单、快捷键和带版本的管理操作。完整目标按需读取，列表摘要、未加载计数及旧终端只读状态各有明确处理。
  * EN: Present paged runs and project groups with context menus, shortcuts, and revision-checked actions. Load full objectives on demand and explicitly handle summaries, unknown counts, and read-only legacy terminals.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { StatusBadge, statusTone, runStatusLabels } from './StatusBadge';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
@@ -559,22 +561,10 @@ export function SessionSidebar({
           }
         }}
       >
-        <span className={'status-dot ' + run.status.toLowerCase()} aria-hidden="true" />
         <span className="session-run-label">
           <span className="session-run-title">{run.title || run.objective}</span>
           <span className="session-run-meta">
-            <small>
-              {{
-                DRAFT: '待开始',
-                READY: '就绪',
-                RUNNING: '执行中',
-                WAITING: '等待',
-                VERIFYING: '待验收',
-                DONE: '已完成',
-                FAILED: '失败',
-                CANCELLED: '已取消',
-              }[run.status] || '状态未知'}
-            </small>
+            <StatusBadge tone={statusTone(run.status)} label={runStatusLabels[run.status] || '状态未知'} />
             {readOnlyRun(run) && <small>旧终端 · 只读</small>}
             {flag(`pinned:run:${run.id}`) && (
               <small>
@@ -656,7 +646,7 @@ export function SessionSidebar({
           )}
         </div>
         {clipboardError && (
-          <p className="session-error" role="alert" aria-label="会话操作失败详情" tabIndex={0}>
+          <p className="session-error" role="alert" aria-label="会话操作失败详情" ref={observeReadingOverflow}>
             {clipboardError}
           </p>
         )}
@@ -826,13 +816,13 @@ export function SessionSidebar({
         )}
         {listPage && listNavigate && (listPage.total > 0 || listBusy || listError) && (
           <nav className="session-pagination" aria-label="会话列表分页">
-            <span role="status">
+            <span>
               {listBusy
                 ? '读取会话…'
                 : `${listDynamic ? '已载入' : '本页'} ${runs.length} / ${listReadCoverage && !listReadCoverage.complete ? '已知' : '共'} ${listPage.total} 个会话`}
             </span>
             {listError && (
-              <span className="session-error" role="alert" aria-label="会话列表读取失败详情" tabIndex={0}>
+              <span className="session-error" role="alert" aria-label="会话列表读取失败详情" ref={observeReadingOverflow}>
                 {listError}
               </span>
             )}
@@ -958,14 +948,14 @@ export function SessionSidebar({
             >
               <div className="form-body">
                 {error && (
-                  <p className="session-error" role="alert" aria-label="保存失败详情" tabIndex={0}>
+                  <p className="session-error" role="alert" aria-label="保存失败详情" ref={observeReadingOverflow}>
                     {error}
                   </p>
                 )}
                 {dialog.action !== 'rename' && (
                   <div className="session-dialog-target">
                     <span>{dialog.target.kind === 'project' ? '项目名称' : '对话名称'}</span>
-                    <p role="region" aria-label="完整操作对象名称" tabIndex={0}>
+                    <p role="region" aria-label="完整操作对象名称" ref={observeReadingOverflow}>
                       {title(dialog.target)}
                     </p>
                   </div>
@@ -1008,7 +998,7 @@ export function SessionSidebar({
                         className="field-help session-space-name"
                         role="region"
                         aria-label="已选空间完整名称"
-                        tabIndex={0}
+                        ref={observeReadingOverflow}
                       >
                         已选空间：{spaces.find((space) => space.id === dialog.value)?.name}
                       </p>

@@ -3,6 +3,8 @@
  * 汇总工作区入口、项目和会话操作并展示当前模型选择，使用父组件传入目录和动作；不创建第二套项目状态源。
  * EN: Displays the workspace home composer. Composes workspace entry points, projects, conversations, and current model choices using parent-provided catalogs/actions without creating a second project state source.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { Notice } from './Notice';
 import type { AgentTerminalProfile, Project } from '../../../packages/contracts/src/index';
 import { useId, type ReactNode } from 'react';
 import type { SelectableProvider } from './ModelPicker';
@@ -62,6 +64,8 @@ export function WorkspaceHome({
   const selectedTerminal = terminalProfiles.find((profile) => profile.id === terminalProfileId);
   const selectedProvider = providers.find((provider) => provider.id === modelChoice.providerId);
   const id = useId();
+  const sendReason = project?.archived ? '此项目已归档' : busy ? '正在处理当前操作…' : !modelReady ? '模型尚未就绪'
+    : !contextReady ? '请调整上下文窗口' : !draft.trim() ? '输入内容后可发送' : '';
   return (
     <div className="welcome workspace-home">
       <div className="welcome-content">
@@ -78,11 +82,20 @@ export function WorkspaceHome({
                 : '从一个想法开始，一起把它完成。'}
           </p>
           {project && (
-            <p className="home-project-reading" role="region" aria-label="当前项目完整名称" tabIndex={0}>
+            <p className="home-project-reading" role="region" aria-label="当前项目完整名称" ref={observeReadingOverflow}>
               {project.name}
             </p>
           )}
         </header>
+        {(project?.archived || (!terminal && (!connected || !modelReady || !contextReady))) && (
+          <Notice tone={project?.archived || (!terminal && !contextReady) ? 'warning' : 'info'}
+            title={project?.archived ? '此项目已归档，当前无法创建任务。' : !connected ? '连接模型后即可开始。' : !modelReady ? '当前模型未就绪。请检查所选型号和连接。' : '窗口分配超出所选模型的范围。请调整上下文窗口。'}
+            actions={!terminal && !connected && <button type="button" className="primary" disabled={busy} onClick={openSettings}>连接模型<Icon name="arrow" size={14} /></button>}>
+            {project?.archived && !terminal && !connected && <p>当前模型尚未连接。</p>}
+            {project?.archived && !terminal && connected && !modelReady && <p>当前模型未就绪。请检查所选型号和连接。</p>}
+            {!terminal && !contextReady && (project?.archived || !connected || !modelReady) && <p>窗口分配超出所选模型的范围。请调整上下文窗口。</p>}
+          </Notice>
+        )}
         {terminal && !project ? (
           <div className="terminal-start-empty">
             <button type="button" className="primary" disabled={busy} onClick={openProject}>
@@ -164,11 +177,15 @@ export function WorkspaceHome({
                 )}
               </div>
               <div className="composer-actions">
+                {sendReason && <small className="composer-reason" id={id + '-send-reason'}>{sendReason}</small>}
                 <span className="composer-shortcut" aria-hidden="true">
                   <kbd>Ctrl</kbd> + <kbd>Enter</kbd>
                 </span>
                 <button
-                  className="primary"
+                  className={!terminal && !connected ? 'secondary' : 'primary'}
+                  aria-keyshortcuts="Control+Enter Meta+Enter"
+                  aria-label={`${project ? '继续' : '发送'} · Ctrl 或 Command 加 Enter`}
+                  aria-describedby={sendReason ? id + '-send-reason' : undefined}
                   disabled={!draft.trim() || busy || !modelReady || !contextReady || !!project?.archived}
                   onClick={start}
                   title={`${project ? '继续' : '发送'} · Ctrl + Enter`}
@@ -183,7 +200,7 @@ export function WorkspaceHome({
                 className="home-terminal-template"
                 role="region"
                 aria-label="当前终端模板完整名称"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 当前模板：{selectedTerminal.label}
               </p>
@@ -196,7 +213,7 @@ export function WorkspaceHome({
               <Icon name="chevron" size={14} />
               当前模型完整信息
             </summary>
-            <dl className="home-model-reading" role="region" aria-label="当前模型连接与型号" tabIndex={0}>
+            <dl className="home-model-reading" role="region" aria-label="当前模型连接与型号" ref={observeReadingOverflow}>
               <div>
                 <dt>连接名称</dt>
                 <dd>{selectedProvider?.label || '未选择模型连接'}</dd>
@@ -211,31 +228,6 @@ export function WorkspaceHome({
               </div>
             </dl>
           </details>
-        )}
-        {project?.archived && (
-          <p className="home-connection" role="status">
-            项目已归档，当前不能创建任务。
-          </p>
-        )}
-        {!terminal && connected && !modelReady && (
-          <p className="home-connection" role="status">
-            当前模型尚未就绪，请检查模型选择与连接。
-          </p>
-        )}
-        {!terminal && !contextReady && (
-          <p className="home-connection" role="status">
-            当前窗口分配超出所选模型的范围，请调整上下文窗口。
-          </p>
-        )}
-        {!terminal && !connected && (
-          <div className="home-connection home-connection-setup" role="status">
-            <Icon name="spark" size={18} />
-            <span>先连接一个模型，即可开始。</span>
-            <button className="secondary" disabled={busy} onClick={openSettings}>
-              连接模型
-              <Icon name="arrow" size={14} />
-            </button>
-          </div>
         )}
       </div>
     </div>

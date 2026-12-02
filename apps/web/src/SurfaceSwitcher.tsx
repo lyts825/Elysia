@@ -148,7 +148,7 @@ export function SurfaceSwitcher({
               工作入口
             </p>
             {(disabled || switching) && (
-              <p className="surface-menu-status" id={statusId} role="status">
+              <p className="surface-menu-status" id={statusId}>
                 {switching ? '正在切换入口…' : '当前操作完成后可切换入口'}
               </p>
             )}
