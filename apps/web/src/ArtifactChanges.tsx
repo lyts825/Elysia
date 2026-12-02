@@ -3,6 +3,8 @@
  * 以运行、复核和交付指纹隔离差异分页，串联元数据、文件预览及修订入口；实际交付记录和读取权限由服务端提供。
  * EN: Displays changes to delivered artifacts and the related actions. Scopes difference pagination by run, review, and delivery fingerprint and connects metadata, file preview, and revision controls; the server supplies delivery records and read authority.
  */
+import { ErrorBlock } from './ErrorBlock';
+import { Pagination } from './Pagination';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useRef, useState } from 'react';
 import type {
@@ -203,25 +205,36 @@ function ArtifactChangePages({ runId, reviewId, fingerprint, reload, reading = f
             />
           )}
           {error && (
-            <div className="workflow-read-error" role="alert">
-              <p
-                className="artifact-change-reading"
-                role="region"
-                aria-label="产物变化读取问题全文"
-                ref={observeReadingOverflow}
-              >
-                {error}
-              </p>
-              {value && <p>已读页面保留，尚未合并新的结果。</p>}
-              <button
-                type="button"
-                className="text-button"
-                disabled={loading || reading}
-                onClick={conflict ? reload : () => setRetry((n) => n + 1)}
-              >
-                {conflict ? '重新读取复核与交付' : '重试读取这一页'}
-              </button>
-            </div>
+            <ErrorBlock
+              structured
+              title="读取问题"
+              detail={
+                <>
+                  <p
+                    className="artifact-change-reading"
+                    role="region"
+                    aria-label="产物变化读取问题全文"
+                    ref={observeReadingOverflow}
+                  >
+                    {error}
+                  </p>{' '}
+                  {value && <p>已读页面保留，尚未合并新的结果。</p>}
+                </>
+              }
+              actions={
+                <>
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={loading || reading}
+                    onClick={conflict ? reload : () => setRetry((n) => n + 1)}
+                  >
+                    {conflict ? '重新读取复核与交付' : '重试读取这一页'}
+                  </button>
+                </>
+              }
+              announcement="alert"
+            />
           )}
           {value && !value.page && <DeliveryChanges value={value.changeSummary} />}
           {value?.page && (
@@ -294,10 +307,16 @@ function ArtifactChangePages({ runId, reviewId, fingerprint, reload, reading = f
                   )}
                 </section>
               ))}
-              <nav className="workflow-pagination" aria-label="产物变化翻页">
-                <span className="workflow-pagination-summary">
-                  第 {Math.floor(value.page.offset / 20) + 1} 页 · 本页 {value.items.length} 项
-                </span>
+              <Pagination
+                label="产物变化翻页"
+                summary={
+                  <>
+                    <span className="workflow-pagination-summary">
+                      第 {Math.floor(value.page.offset / 20) + 1} 页 · 本页 {value.items.length} 项
+                    </span>
+                  </>
+                }
+              >
                 <div className="workflow-pagination-actions">
                   <button
                     type="button"
@@ -316,7 +335,7 @@ function ArtifactChangePages({ runId, reviewId, fingerprint, reload, reading = f
                     下一页产物变化
                   </button>
                 </div>
-              </nav>
+              </Pagination>
             </>
           )}
         </>

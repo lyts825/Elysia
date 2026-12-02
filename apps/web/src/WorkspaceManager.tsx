@@ -6,6 +6,7 @@
  * EN: Manage names, ownership, archives, and deletion using loaded revisions. Keep input locally and require renewed review on conflicts; project deletion also verifies the saved-package set.
  */
 import { observeReadingOverflow } from './useOverflowFocusable';
+import { Pagination } from './Pagination';
 import { ActionBar } from './ActionBar';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Project, ProjectSpace, RunListItem, RecordPage } from '../../../packages/contracts/src/index';
@@ -199,7 +200,7 @@ export function WorkspaceManager({
         <small
           className="workspace-manager-reading"
           role="region"
-          tabIndex={0}
+          ref={observeReadingOverflow}
           aria-label={`${p.name}完整资料目录`}
         >
           {p.workspaceRoot}
@@ -719,32 +720,36 @@ export function WorkspaceManager({
                       <p className="muted small">没有{tab === 'archive' ? '已归档' : '匹配'}对话。</p>
                     )}
                     {listPage && listNavigate && (
-                      <nav className="session-pagination" aria-label="管理对话分页">
-                        <span>
-                          {listBusy
-                            ? '读取会话…'
-                            : `本页 ${filteredRuns.length} / 共 ${listPage.total} 个会话`}
-                        </span>
-                        <div>
-                          <button
-                            disabled={busy || listBusy || !listTrail}
-                            onClick={() => listNavigate('newer')}
-                          >
-                            更新会话
+                      <Pagination
+                        label="管理对话分页"
+                        summary={
+                          <>
+                            <span>
+                              {listBusy
+                                ? '读取会话…'
+                                : `本页 ${filteredRuns.length} / 共 ${listPage.total} 个会话`}
+                            </span>
+                          </>
+                        }
+                      >
+                        <button
+                          disabled={busy || listBusy || !listTrail}
+                          onClick={() => listNavigate('newer')}
+                        >
+                          更新会话
+                        </button>
+                        <button
+                          disabled={busy || listBusy || !listPage.nextBefore}
+                          onClick={() => listNavigate('older')}
+                        >
+                          更早会话
+                        </button>
+                        {listPage.before && (
+                          <button disabled={busy || listBusy} onClick={() => listNavigate('latest')}>
+                            返回最新
                           </button>
-                          <button
-                            disabled={busy || listBusy || !listPage.nextBefore}
-                            onClick={() => listNavigate('older')}
-                          >
-                            更早会话
-                          </button>
-                          {listPage.before && (
-                            <button disabled={busy || listBusy} onClick={() => listNavigate('latest')}>
-                              返回最新
-                            </button>
-                          )}
-                        </div>
-                      </nav>
+                        )}
+                      </Pagination>
                     )}
                   </>
                 )}

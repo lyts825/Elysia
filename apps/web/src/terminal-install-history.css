@@ -24,8 +24,7 @@
   cursor: pointer;
 }
 .terminal-history-page-heading,
-.terminal-history-record-heading,
-.terminal-history-pagination {
+.terminal-history-record-heading {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -156,17 +155,6 @@
 }
 .terminal-history-current-target > :is(strong, span) {
   display: block;
-}
-.terminal-history-pagination {
-  margin-top: var(--space-3);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
-}
-.terminal-history-pagination > span {
-  flex-basis: 100%;
-  color: var(--muted);
-  font-size: var(--font-xs);
-  font-variant-numeric: tabular-nums;
 }
 .terminal-history-error {
   max-height: min(12rem, 36dvh);

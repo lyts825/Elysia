@@ -3,7 +3,9 @@
  * 提供项目资源浏览、筛选及文件/目录切换，统一文档片段定位和编码读取；内容读取由分页Hook及受控视图处理。
  * EN: Displays source files within a project. Browses and filters project resources with file/directory selection, fragment location, and encoding; paginated hooks and controlled views handle content reads.
  */
-import { observeReadingOverflow } from './useOverflowFocusable';
+import { observeReadingOverflow, useReadingRef } from './useOverflowFocusable';
+import { Notice } from './Notice';
+import { EmptyState } from './EmptyState';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import { FilePageControls, formatFileBytes } from './FilePageControls';
@@ -34,6 +36,7 @@ export function ProjectFiles({ projectId }: { projectId: string }) {
   const [revision, setRevision] = useState(0);
   const [filter, setFilter] = useState('');
   const pathRef = useRef<HTMLElement>(null);
+  const pathRefReader = useReadingRef(pathRef);
   const errorRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const feedback = useRef<'navigation' | 'error' | ''>('');
@@ -90,7 +93,7 @@ export function ProjectFiles({ projectId }: { projectId: string }) {
           <Icon name="arrow" size={16} />
         </button>
         <div className="project-files-location">
-          <code ref={pathRef} role="region" aria-label="当前项目路径" tabIndex={0}>
+          <code ref={pathRefReader} role="region" aria-label="当前项目路径">
             {path === '.' ? '项目文件' : path}
           </code>
           {value?.page && <span className="project-file-size">{formatFileBytes(value.page.totalBytes)}</span>}
@@ -114,7 +117,12 @@ export function ProjectFiles({ projectId }: { projectId: string }) {
           {loading ? '正在读取当前路径，暂时保留上次已读内容。' : '当前显示上次已读内容。'}
           <span>
             已读来源：
-            <code className="project-file-reading" role="region" aria-label="已读文件完整来源" ref={observeReadingOverflow}>
+            <code
+              className="project-file-reading"
+              role="region"
+              aria-label="已读文件完整来源"
+              ref={observeReadingOverflow}
+            >
               {value.path}
             </code>
           </span>
@@ -146,14 +154,15 @@ export function ProjectFiles({ projectId }: { projectId: string }) {
           )}
         </div>
       )}
-      {reader.notice && (
-        <p className="file-read-notice" role="status">
-          {reader.notice}
-        </p>
-      )}
+      {reader.notice && <Notice title={<>{reader.notice}</>} role="status" />}
       {error && (
         <div className="project-file-error" role="alert" ref={errorRef} tabIndex={-1}>
-          <span className="project-file-reading" role="region" aria-label="项目文件读取错误全文" ref={observeReadingOverflow}>
+          <span
+            className="project-file-reading"
+            role="region"
+            aria-label="项目文件读取错误全文"
+            ref={observeReadingOverflow}
+          >
             {error}
           </span>
           <button
@@ -169,11 +178,7 @@ export function ProjectFiles({ projectId }: { projectId: string }) {
           </button>
         </div>
       )}
-      {loading && (
-        <p className="file-loading">
-          正在读取文件…
-        </p>
-      )}
+      {loading && <p className="file-loading">正在读取文件…</p>}
       {value?.directory ? (
         <>
           <div className="project-file-search">
@@ -204,7 +209,12 @@ export function ProjectFiles({ projectId }: { projectId: string }) {
             {filter ? '筛选显示' : '当前显示'} {entries.length} / 已读 {value.entries?.length || 0} 项
             {value.truncated && ' · 目录尚未完整读取'}
           </p>
-          <div className="project-file-list" role="region" aria-label="项目目录内容" ref={observeReadingOverflow}>
+          <div
+            className="project-file-list"
+            role="region"
+            aria-label="项目目录内容"
+            ref={observeReadingOverflow}
+          >
             {entries.map((entry) => (
               <button
                 type="button"
@@ -227,11 +237,18 @@ export function ProjectFiles({ projectId }: { projectId: string }) {
               </button>
             ))}
             {!entries.length && (
-              <div className="project-file-empty">
-                <p>{filter ? '没有匹配的文件。' : '此文件夹没有文件。'}</p>
-              </div>
+              <EmptyState
+                title={<>{filter ? '没有匹配的文件。' : '此文件夹没有文件。'}</>}
+                action={
+                  filter && (
+                    <button type="button" className="text-button" onClick={() => setFilter('')}>
+                      清除筛选
+                    </button>
+                  )
+                }
+              />
             )}
-            {value.truncated && <p className="file-read-notice">目录显示前 300 项；进入子目录可继续浏览。</p>}
+            {value.truncated && <Notice title={<>目录显示前 300 项；进入子目录可继续浏览。</>} role="none" />}
           </div>
         </>
       ) : (

@@ -6,6 +6,9 @@
  * 本模块组织应用、连接、项目偏好、模板及数据维护区域，分别跟踪读取状态、版本基线和脏草稿；操作门闩统一忙碌反馈，配置与安装等实际变更通过 API 完成。
  * EN: Coordinates apps, connections, project preferences, templates, and maintenance with separate read states, revision baselines, and dirty drafts. A submission latch centralizes busy feedback while APIs perform configuration/installation changes.
  */
+import { ErrorBlock } from './ErrorBlock';
+import { Notice } from './Notice';
+import { EmptyState } from './EmptyState';
 import { ActionBar } from './ActionBar';
 import { Activity, useEffect, useId, useRef, useState } from 'react';
 import {
@@ -727,14 +730,24 @@ export function TerminalControlCenter({
         !reads.control.loading &&
         !reads.control.error &&
         !overview?.connections.some((connection) => connection.id === initialFocus.id) && (
-          <div className="terminal-control-read-error" role="status" aria-label="终端连接定位提示">
-            <p className="inline-warning">
-              当前列表中未找到检查项对应的 API 连接，可能已删除。可重新读取连接记录，或手动选择其他连接。
-            </p>
-            <button className="secondary" disabled={busy} onClick={() => void readRegion('control')}>
-              重新读取连接记录
-            </button>
-          </div>
+          <ErrorBlock
+            structured
+            title="终端连接定位提示"
+            detail={
+              <>
+                <p className="inline-warning">
+                  当前列表中未找到检查项对应的 API 连接，可能已删除。可重新读取连接记录，或手动选择其他连接。
+                </p>
+              </>
+            }
+            actions={
+              <>
+                <button className="secondary" disabled={busy} onClick={() => void readRegion('control')}>
+                  重新读取连接记录
+                </button>
+              </>
+            }
+          />
         )}
       <div
         id={panelId}
@@ -791,14 +804,24 @@ export function TerminalControlCenter({
           </div>
         )}
         {error && (
-          <div className="terminal-control-read-error">
-            <p className="inline-warning" role="alert" ref={operationError} tabIndex={-1}>
-              {error}
-            </p>
-            <button className="secondary" disabled={busy} onClick={() => void perform(() => load())}>
-              刷新配置
-            </button>
-          </div>
+          <ErrorBlock
+            structured
+            title="读取问题"
+            detail={
+              <>
+                <p className="inline-warning" role="alert" ref={operationError} tabIndex={-1}>
+                  {error}
+                </p>
+              </>
+            }
+            actions={
+              <>
+                <button className="secondary" disabled={busy} onClick={() => void perform(() => load())}>
+                  刷新配置
+                </button>
+              </>
+            }
+          />
         )}
         {visibleRegions
           .filter((region) => reads[region].loading || reads[region].error)
@@ -824,10 +847,14 @@ export function TerminalControlCenter({
             </div>
           ))}
         {notice && (
-          <p className="terminal-control-notice" role="status">
-            <Icon name="check" size={16} />
-            {notice}
-          </p>
+          <Notice
+            title={
+              <>
+                <Icon name="check" size={16} /> {notice}
+              </>
+            }
+            role="status"
+          />
         )}
         {!overview && ['apps', 'connections', 'project'].includes(tab) ? (
           <div className="terminal-control-loading">
@@ -1235,14 +1262,17 @@ export function TerminalControlCenter({
               </div>
             </aside>
             {!draft ? (
-              <div className="terminal-connection-empty">
-                <Icon name="settings" size={32} />
-                <h3>连接你的模型服务</h3>
-                <p>端点、模型和凭据集中管理。</p>
-                <button className="primary" onClick={() => selectConnection(newConnection(), true)}>
-                  添加 API 连接
-                </button>
-              </div>
+              <EmptyState
+                title={<>连接你的模型服务</>}
+                description={<>端点、模型和凭据集中管理。</>}
+                action={
+                  <>
+                    <button className="primary" onClick={() => selectConnection(newConnection(), true)}>
+                      添加 API 连接
+                    </button>
+                  </>
+                }
+              />
             ) : (
               <form
                 className="terminal-connection-editor"
@@ -1607,15 +1637,16 @@ export function TerminalControlCenter({
               )}
             </form>
           ) : (
-            <div className="terminal-connection-empty">
-              <Icon name="folder" size={32} />
-              <h3>{project ? '项目配置尚未就绪' : '先选择一个项目'}</h3>
-              <p>
-                {project
-                  ? '项目默认配置读取完成后即可编辑。'
-                  : '在工作台打开项目后，可在此设置独立的 CLI 与 API 连接。'}
-              </p>
-            </div>
+            <EmptyState
+              title={<>{project ? '项目配置尚未就绪' : '先选择一个项目'}</>}
+              description={
+                <>
+                  {project
+                    ? '项目默认配置读取完成后即可编辑。'
+                    : '在工作台打开项目后，可在此设置独立的 CLI 与 API 连接。'}
+                </>
+              }
+            />
           )
         ) : tab === 'maintenance' ? (
           <TerminalDataMaintenance disabled={busy} perform={perform} />

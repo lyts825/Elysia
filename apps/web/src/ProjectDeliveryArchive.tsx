@@ -338,14 +338,24 @@ export function ProjectDeliveryArchives({
       )}
       {listRead.error && (
         <div className="field-error" role="alert">
-          <p className="archive-reading" role="region" aria-label="保存包列表读取问题全文" ref={observeReadingOverflow}>
+          <p
+            className="archive-reading"
+            role="region"
+            aria-label="保存包列表读取问题全文"
+            ref={observeReadingOverflow}
+          >
             {listRead.error}
           </p>
         </div>
       )}
       {operationError && (
         <div className="field-error" role="alert">
-          <p className="archive-reading" role="region" aria-label="保存包操作问题全文" ref={observeReadingOverflow}>
+          <p
+            className="archive-reading"
+            role="region"
+            aria-label="保存包操作问题全文"
+            ref={observeReadingOverflow}
+          >
             {operationError}
           </p>
         </div>
@@ -390,11 +400,20 @@ export function ProjectDeliveryArchives({
           )}
           {!page.count && <p className="field-help">尚未保存文件包。临时检查和下载不会自动保存到项目。</p>}
           {!!page.items.length && (
-            <div className="archive-records" role="region" aria-label="本页已保存文件包" ref={observeReadingOverflow}>
+            <div
+              className="archive-records"
+              role="region"
+              aria-label="本页已保存文件包"
+              ref={observeReadingOverflow}
+            >
               {page.items.map((archive) => (
                 <article className="project-delivery-archive" key={archive.manifestId}>
                   <p className="archive-state">已保存到项目</p>
-                  <h4 className="archive-reading" id={`${archiveId}-${archive.manifestId}`} ref={observeReadingOverflow}>
+                  <h4
+                    className="archive-reading"
+                    id={`${archiveId}-${archive.manifestId}`}
+                    ref={observeReadingOverflow}
+                  >
                     {archive.title}
                   </h4>
                   <ArchiveFacts value={archive} />
@@ -490,7 +509,12 @@ export function ProjectDeliveryArchives({
       {removing && (
         <div className="project-archive-confirm" role="alert">
           <h4>移除项目保存包？</h4>
-          <p className="archive-reading" role="region" aria-label="待移除保存包完整名称" ref={observeReadingOverflow}>
+          <p
+            className="archive-reading"
+            role="region"
+            aria-label="待移除保存包完整名称"
+            ref={observeReadingOverflow}
+          >
             {removing.title}
           </p>
           <ArchiveFacts value={removing} />
@@ -836,7 +860,12 @@ export function ProjectDeliveryArchive({
       {notice && <p role="status">{notice}</p>}
       {error && (
         <div className="field-error" role="alert">
-          <p className="archive-reading" role="region" aria-label="项目保存状态问题全文" ref={observeReadingOverflow}>
+          <p
+            className="archive-reading"
+            role="region"
+            aria-label="项目保存状态问题全文"
+            ref={observeReadingOverflow}
+          >
             {error}
           </p>
         </div>

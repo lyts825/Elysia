@@ -426,7 +426,9 @@ export function ProjectWorkbench({
         <div>
           <p className="project-eyebrow">项目交付工作台</p>
           <h1>{project.name}</h1>
-          <p className="workbench-goal">{board ? board.goal || '尚未填写项目目标' : loading ? '正在读取项目目标…' : '项目目标尚未读取'}</p>
+          <p className="workbench-goal">
+            {board ? board.goal || '尚未填写项目目标' : loading ? '正在读取项目目标…' : '项目目标尚未读取'}
+          </p>
         </div>
         <div className="project-actions">
           <button
@@ -471,23 +473,27 @@ export function ProjectWorkbench({
           </button>
         </div>
       </header>
-      {board && (<div className="project-counts">
-            <span>
-              <b>
-                {board.counts.requiredReady}/{board.counts.required}
-              </b>{' '}
-              必需项可交付
-            </span>
-            <span>
-              <b>
-                {board.counts.ready}/{board.counts.total}
-              </b>{' '}
-              全部交付项可交付
-            </span>
-            {board.counts.unavailable > 0 && <span>有 {board.counts.unavailable} 项读取情况未知</span>}
-          <span><b>{board.items.filter(item => !!projectTodo(item)).length}</b> 项已读交付待办</span>
-            {readError && <span>保留上次已读结果</span>}
-          </div>)}
+      {board && (
+        <div className="project-counts">
+          <span>
+            <b>
+              {board.counts.requiredReady}/{board.counts.required}
+            </b>{' '}
+            必需项可交付
+          </span>
+          <span>
+            <b>
+              {board.counts.ready}/{board.counts.total}
+            </b>{' '}
+            全部交付项可交付
+          </span>
+          {board.counts.unavailable > 0 && <span>有 {board.counts.unavailable} 项读取情况未知</span>}
+          <span>
+            <b>{board.items.filter((item) => !!projectTodo(item)).length}</b> 项已读交付待办
+          </span>
+          {readError && <span>保留上次已读结果</span>}
+        </div>
+      )}
       {intelligenceOpen && (
         <ProjectIntelligence
           key={`intelligence:${project.id}`}

@@ -3,6 +3,7 @@
  * 围绕单个交付项展示状态、准备阻碍和可用动作，向父组件报告选择与启动意图；不自行计算运行的权威结论。
  * EN: Displays a project delivery item and readiness. Shows state, readiness blockers, and actions for one deliverable and reports selection/launch intent; authoritative run conclusions are supplied externally.
  */
+import { Pagination } from './Pagination';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useState } from 'react';
 import type {
@@ -126,7 +127,12 @@ export function ProjectBoardItem({
           <h3>
             交付物 <span className="project-item-count">{item.deliverables.length} 项</span>
           </h3>
-          <div className="project-item-reading" role="region" aria-label="项目交付物全文" ref={observeReadingOverflow}>
+          <div
+            className="project-item-reading"
+            role="region"
+            aria-label="项目交付物全文"
+            ref={observeReadingOverflow}
+          >
             <ol>
               {item.deliverables.map((line, index) => (
                 <li key={index}>{line}</li>
@@ -138,7 +144,12 @@ export function ProjectBoardItem({
           <h3>
             项目验收标准 <span className="project-item-count">{item.acceptanceCriteria.length} 项</span>
           </h3>
-          <div className="project-item-reading" role="region" aria-label="项目验收标准全文" ref={observeReadingOverflow}>
+          <div
+            className="project-item-reading"
+            role="region"
+            aria-label="项目验收标准全文"
+            ref={observeReadingOverflow}
+          >
             <ol>
               {item.acceptanceCriteria.map((line, index) => (
                 <li key={index}>{line}</li>
@@ -331,7 +342,12 @@ export function ProjectBoardItem({
       <h3>关联执行 · {item.attemptCount} 次</h3>
       {loading && <p>正在读取关联执行…</p>}
       {error && (
-        <p className="field-error project-read-error" role="alert" aria-label="关联执行读取问题" ref={observeReadingOverflow}>
+        <p
+          className="field-error project-read-error"
+          role="alert"
+          aria-label="关联执行读取问题"
+          ref={observeReadingOverflow}
+        >
           {error}
         </p>
       )}
@@ -398,12 +414,19 @@ export function ProjectBoardItem({
           </div>
         </article>
       ))}
-      <nav className="project-run-pagination" aria-label="关联执行翻页">
-        {attempts && (
-          <p className="field-help">
-            第 {trail.length + 1} 页 · 本页 {attempts.items.length} 次 · 已读计划版本 {attempts.boardRevision}
-          </p>
-        )}
+      <Pagination
+        label="关联执行翻页"
+        summary={
+          <>
+            {attempts && (
+              <p className="field-help">
+                第 {trail.length + 1} 页 · 本页 {attempts.items.length} 次 · 已读计划版本{' '}
+                {attempts.boardRevision}
+              </p>
+            )}
+          </>
+        }
+      >
         <div className="project-actions">
           <button
             type="button"
@@ -440,7 +463,7 @@ export function ProjectBoardItem({
             重读关联执行
           </button>
         </div>
-      </nav>
+      </Pagination>
     </section>
   );
 }

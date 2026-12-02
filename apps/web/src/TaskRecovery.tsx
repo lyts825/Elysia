@@ -104,7 +104,12 @@ export function TaskRecovery({
             相同工具错误重复发生，已暂停此代理。请先调整输入、权限问题或模型，再继续；累计预算保持。
           </p>
           {!!task.noProgress?.failures.length && (
-            <div className="task-recovery-reading" role="region" aria-label="重复工具错误记录" ref={observeReadingOverflow}>
+            <div
+              className="task-recovery-reading"
+              role="region"
+              aria-label="重复工具错误记录"
+              ref={observeReadingOverflow}
+            >
               <ul className="task-recovery-failures">
                 {task.noProgress.failures.map((failure) => (
                   <li className="task-recovery-failure" key={failure.fingerprint}>

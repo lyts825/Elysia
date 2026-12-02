@@ -6,7 +6,8 @@
  * 本模块读取选定连接版本的验证状态与模型目录，提供显式检查和模型选择入口；异步结果绑定连接 ID 与 revision，候选模型不会自动覆盖用户配置。
  * EN: Reads validation and model catalogs for a selected connection revision and offers explicit checks/model selection. Responses bind to connection ID/revision; catalog candidates do not automatically overwrite configuration.
  */
-import { observeReadingOverflow } from './useOverflowFocusable';
+import { observeReadingOverflow, useReadingRef } from './useOverflowFocusable';
+import { EmptyState } from './EmptyState';
 import { useEffect, useId, useRef, useState } from 'react';
 import type {
   TerminalConnectionProbeResult,
@@ -41,6 +42,7 @@ export function TerminalConnectionChecks({
   const [errorRequest, setErrorRequest] = useState(0);
   const controller = useRef<AbortController | null>(null);
   const errorElement = useRef<HTMLParagraphElement>(null);
+  const errorElementReader = useReadingRef(errorElement);
   const focusError = useRef(false);
   useEffect(() => {
     if (error && focusError.current) {
@@ -229,16 +231,13 @@ export function TerminalConnectionChecks({
           role="alert"
           className="terminal-connection-error terminal-check-reading"
           aria-label="连接检查失败详情"
-          ref={errorElement}
-          tabIndex={0}
+          ref={errorElementReader}
         >
           {error}
         </p>
       )}
       {enabled && !busy && catalog?.models?.length === 0 && (
-        <p className="terminal-check-empty">
-          已读目录未返回可选模型，可在连接表单中手填型号。
-        </p>
+        <EmptyState title={<>已读目录未返回可选模型，可在连接表单中手填型号。</>} />
       )}
       {enabled && !!catalog?.models?.length && (
         <div className="terminal-check-catalog">

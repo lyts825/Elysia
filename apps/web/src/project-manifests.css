@@ -178,7 +178,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
 }
-@container (max-width: 680px) {
+@container (max-width: 560px) {
   .project-manifests .project-freeze-blockers .project-todo-row {
     flex-direction: column;
   }

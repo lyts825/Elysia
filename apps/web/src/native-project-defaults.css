@@ -108,14 +108,3 @@
   flex: 1 1 10rem;
   min-height: var(--control-lg);
 }
-.native-defaults-error {
-  margin-block: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--danger-border);
-  border-radius: var(--radius-control);
-  background: var(--danger-bg);
-  color: var(--danger);
-}
-.native-defaults-error p {
-  margin: 0 0 var(--space-3);
-}

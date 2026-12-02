@@ -172,7 +172,12 @@ export function TerminalDiagnostics({
         {busy ? '检查中…' : '检查就绪'}
       </button>
       {error && (
-        <p className="terminal-diagnosis-error" role="alert" aria-label="就绪检查失败详情" ref={observeReadingOverflow}>
+        <p
+          className="terminal-diagnosis-error"
+          role="alert"
+          aria-label="就绪检查失败详情"
+          ref={observeReadingOverflow}
+        >
           {error}
         </p>
       )}

@@ -358,7 +358,7 @@
   border-top: 1px solid var(--warning-border);
   padding-top: var(--space-3);
 }
-@container project-intelligence (max-width: 640px) {
+@container project-intelligence (max-width: 560px) {
   .intelligence-content {
     grid-template-columns: minmax(0, 1fr);
   }

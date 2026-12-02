@@ -3,6 +3,9 @@
  * 从同一交付快照分页选择验收标准，展示完整原文与版本依据；仅返回选择，不修改验收标准本身。
  * EN: Selects the current delivery acceptance criterion. Selects criteria through pages of one delivery snapshot with full text and version evidence; it returns a choice without editing the criteria.
  */
+import { EmptyState } from './EmptyState';
+import { Pagination } from './Pagination';
+import { ErrorBlock } from './ErrorBlock';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useState } from 'react';
 import type { DeliveryCriterion, DeliveryReview } from '../../../packages/contracts/src/workflow';
@@ -115,18 +118,24 @@ export function CurrentCriterionPicker({
         </section>
       ))}
       {!page.criteria.length && (
-        <p className="current-criterion-empty">
-          {page.criteriaPage.total ? '本页没有验收项。' : '当前交付没有单项验收标准。'}
-        </p>
+        <EmptyState
+          title={<>{page.criteriaPage.total ? '本页没有验收项。' : '当前交付没有单项验收标准。'}</>}
+        />
       )}
-      <nav className="workflow-pagination" aria-label="当前验收项分页">
-        <span className="workflow-pagination-summary">
-          已读{' '}
-          {page.criteria.length
-            ? `${page.criteriaPage.offset + 1}–${page.criteriaPage.offset + page.criteria.length}`
-            : '0'}{' '}
-          / {page.criteriaPage.total} 项
-        </span>
+      <Pagination
+        label="当前验收项分页"
+        summary={
+          <>
+            <span className="workflow-pagination-summary">
+              已读{' '}
+              {page.criteria.length
+                ? `${page.criteriaPage.offset + 1}–${page.criteriaPage.offset + page.criteria.length}`
+                : '0'}{' '}
+              / {page.criteriaPage.total} 项
+            </span>
+          </>
+        }
+      >
         <div className="workflow-pagination-actions">
           <button
             type="button"
@@ -145,18 +154,34 @@ export function CurrentCriterionPicker({
             下一页标准
           </button>
         </div>
-      </nav>
+      </Pagination>
       {busy && <p>正在读取验收项…</p>}
       {error && (
-        <div role="alert" className="workflow-read-error">
-          <p className="current-criterion-retained">当前仍显示上次已读标准，单项选择暂不可用。</p>
-          <p className="review-link-reading" role="region" aria-label="当前标准读取问题全文" ref={observeReadingOverflow}>
-            {error}
-          </p>
-          <button type="button" className="secondary" onClick={() => setRetry((n) => n + 1)}>
-            重试这一页
-          </button>
-        </div>
+        <ErrorBlock
+          structured
+          title="读取问题"
+          detail={
+            <>
+              <p className="current-criterion-retained">当前仍显示上次已读标准，单项选择暂不可用。</p>{' '}
+              <p
+                className="review-link-reading"
+                role="region"
+                aria-label="当前标准读取问题全文"
+                ref={observeReadingOverflow}
+              >
+                {error}
+              </p>
+            </>
+          }
+          actions={
+            <>
+              <button type="button" className="secondary" onClick={() => setRetry((n) => n + 1)}>
+                重试这一页
+              </button>
+            </>
+          }
+          announcement="alert"
+        />
       )}
     </fieldset>
   );

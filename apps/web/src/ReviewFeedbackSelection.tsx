@@ -3,6 +3,7 @@
  * 区分候选、待加入和已加入的反馈备注，依据来源键去重并限制容量；选择结果写入上层续接草稿，不立即发送。
  * EN: Selects review feedback for subsequent work. Separates candidate, pending, and added feedback notes with provenance-key deduplication and size limits; choices update the parent continuation draft without immediate submission.
  */
+import { ErrorBlock } from './ErrorBlock';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useId } from 'react';
 import type { DeliveryReview, ReviewSourceNote } from '../../../packages/contracts/src/workflow';
@@ -159,14 +160,30 @@ export function ReviewFeedbackSelection({
       <p className="field-help">列出数量仅含本次已读来源与本机草稿，历史备注另行展开查看。</p>
       {reading && <p>正在核对来源交付版本…</p>}
       {error && (
-        <div role="alert" className="field-error workflow-read-error handoff-read-error">
-          <p className="handoff-reading" role="region" aria-label="备注读取错误全文" ref={observeReadingOverflow}>
-            {error} 选择及备注草稿仍保留。
-          </p>
-          <button type="button" className="secondary" onClick={retry} disabled={disabled || reading}>
-            重试读取备注
-          </button>
-        </div>
+        <ErrorBlock
+          structured
+          title="读取问题"
+          detail={
+            <>
+              <p
+                className="handoff-reading"
+                role="region"
+                aria-label="备注读取错误全文"
+                ref={observeReadingOverflow}
+              >
+                {error} 选择及备注草稿仍保留。
+              </p>
+            </>
+          }
+          actions={
+            <>
+              <button type="button" className="secondary" onClick={retry} disabled={disabled || reading}>
+                重试读取备注
+              </button>
+            </>
+          }
+          announcement="alert"
+        />
       )}
       {!reading && !error && !items.length && (
         <p className="field-help">当前没有可选择的复核备注，可查看历史。</p>
@@ -244,7 +261,12 @@ export function ReviewFeedbackSelection({
         </button>
       </div>
       {!!state.added.length && (
-        <div className="handoff-added-list" role="region" aria-label="已加入备注完整列表" ref={observeReadingOverflow}>
+        <div
+          className="handoff-added-list"
+          role="region"
+          aria-label="已加入备注完整列表"
+          ref={observeReadingOverflow}
+        >
           <ReviewSourceNotes
             notes={state.added}
             disabled={disabled}

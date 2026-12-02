@@ -180,7 +180,8 @@
  * 缩窄文件预览内容的内边距，为正文保留空间。
  * EN: Reduces preview padding on narrow screens to preserve space for document content.
  */
-@media (max-width: 560px) {
+/* 根据实际内容栏宽折行。EN: Wrap controls at the available pane width. */
+@container (max-width: 560px) {
   .artifact-preview-content {
     padding: var(--space-3);
   }

@@ -62,7 +62,7 @@
   cursor: col-resize;
   touch-action: none;
   background: var(--canvas);
-  outline-offset: -2px !important;
+  outline-offset: -2px;
   z-index: 5;
 }
 .preview-divider[hidden] {
@@ -75,7 +75,10 @@
   background: var(--border);
   transition: background var(--motion-fast);
 }
-.preview-divider:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.preview-divider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .preview-divider:hover::after,
 .preview-divider:focus-visible::after,
 [data-preview-resizing] > .preview-divider::after {
@@ -256,7 +259,7 @@
  * 短窗口让预览容器滚动，并调整嵌入工作区的高度和溢出行为。
  * EN: Enables preview scrolling in short windows and adjusts embedded-workbench height/overflow behavior.
  */
-@media (max-height: 560px) {
+@media (max-height: 600px) {
   .preview-dock {
     overflow-y: auto;
   }
@@ -269,7 +272,7 @@
     min-height: min(24rem, 80dvh);
   }
 }
-@container (max-width: 480px) {
+@container (max-width: 500px) {
   .preview-agent-info {
     padding-left: 14px;
   }

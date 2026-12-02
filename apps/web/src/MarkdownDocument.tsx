@@ -323,7 +323,12 @@ export const MarkdownDocument = memo(function MarkdownDocument({
            * EN: Wraps Markdown tables in a focusable horizontal scroll region so wide tables do not expand the document layout.
            */
           table: ({ children }) => (
-            <div className="markdown-table-scroll" role="region" aria-label="文档表格" ref={observeReadingOverflow}>
+            <div
+              className="markdown-table-scroll"
+              role="region"
+              aria-label="文档表格"
+              ref={observeReadingOverflow}
+            >
               <table>{children}</table>
             </div>
           ),

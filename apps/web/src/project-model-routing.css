@@ -140,7 +140,7 @@
 .project-model-routing .routing-actions > button {
   min-height: var(--control-lg);
 }
-@container project-model-routing (max-width: 40rem) {
+@container project-model-routing (max-width: 560px) {
   .project-model-routing .routing-roles,
   .project-model-routing .routing-comparison {
     grid-template-columns: minmax(0, 1fr);

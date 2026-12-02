@@ -3,6 +3,7 @@
  * 组织交付快照、差异、证据、评审和用户复核入口，并协调预览焦点；写入权限与版本一致性仍由各专用流程校验。
  * EN: Displays delivery validation and review controls. Composes delivery snapshots, differences, evidence, reviews, and user feedback with preview-focus coordination; dedicated flows still validate write authority and revision consistency.
  */
+import { ErrorBlock } from './ErrorBlock';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { ActionBar } from './ActionBar';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -140,14 +141,29 @@ export function DeliveryReview({
       <Modal title="交付与验收" close={close} busy={reviewBusy} wide className="workflow-modal">
         <div className="form-body workflow-body delivery-overview">
           {error && (
-            <div role="alert" className="delivery-overview-error">
-              <p className="field-error delivery-overview-reading" ref={observeReadingOverflow} aria-label="交付读取失败详情">
-                {error}
-              </p>
-              <button className="text-button" onClick={() => setRetry((v) => v + 1)}>
-                重试
-              </button>
-            </div>
+            <ErrorBlock
+              structured
+              title="读取问题"
+              detail={
+                <>
+                  <p
+                    className="field-error delivery-overview-reading"
+                    ref={observeReadingOverflow}
+                    aria-label="交付读取失败详情"
+                  >
+                    {error}
+                  </p>
+                </>
+              }
+              actions={
+                <>
+                  <button className="text-button" onClick={() => setRetry((v) => v + 1)}>
+                    重试
+                  </button>
+                </>
+              }
+              announcement="alert"
+            />
           )}
           {reading && value && <p>正在重新读取，已读内容与备注保留…</p>}
           {reading && (
@@ -166,7 +182,11 @@ export function DeliveryReview({
           )}
           {value && (
             <>
-              <p className="field-help delivery-overview-reading" ref={observeReadingOverflow} aria-label="交付核验范围说明">
+              <p
+                className="field-help delivery-overview-reading"
+                ref={observeReadingOverflow}
+                aria-label="交付核验范围说明"
+              >
                 {value.limitation}
               </p>
               {value.summary && (
@@ -278,7 +298,11 @@ export function DeliveryReview({
               </section>
               {preview && (
                 <section className="workflow-preview" aria-label="所选产物预览">
-                  <p className="delivery-overview-reading" ref={observeReadingOverflow} aria-label="所选产物完整名称">
+                  <p
+                    className="delivery-overview-reading"
+                    ref={observeReadingOverflow}
+                    aria-label="所选产物完整名称"
+                  >
                     {preview.name}
                   </p>
                   <div className="workflow-actions">
@@ -489,18 +513,29 @@ function CommandEvidence({ runId, operationId }: { runId: string; operationId: s
       </button>
       {open &&
         (error ? (
-          <div className="delivery-overview-error" role="alert">
-            <p
-              className="field-error delivery-overview-reading"
-              ref={observeReadingOverflow}
-              aria-label="命令证据读取失败详情"
-            >
-              {error}
-            </p>
-            <button className="text-button" onClick={() => setRetry((value) => value + 1)}>
-              重试
-            </button>
-          </div>
+          <ErrorBlock
+            structured
+            title="读取问题"
+            detail={
+              <>
+                <p
+                  className="field-error delivery-overview-reading"
+                  ref={observeReadingOverflow}
+                  aria-label="命令证据读取失败详情"
+                >
+                  {error}
+                </p>
+              </>
+            }
+            actions={
+              <>
+                <button className="text-button" onClick={() => setRetry((value) => value + 1)}>
+                  重试
+                </button>
+              </>
+            }
+            announcement="alert"
+          />
         ) : operation ? (
           <ToolActivity
             call={{

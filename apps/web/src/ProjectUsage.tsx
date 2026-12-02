@@ -3,6 +3,7 @@
  * 按同一快照版本浏览请求明细和聚合用量，费用按币种分组并保留未知状态；不把浏览器汇总当作计费结算写入。
  * EN: Displays project request and usage accounting. Browses request detail and usage aggregates under one snapshot version, separating currencies and unknown costs without writing browser summaries as billing settlements.
  */
+import { Pagination } from './Pagination';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ProjectUsageSummary, ProjectUsageTotals } from '../../../packages/contracts/src/project-usage';
@@ -357,11 +358,17 @@ export function ProjectUsage({ projectId, openRun }: { projectId: string; openRu
               </details>
             </article>
           ))}
-          <nav className="project-actions project-usage-pagination" aria-label="项目用量任务分页">
-            <p className="field-help">
-              第 {position.trail.length + 1} 页 · 本页 {value.runs.length} 条
-              {value.page.hasMore ? ' · 还有更多任务' : ' · 已到最后一页'}
-            </p>
+          <Pagination
+            label="项目用量任务分页"
+            summary={
+              <>
+                <p className="field-help">
+                  第 {position.trail.length + 1} 页 · 本页 {value.runs.length} 条
+                  {value.page.hasMore ? ' · 还有更多任务' : ' · 已到最后一页'}
+                </p>
+              </>
+            }
+          >
             <button
               type="button"
               className="secondary"
@@ -390,7 +397,7 @@ export function ProjectUsage({ projectId, openRun }: { projectId: string; openRu
             >
               下一页任务
             </button>
-          </nav>
+          </Pagination>
         </>
       )}
     </section>

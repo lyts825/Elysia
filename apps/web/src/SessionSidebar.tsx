@@ -5,6 +5,8 @@
  * 集中呈现分页会话与项目分组，协调右键菜单、快捷键和带版本的管理操作。完整目标按需读取，列表摘要、未加载计数及旧终端只读状态各有明确处理。
  * EN: Present paged runs and project groups with context menus, shortcuts, and revision-checked actions. Load full objectives on demand and explicitly handle summaries, unknown counts, and read-only legacy terminals.
  */
+import { EmptyState } from './EmptyState';
+import { Pagination } from './Pagination';
 import { ActionBar } from './ActionBar';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { StatusBadge, statusTone, runStatusLabels } from './StatusBadge';
@@ -355,7 +357,13 @@ export function SessionSidebar({
   const actions = (target: Target): MenuAction[] => {
     const item = target.item;
     const common: MenuAction[] = [
-      { label: '重命名', icon: 'edit', shortcut: 'Ctrl+Alt+R', /** 打开当前目标的改名输入框，实际版本校验和提交留给统一确认流程。 EN: Open rename input for the current target; the shared confirmation flow performs revision checks and submission. */ action: () => showDialog(target, 'rename') },
+      {
+        label: '重命名',
+        icon: 'edit',
+        shortcut: 'Ctrl+Alt+R',
+        /** 打开当前目标的改名输入框，实际版本校验和提交留给统一确认流程。 EN: Open rename input for the current target; the shared confirmation flow performs revision checks and submission. */ action:
+          () => showDialog(target, 'rename'),
+      },
     ];
     if (target.kind === 'run') {
       const run = target.item;
@@ -380,7 +388,12 @@ export function SessionSidebar({
            */
           action: () => setValue(`unread:run:${run.id}`, !flag(`unread:run:${run.id}`)),
         },
-        { label: '打开对话', icon: 'chat', /** 选择当前会话，通过父组件的导航流程处理详情切换和离开保护。 EN: Select the run through parent navigation, which handles detail switching and leave protection. */ action: () => selectRun(run) },
+        {
+          label: '打开对话',
+          icon: 'chat',
+          /** 选择当前会话，通过父组件的导航流程处理详情切换和离开保护。 EN: Select the run through parent navigation, which handles detail switching and leave protection. */ action:
+            () => selectRun(run),
+        },
         {
           label: '以此目标新建',
           icon: 'plus',
@@ -390,7 +403,12 @@ export function SessionSidebar({
            */
           action: () => create(run.projectId || '', () => readFullObjective(run)),
         },
-        { label: '复制名称', icon: 'copy', /** 复制当前会话标题或其目标回退文本，复用统一剪贴板错误处理。 EN: Copy the run title or objective fallback using the shared clipboard error handling. */ action: () => void copy(title(target)) },
+        {
+          label: '复制名称',
+          icon: 'copy',
+          /** 复制当前会话标题或其目标回退文本，复用统一剪贴板错误处理。 EN: Copy the run title or objective fallback using the shared clipboard error handling. */ action:
+            () => void copy(title(target)),
+        },
         {
           label: '复制目标',
           icon: 'copy',
@@ -404,7 +422,12 @@ export function SessionSidebar({
     } else {
       const project = target.item;
       common.push(
-        { label: terminal ? '新建终端任务' : '新建项目对话', icon: 'plus', /** 在当前项目中新建会话，项目标识随动作传递以维持正确归属。 EN: Create a new conversation in the current project, carrying its ID to preserve ownership. */ action: () => create(project.id) },
+        {
+          label: terminal ? '新建终端任务' : '新建项目对话',
+          icon: 'plus',
+          /** 在当前项目中新建会话，项目标识随动作传递以维持正确归属。 EN: Create a new conversation in the current project, carrying its ID to preserve ownership. */ action:
+            () => create(project.id),
+        },
         {
           label: flag(`collapsed:project:${project.id}`) ? '展开项目' : '收起项目',
           icon: 'chevron',
@@ -414,9 +437,24 @@ export function SessionSidebar({
            */
           action: () => setValue(`collapsed:project:${project.id}`, !flag(`collapsed:project:${project.id}`)),
         },
-        { label: '浏览项目资料', icon: 'folder', /** 打开项目文件入口，交由父组件协调文件视图及导航状态。 EN: Open project files through the parent callback that coordinates the file view and navigation. */ action: () => files(project) },
-        { label: '移动到项目空间', icon: 'grid', /** 为当前项目打开移动对话框，待用户选择目标空间后再提交。 EN: Open the project move dialog and defer submission until a destination space is selected. */ action: () => showDialog(target, 'move') },
-        { label: '复制文件夹路径', icon: 'copy', /** 复制当前项目资料目录的完整路径，便于在外部工具中定位资料。 EN: Copy the complete project workspace path for locating its files in external tools. */ action: () => void copy(project.workspaceRoot) },
+        {
+          label: '浏览项目资料',
+          icon: 'folder',
+          /** 打开项目文件入口，交由父组件协调文件视图及导航状态。 EN: Open project files through the parent callback that coordinates the file view and navigation. */ action:
+            () => files(project),
+        },
+        {
+          label: '移动到项目空间',
+          icon: 'grid',
+          /** 为当前项目打开移动对话框，待用户选择目标空间后再提交。 EN: Open the project move dialog and defer submission until a destination space is selected. */ action:
+            () => showDialog(target, 'move'),
+        },
+        {
+          label: '复制文件夹路径',
+          icon: 'copy',
+          /** 复制当前项目资料目录的完整路径，便于在外部工具中定位资料。 EN: Copy the complete project workspace path for locating its files in external tools. */ action:
+            () => void copy(project.workspaceRoot),
+        },
       );
     }
     common.push(
@@ -430,7 +468,13 @@ export function SessionSidebar({
          */
         action: () => void update(target, { archived: !item.archived }),
       },
-      { label: '永久删除', icon: 'trash', danger: true, /** 打开永久删除确认，保持具体删除与版本核对集中在统一对话框流程。 EN: Open permanent-deletion confirmation, leaving deletion and revision validation to the shared dialog flow. */ action: () => showDialog(target, 'delete') },
+      {
+        label: '永久删除',
+        icon: 'trash',
+        danger: true,
+        /** 打开永久删除确认，保持具体删除与版本核对集中在统一对话框流程。 EN: Open permanent-deletion confirmation, leaving deletion and revision validation to the shared dialog flow. */ action:
+          () => showDialog(target, 'delete'),
+      },
     );
     return target.kind === 'run' && readOnlyRun(target.item)
       ? common.filter((action) => !['重命名', '归档', '恢复归档', '永久删除'].includes(action.label))
@@ -601,15 +645,22 @@ export function SessionSidebar({
    */
   const heading = (key: string, label: string, count: number, extra?: React.ReactNode) => (
     <div className="side-heading session-heading">
-      <button
-        className="group-toggle"
-        aria-expanded={!flag(`collapsed:${key}`)}
-        onClick={() => setValue(`collapsed:${key}`, !flag(`collapsed:${key}`))}
-      >
-        <Icon name="chevron" size={13} />
-        <span>{label}</span>
-        <small>{count}</small>
-      </button>
+      {count === 0 ? (
+        <span className="group-toggle">
+          <span>{label}</span>
+          <small>0</small>
+        </span>
+      ) : (
+        <button
+          className="group-toggle"
+          aria-expanded={!flag(`collapsed:${key}`)}
+          onClick={() => setValue(`collapsed:${key}`, !flag(`collapsed:${key}`))}
+        >
+          <Icon name="chevron" size={13} />
+          <span>{label}</span>
+          <small>{count}</small>
+        </button>
+      )}
       {extra}
     </div>
   );
@@ -647,7 +698,12 @@ export function SessionSidebar({
           )}
         </div>
         {clipboardError && (
-          <p className="session-error" role="alert" aria-label="会话操作失败详情" ref={observeReadingOverflow}>
+          <p
+            className="session-error"
+            role="alert"
+            aria-label="会话操作失败详情"
+            ref={observeReadingOverflow}
+          >
             {clipboardError}
           </p>
         )}
@@ -709,7 +765,7 @@ export function SessionSidebar({
                 </button>
               </div>,
             )}
-            {(!flag('collapsed:projects') || query) && (
+            {(!activeProjects.length || !flag('collapsed:projects') || query) && (
               <nav className="project-list" aria-label="项目">
                 {activeProjects.map((project) => {
                   const children = ordered(
@@ -793,7 +849,7 @@ export function SessionSidebar({
                   <Icon name="plus" size={15} />
                 </button>,
               )}
-              {(!flag('collapsed:chats') || query) && (
+              {(!chats.length || !flag('collapsed:chats') || query) && (
                 <div className="history-list">
                   {chats.map((run) => runRow(run))}
                   {!chats.length && (
@@ -806,7 +862,14 @@ export function SessionSidebar({
           {query &&
             !visibleRuns.some(matches) &&
             !activeProjects.some((p) => p.name.toLocaleLowerCase().includes(query)) && (
-              <p className="sidebar-muted">没有匹配的项目或会话。</p>
+              <EmptyState
+                title="没有匹配的项目或会话"
+                action={
+                  <button type="button" className="text-button" onClick={clearSearch}>
+                    清除搜索
+                  </button>
+                }
+              />
             )}
         </div>
         {listReadCoverage && !listReadCoverage.complete && (
@@ -816,39 +879,48 @@ export function SessionSidebar({
           </div>
         )}
         {listPage && listNavigate && (listPage.total > 0 || listBusy || listError) && (
-          <nav className="session-pagination" aria-label="会话列表分页">
-            <span>
-              {listBusy
-                ? '读取会话…'
-                : `${listDynamic ? '已载入' : '本页'} ${runs.length} / ${listReadCoverage && !listReadCoverage.complete ? '已知' : '共'} ${listPage.total} 个会话`}
-            </span>
+          <Pagination
+            label="会话列表分页"
+            summary={
+              <>
+                <span>
+                  {listBusy
+                    ? '读取会话…'
+                    : `${listDynamic ? '已载入' : '本页'} ${runs.length} / ${listReadCoverage && !listReadCoverage.complete ? '已知' : '共'} ${listPage.total} 个会话`}
+                </span>
+              </>
+            }
+          >
             {listError && (
-              <span className="session-error" role="alert" aria-label="会话列表读取失败详情" ref={observeReadingOverflow}>
+              <span
+                className="session-error"
+                role="alert"
+                aria-label="会话列表读取失败详情"
+                ref={observeReadingOverflow}
+              >
                 {listError}
               </span>
             )}
             {listWindowLimited && <span>已达本段上限，可点击加载更早会话继续。</span>}
-            <div>
-              {!listDynamic && (
-                <button disabled={busy || listBusy || !listTrail} onClick={() => listNavigate('newer')}>
-                  更新会话
-                </button>
-              )}
-              {(!listDynamic || listPage.nextBefore || listError || listBusy) && (
-                <button
-                  disabled={busy || listBusy || !listPage.nextBefore}
-                  onClick={() => listNavigate('older')}
-                >
-                  {listError ? '重试加载' : listDynamic ? '加载更早会话' : '更早会话'}
-                </button>
-              )}
-              {(listPage.before || (listDynamic && (listTrail || listWindowLimited))) && (
-                <button disabled={busy || listBusy} onClick={() => listNavigate('latest')}>
-                  返回最新
-                </button>
-              )}
-            </div>
-          </nav>
+            {!listDynamic && (
+              <button disabled={busy || listBusy || !listTrail} onClick={() => listNavigate('newer')}>
+                更新会话
+              </button>
+            )}
+            {(!listDynamic || listPage.nextBefore || listError || listBusy) && (
+              <button
+                disabled={busy || listBusy || !listPage.nextBefore}
+                onClick={() => listNavigate('older')}
+              >
+                {listError ? '重试加载' : listDynamic ? '加载更早会话' : '更早会话'}
+              </button>
+            )}
+            {(listPage.before || (listDynamic && (listTrail || listWindowLimited))) && (
+              <button disabled={busy || listBusy} onClick={() => listNavigate('latest')}>
+                返回最新
+              </button>
+            )}
+          </Pagination>
         )}
       </div>
       {menu &&
@@ -949,7 +1021,12 @@ export function SessionSidebar({
             >
               <div className="form-body">
                 {error && (
-                  <p className="session-error" role="alert" aria-label="保存失败详情" ref={observeReadingOverflow}>
+                  <p
+                    className="session-error"
+                    role="alert"
+                    aria-label="保存失败详情"
+                    ref={observeReadingOverflow}
+                  >
                     {error}
                   </p>
                 )}

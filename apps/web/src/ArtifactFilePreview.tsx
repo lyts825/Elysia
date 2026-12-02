@@ -3,6 +3,7 @@
  * 把冻结产物或终端日志来源交给统一文件阅读视图，管理读取与定位；不从文件名推断其他版本正文。
  * EN: Previews artifact file content and optionally exposes terminal log context. Routes frozen artifacts or terminal-log sources through the shared file reader with loading and location state; it does not infer another revision from a filename.
  */
+import { Notice } from './Notice';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import { FilePageControls, formatFileBytes } from './FilePageControls';
@@ -369,17 +370,9 @@ export function ArtifactFilePreview({
           )}
         </section>
       )}
-      {reader.notice && (
-        <p className="file-read-notice" role="status">
-          {reader.notice}
-        </p>
-      )}
-      {loading && (
-        <p className="file-loading">
-          正在核对并读取产物…
-        </p>
-      )}
-      {loading && value && <p className="file-read-notice">下方保留上次已读片段，当前读取尚未完成。</p>}
+      {reader.notice && <Notice title={<>{reader.notice}</>} role="status" />}
+      {loading && <p className="file-loading">正在核对并读取产物…</p>}
+      {loading && value && <Notice title={<>下方保留上次已读片段，当前读取尚未完成。</>} role="none" />}
       {error && (
         <div className="artifact-preview-issue" role="alert">
           <p

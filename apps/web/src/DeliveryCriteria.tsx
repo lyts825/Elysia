@@ -3,8 +3,10 @@
  * 逐页展示验收项及其证据，把所有读取绑定到运行与根修订基线；版本变化保留已读内容并请求重新核对。
  * EN: Displays delivery acceptance criteria and their evidence. Paginates criteria and evidence against a shared run/root-revision baseline, retaining loaded content and requesting review when revisions change.
  */
+import { ErrorBlock } from './ErrorBlock';
+import { Pagination } from './Pagination';
 import { observeReadingOverflow } from './useOverflowFocusable';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type {
   DeliveryCriterion,
   DeliveryEvidence,
@@ -95,6 +97,9 @@ export function DeliveryCriteria({
   const [stale, setStale] = useState(false);
   const reader = usePageRead(initial, () => setStale(true));
   const page = value.criteriaPage;
+  const [position, setPosition] = useState(0);
+  const detailId = useId();
+  const selected = value.criteria[position];
   /**
    * 按验收项偏移读取同一根修订的交付页，成功后替换当前页；并发与错误由共用读取器管理。
    * EN: Loads a delivery criteria page at the supplied offset against the same root revision; the shared reader handles concurrency and errors before replacing the page.
@@ -102,7 +107,10 @@ export function DeliveryCriteria({
   const load = (offset: number) =>
     reader.read<DeliveryReview>(
       `/runs/${initial.runId}/delivery?criteriaOffset=${offset}&expectedRootRevision=${initial.rootRevision}`,
-      setValue,
+      (next) => {
+        setValue(next);
+        setPosition(0);
+      },
     );
   return (
     <section className="delivery-criteria" aria-label="逐项验收">
@@ -113,30 +121,89 @@ export function DeliveryCriteria({
         </span>
       </header>
       {stale && (
-        <div className="workflow-read-error" role="alert">
-          <p>{changed}</p>
-          <button className="text-button" onClick={reload}>
-            重新读取交付
-          </button>
+        <ErrorBlock
+          structured
+          title="读取问题"
+          detail={
+            <>
+              <p>{changed}</p>
+            </>
+          }
+          actions={
+            <>
+              <button className="text-button" onClick={reload}>
+                重新读取交付
+              </button>
+            </>
+          }
+          announcement="alert"
+        />
+      )}
+      {selected && (
+        <div className="delivery-criteria-layout">
+          <div className="delivery-criteria-picker">
+            <label>
+              本页验收项
+              <select
+                size={Math.min(6, value.criteria.length)}
+                value={position}
+                aria-controls={detailId}
+                onChange={(event) => setPosition(Number(event.target.value))}
+              >
+                {value.criteria.map((criterion, i) => (
+                  <option key={criterion.index} value={i}>
+                    第 {criterion.index + 1} 项
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="delivery-criteria-step">
+              <button
+                type="button"
+                className="secondary"
+                disabled={position === 0}
+                onClick={() => setPosition(position - 1)}
+              >
+                上一项
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={position + 1 >= value.criteria.length}
+                onClick={() => setPosition(position + 1)}
+              >
+                下一项
+              </button>
+            </div>
+          </div>
+          <div id={detailId}>
+            {value.criteria.map((criterion, i) => (
+              <div key={`${page.offset}:${criterion.index}`} hidden={i !== position}>
+                <CriterionEvidence
+                  criterion={criterion}
+                  snapshot={initial}
+                  evidence={evidence}
+                  disabled={stale || reader.busy}
+                  stale={() => setStale(true)}
+                  note={criterionNote?.(criterion)}
+                />
+              </div>
+            ))}
+          </div>
         </div>
       )}
-      {value.criteria.map((criterion) => (
-        <CriterionEvidence
-          key={`${page.offset}:${criterion.index}`}
-          criterion={criterion}
-          snapshot={initial}
-          evidence={evidence}
-          disabled={stale || reader.busy}
-          stale={() => setStale(true)}
-          note={criterionNote?.(criterion)}
-        />
-      ))}
-      <div className="workflow-pagination" aria-label="验收项分页">
-        <span className="workflow-pagination-summary">
-          {page.total
-            ? `验收项 ${page.offset + 1}–${page.offset + value.criteria.length} / ${page.total}`
-            : '没有登记的验收项'}
-        </span>
+      <Pagination
+        label="验收项分页"
+        summary={
+          <>
+            <span className="workflow-pagination-summary">
+              {page.total
+                ? `验收项 ${page.offset + 1}–${page.offset + value.criteria.length} / ${page.total}`
+                : '没有登记的验收项'}
+            </span>
+          </>
+        }
+      >
         <div className="workflow-pagination-actions">
           {page.offset > 0 && (
             <button
@@ -157,7 +224,7 @@ export function DeliveryCriteria({
             </button>
           )}
         </div>
-      </div>
+      </Pagination>
       {reader.error && (
         <p
           className="workflow-read-error delivery-criteria-reading"

@@ -6,10 +6,10 @@
  * 本模块负责任务列表的筛选、游标分页、周期刷新、打开详情及通知偏好交互；筛选轨迹由父层持有，列表投影只供展示，实际导航由外层读取完整详情后处理。
  * EN: Owns task-list filtering, cursor paging, periodic refresh, detail opening, and notification preferences. The parent retains filter history; list projections support display while outer navigation rereads full detail.
  */
-import { observeReadingOverflow } from './useOverflowFocusable';
+import { observeReadingOverflow, useReadingRef } from './useOverflowFocusable';
 import { SegmentedTabs } from './SegmentedTabs';
 import { groupTaskCenterPage } from './TaskCenterPresentation';
-import { StatusBadge } from './StatusBadge';
+import { StatusBadge, statusTone } from './StatusBadge';
 import { ErrorBlock } from './ErrorBlock';
 import { Pagination } from './Pagination';
 import { EmptyState } from './EmptyState';
@@ -98,6 +98,7 @@ export function TaskCenter({
   const [opening, setOpening] = useState('');
   const [openingError, setOpeningError] = useState<{ id: string; message: string }>();
   const openingErrorRef = useRef<HTMLParagraphElement>(null);
+  const openingErrorRefReader = useReadingRef(openingErrorRef);
   const queryInput = useRef<HTMLInputElement>(null);
   const openingFocus = useRef<{
     origin: HTMLButtonElement;
@@ -236,7 +237,15 @@ export function TaskCenter({
   }, [api, state, changeState, retry, surface]);
   const filtered = !!(state.filter !== 'attention' || state.query || state.projectId || state.reviewFilter);
   const restoreFilters = () => {
-    changeState({ ...state, filter: 'attention', query: '', projectId: '', reviewFilter: undefined, before: '', trail: [] });
+    changeState({
+      ...state,
+      filter: 'attention',
+      query: '',
+      projectId: '',
+      reviewFilter: undefined,
+      before: '',
+      trail: [],
+    });
     queryInput.current?.focus({ preventScroll: true });
   };
   const groups = groupTaskCenterPage(result?.items ?? [], state.filter === 'attention');
@@ -249,9 +258,14 @@ export function TaskCenter({
       className="task-center"
     >
       <div className="task-center-body">
-        <SegmentedTabs label="任务状态筛选" className="task-center-filters" keyboard="roving" value={state.filter}
-          items={(Object.keys(labels) as TaskCenterFilter[]).map(id => ({ id, label: labels[id] }))}
-          onChange={filter => changeState({ ...state, filter, before: '', trail: [] })} />
+        <SegmentedTabs
+          label="任务状态筛选"
+          className="task-center-filters"
+          keyboard="roving"
+          value={state.filter}
+          items={(Object.keys(labels) as TaskCenterFilter[]).map((id) => ({ id, label: labels[id] }))}
+          onChange={(filter) => changeState({ ...state, filter, before: '', trail: [] })}
+        />
         {state.filter === 'attention' && (
           <p className="task-center-attention-summary">
             这里显示待回应、待核验、待复核的任务，以及失败和读取异常。自动等待和主动暂停请到“全部”查看。
@@ -387,12 +401,15 @@ export function TaskCenter({
           </p>
         )}
         {notificationHealth.pending > 0 && (
-          <p className="task-center-empty">
-            {notificationHealth.pending} 项状态通知正在重试…
-          </p>
+          <p className="task-center-empty">{notificationHealth.pending} 项状态通知正在重试…</p>
         )}
         {error && (
-          <ErrorBlock title="任务列表读取失败" detail={error} onRetry={() => setRetry(value => value + 1)} busy={loading} />
+          <ErrorBlock
+            title="任务列表读取失败"
+            detail={error}
+            onRetry={() => setRetry((value) => value + 1)}
+            busy={loading}
+          />
         )}
         {result?.projectionCoverage && !result.projectionCoverage.complete && (
           <div className="task-center-review-issue" role="status">
@@ -435,155 +452,199 @@ export function TaskCenter({
           </div>
         )}
         <div className="task-center-list" aria-busy={loading}>
-          {groups.map(group => <section key={group.label || 'results'} className="center-result-group">
-            {group.label && <h3>{group.label} <small>本页 {group.items.length} 项</small></h3>}
-            {group.items.map((item) => {
-            const presentation = taskCenterPresentation(item);
-            return (
-              <div key={item.id} className="task-center-item">
-                <button
-                  className="task-center-row"
-                  aria-label={`${item.title}，${presentation.status}，${presentation.action}`}
-                  disabled={!!opening}
-                  onClick={(event) => {
-                    /**
-                     * 跟踪导航期间的焦点/指针变化；失败反馈不能打断用户已开始的其他操作。
-                     *
-                     * EN: Tracks focus/pointer changes during navigation so failure feedback does not interrupt another action.
-                     */
-                    openingFocus.current?.controller.abort();
-                    const focus = {
-                      origin: event.currentTarget,
-                      active: true,
-                      controller: new AbortController(),
-                    };
-                    openingFocus.current = focus;
-                    const options = { signal: focus.controller.signal, capture: true };
-                    document.addEventListener(
-                      'focusin',
-                      (event) => {
-                        if (event.target !== focus.origin && event.target !== document.body)
-                          focus.active = false;
-                      },
-                      options,
-                    );
-                    document.addEventListener(
-                      'pointerdown',
-                      (event) => {
-                        if (!focus.origin.contains(event.target as Node)) focus.active = false;
-                      },
-                      options,
-                    );
-                    window.addEventListener(
-                      'blur',
-                      (event) => {
-                        if (event.target === window) focus.active = false;
-                      },
-                      options,
-                    );
-                    setOpening(item.id);
-                    setOpeningError(undefined);
-                    void openRun(item.id, presentation.target)
-                      .then(() => {
-                        focus.controller.abort();
-                        if (openingFocus.current === focus) openingFocus.current = undefined;
-                      })
-                      .catch((issue) => {
-                        if (openingFocus.current !== focus) return;
-                        setOpeningError({
-                          id: item.id,
-                          message: issue instanceof Error ? issue.message : '无法打开对话。',
-                        });
-                      })
-                      .finally(() => setOpening(''));
-                  }}
-                >
-                  <StatusBadge tone={item.readIssue || item.reviewIssue || item.category === 'unavailable' || item.category === 'failed' ? 'danger' : item.category === 'running' ? 'accent' : item.category === 'done' ? 'neutral' : 'warning'} label={presentation.status} />
-                  <span className="task-center-description">
-                    <strong title={item.title}>{item.title}</strong>
-                    <small>
-                      {projectsById.get(item.projectId)?.name ||
-                        (item.kind === 'chat' ? '独立对话' : '项目任务')}
-                    </small>
-                    {!item.readIssue && !item.reviewIssue && presentation.review && item.reviewStatus && (
-                      <small className="task-center-review-status">
-                        用户复核：{reviewStatusLabels[item.reviewStatus]}
-                      </small>
-                    )}
-                    {presentation.hint && <small>{presentation.hint}</small>}
-                  </span>
-                  <span className="task-center-action" role={opening === item.id ? 'status' : undefined}>
-                    {opening === item.id ? '正在打开…' : presentation.action}
-                  </span>
-                  <Icon name={opening === item.id ? 'refresh' : 'chevron'} size={16} />
-                </button>
-                {(item.readIssue || item.reviewIssue) && (
-                  <p
-                    className="task-center-item-issue"
-                    role="region"
-                    aria-label={`${item.title}的读取问题`}
-                    ref={observeReadingOverflow}
-                  >
-                    {item.readIssue
-                      ? item.readIssue.message
-                      : `用户复核：暂不可读 · ${item.reviewIssue!.message}`}
-                  </p>
-                )}
-                {openingError?.id === item.id && (
-                  <div className="task-center-open-error" role="alert">
-                    <strong>无法打开此任务，请重试上方入口。</strong>
-                    <p
-                      ref={openingErrorRef}
-                      className="task-center-error-detail"
-                      role="region"
-                      aria-label="任务打开失败详情"
-                      tabIndex={0}
+          {groups.map((group) => (
+            <section key={group.label || 'results'} className="center-result-group">
+              {group.label && (
+                <h3>
+                  {group.label} <small>本页 {group.items.length} 项</small>
+                </h3>
+              )}
+              {group.items.map((item) => {
+                const presentation = taskCenterPresentation(item);
+                return (
+                  <div key={item.id} className="task-center-item">
+                    <button
+                      className="task-center-row"
+                      aria-label={`${item.title}，${presentation.status}，${presentation.action}`}
+                      disabled={!!opening}
+                      onClick={(event) => {
+                        /**
+                         * 跟踪导航期间的焦点/指针变化；失败反馈不能打断用户已开始的其他操作。
+                         *
+                         * EN: Tracks focus/pointer changes during navigation so failure feedback does not interrupt another action.
+                         */
+                        openingFocus.current?.controller.abort();
+                        const focus = {
+                          origin: event.currentTarget,
+                          active: true,
+                          controller: new AbortController(),
+                        };
+                        openingFocus.current = focus;
+                        const options = { signal: focus.controller.signal, capture: true };
+                        document.addEventListener(
+                          'focusin',
+                          (event) => {
+                            if (event.target !== focus.origin && event.target !== document.body)
+                              focus.active = false;
+                          },
+                          options,
+                        );
+                        document.addEventListener(
+                          'pointerdown',
+                          (event) => {
+                            if (!focus.origin.contains(event.target as Node)) focus.active = false;
+                          },
+                          options,
+                        );
+                        window.addEventListener(
+                          'blur',
+                          (event) => {
+                            if (event.target === window) focus.active = false;
+                          },
+                          options,
+                        );
+                        setOpening(item.id);
+                        setOpeningError(undefined);
+                        void openRun(item.id, presentation.target)
+                          .then(() => {
+                            focus.controller.abort();
+                            if (openingFocus.current === focus) openingFocus.current = undefined;
+                          })
+                          .catch((issue) => {
+                            if (openingFocus.current !== focus) return;
+                            setOpeningError({
+                              id: item.id,
+                              message: issue instanceof Error ? issue.message : '无法打开对话。',
+                            });
+                          })
+                          .finally(() => setOpening(''));
+                      }}
                     >
-                      {openingError.message}
-                    </p>
+                      <StatusBadge
+                        tone={
+                          item.readIssue ||
+                          item.reviewIssue ||
+                          item.category === 'unavailable' ||
+                          item.category === 'failed'
+                            ? 'danger'
+                            : item.category === 'running'
+                              ? 'accent'
+                              : item.category === 'done'
+                                ? statusTone(item.status ?? '')
+                                : 'warning'
+                        }
+                        label={presentation.status}
+                      />
+                      <span className="task-center-description">
+                        <strong title={item.title}>{item.title}</strong>
+                        <small>
+                          {projectsById.get(item.projectId)?.name ||
+                            (item.kind === 'chat' ? '独立对话' : '项目任务')}
+                        </small>
+                        {!item.readIssue && !item.reviewIssue && presentation.review && item.reviewStatus && (
+                          <small className="task-center-review-status">
+                            用户复核：{reviewStatusLabels[item.reviewStatus]}
+                          </small>
+                        )}
+                        {presentation.hint && <small>{presentation.hint}</small>}
+                      </span>
+                      <span className="task-center-action" role={opening === item.id ? 'status' : undefined}>
+                        {opening === item.id ? '正在打开…' : presentation.action}
+                      </span>
+                      <Icon name={opening === item.id ? 'refresh' : 'chevron'} size={16} />
+                    </button>
+                    {(item.readIssue || item.reviewIssue) && (
+                      <p
+                        className="task-center-item-issue"
+                        role="region"
+                        aria-label={`${item.title}的读取问题`}
+                        ref={observeReadingOverflow}
+                      >
+                        {item.readIssue
+                          ? item.readIssue.message
+                          : `用户复核：暂不可读 · ${item.reviewIssue!.message}`}
+                      </p>
+                    )}
+                    {openingError?.id === item.id && (
+                      <div className="task-center-open-error" role="alert">
+                        <strong>无法打开此任务，请重试上方入口。</strong>
+                        <p
+                          ref={openingErrorRefReader}
+                          className="task-center-error-detail"
+                          role="region"
+                          aria-label="任务打开失败详情"
+                        >
+                          {openingError.message}
+                        </p>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            );
-          })}</section>)}
-          {!result?.items.length && (loading ? <p className="field-help">正在读取任务…</p> : !error && result ?
-            <EmptyState title={((result.projectionCoverage && !result.projectionCoverage.complete) || (result.reviewCoverage && !result.reviewCoverage.complete))
-              ? '当前没有可列出的匹配项，仍有读取异常待处理。' : filtered ? '当前筛选无匹配任务' : '当前范围没有需要处理的事项'}
-              action={filtered && <button type="button" className="text-button" onClick={restoreFilters}>清除筛选</button>} /> : null)}
+                );
+              })}
+            </section>
+          ))}
+          {!result?.items.length &&
+            (loading ? (
+              <p className="field-help">正在读取任务…</p>
+            ) : !error && result ? (
+              <EmptyState
+                title={
+                  (result.projectionCoverage && !result.projectionCoverage.complete) ||
+                  (result.reviewCoverage && !result.reviewCoverage.complete)
+                    ? '当前没有可列出的匹配项，仍有读取异常待处理。'
+                    : filtered
+                      ? '当前筛选无匹配任务'
+                      : '当前范围没有需要处理的事项'
+                }
+                action={
+                  filtered && (
+                    <button type="button" className="text-button" onClick={restoreFilters}>
+                      清除筛选
+                    </button>
+                  )
+                }
+              />
+            ) : null)}
         </div>
       </div>
-      <Pagination label="任务中心分页" busy={loading} summary={<span>
-          {result
-            ? `${result.projectionCoverage && !result.projectionCoverage.complete ? '当前可列出' : (state.reviewFilter || state.filter === 'attention') && result.reviewCoverage && !result.reviewCoverage.complete ? '已知匹配' : '共'} ${result.page.total} 项`
-            : '每页最多 40 项'}
-          {result && (
-            <small>
-              第 {state.trail.length + 1} 页 · 本页 {result.items.length} 项
-            </small>
-          )}
-        </span>}>
-          <button
-            className="secondary"
-            disabled={loading || !state.trail.length}
-            onClick={() =>
-              changeState({ ...state, before: state.trail.at(-1)!, trail: state.trail.slice(0, -1) })
-            }
-          >
-            上一页
-          </button>
-          <button
-            className="secondary"
-            disabled={loading || !result?.page.nextBefore}
-            onClick={() =>
-              changeState({
-                ...state,
-                before: result!.page.nextBefore!,
-                trail: [...state.trail, state.before],
-              })
-            }
-          >
-            下一页
-          </button>
+      <Pagination
+        label="任务中心分页"
+        busy={loading}
+        summary={
+          <span>
+            {result
+              ? `${result.projectionCoverage && !result.projectionCoverage.complete ? '当前可列出' : (state.reviewFilter || state.filter === 'attention') && result.reviewCoverage && !result.reviewCoverage.complete ? '已知匹配' : '共'} ${result.page.total} 项`
+              : '每页最多 40 项'}
+            {result && (
+              <small>
+                第 {state.trail.length + 1} 页 · 本页 {result.items.length} 项
+              </small>
+            )}
+          </span>
+        }
+      >
+        <button
+          className="secondary"
+          disabled={loading || !state.trail.length}
+          onClick={() =>
+            changeState({ ...state, before: state.trail.at(-1)!, trail: state.trail.slice(0, -1) })
+          }
+        >
+          上一页
+        </button>
+        <button
+          className="secondary"
+          disabled={loading || !result?.page.nextBefore}
+          onClick={() =>
+            changeState({
+              ...state,
+              before: result!.page.nextBefore!,
+              trail: [...state.trail, state.before],
+            })
+          }
+        >
+          下一页
+        </button>
       </Pagination>
     </Modal>
   );

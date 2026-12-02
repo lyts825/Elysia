@@ -3,6 +3,8 @@
  * 为带入备注记录逐项复验、证据和处理结论，保存绑定四层版本依据；交付变化后保留输入并核对真实保存结果。
  * EN: Records source-note resolutions and their state. Records per-note retests, evidence, and resolutions with four-layer revision evidence; delivery changes retain input and require reconciliation of actual save outcomes.
  */
+import { Notice } from './Notice';
+import { ErrorBlock } from './ErrorBlock';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import type {
@@ -287,7 +289,7 @@ export function SourceNoteResolutions({
       </p>
       {reading && <p>正在读取来源意见复验…</p>}
       {!reading && current && !current.writable && (
-        <p className="source-resolution-notice">当前来源意见仅供阅读，暂不能保存复验。</p>
+        <Notice title={<>当前来源意见仅供阅读，暂不能保存复验。</>} role="none" />
       )}
       {!draft && (
         <p className="field-error" role="alert">
@@ -295,25 +297,37 @@ export function SourceNoteResolutions({
         </p>
       )}
       {error && (
-        <div className="field-error workflow-read-error" role="alert">
-          <p className="source-resolution-reading" role="region" aria-label="来源复验问题全文" ref={observeReadingOverflow}>
-            {error}
-          </p>
-          <button
-            type="button"
-            className="secondary"
-            disabled={reading || saving !== undefined}
-            onClick={conflict ? reload : () => setRetry((n) => n + 1)}
-          >
-            重新读取，保留输入
-          </button>
-        </div>
+        <ErrorBlock
+          structured
+          title="读取问题"
+          detail={
+            <>
+              <p
+                className="source-resolution-reading"
+                role="region"
+                aria-label="来源复验问题全文"
+                ref={observeReadingOverflow}
+              >
+                {error}
+              </p>
+            </>
+          }
+          actions={
+            <>
+              <button
+                type="button"
+                className="secondary"
+                disabled={reading || saving !== undefined}
+                onClick={conflict ? reload : () => setRetry((n) => n + 1)}
+              >
+                重新读取，保留输入
+              </button>
+            </>
+          }
+          announcement="alert"
+        />
       )}
-      {notice && (
-        <p className="source-resolution-notice" role="status">
-          {notice}
-        </p>
-      )}
+      {notice && <Notice title={<>{notice}</>} role="status" />}
       {current?.items.map((row) => {
         const key = `${current.sourceHash}:${row.noteIndex}`,
           item = draft?.items[key],

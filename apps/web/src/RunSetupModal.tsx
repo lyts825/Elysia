@@ -334,7 +334,12 @@ export function RunModal({
               {!chat && projectName && (
                 <>
                   <p className="field-help">所属项目</p>
-                  <p className="run-setup-reading" role="region" aria-label="所属项目完整名称" ref={observeReadingOverflow}>
+                  <p
+                    className="run-setup-reading"
+                    role="region"
+                    aria-label="所属项目完整名称"
+                    ref={observeReadingOverflow}
+                  >
                     {projectName}
                   </p>
                 </>
@@ -556,13 +561,18 @@ export function RunModal({
             )}
             {!chat && !terminal && (
               <>
-                <Field label="补充资料路径（可选，每行一项）">{field => (<textarea {...field}
-                    value={inputs}
-                    disabled={busy}
-                    onChange={(e) => setInputs(e.target.value)}
-                    placeholder="已可读取整个项目目录；可在此指定重点文件"
-                    rows={2}
-                  />)}</Field>
+                <Field label="补充资料路径（可选，每行一项）">
+                  {(field) => (
+                    <textarea
+                      {...field}
+                      value={inputs}
+                      disabled={busy}
+                      onChange={(e) => setInputs(e.target.value)}
+                      placeholder="已可读取整个项目目录；可在此指定重点文件"
+                      rows={2}
+                    />
+                  )}
+                </Field>
                 <details className="permission-card">
                   <summary>
                     执行范围 · 项目内读取{write ? ' · 任务目录写入' : ''}
@@ -616,20 +626,30 @@ export function RunModal({
             )}
             {!terminal && (
               <div className="form-columns">
-                <Field label="模型请求上限">{field => (<input {...field}
-                    type="number"
-                    min={1}
-                    value={maxRequests}
-                    disabled={busy}
-                    onChange={(e) => setMaxRequests(Number(e.target.value))}
-                  />)}</Field>
-                <Field label="Token 上限">{field => (<input {...field}
-                    type="number"
-                    min={1000}
-                    value={maxTokens}
-                    disabled={busy}
-                    onChange={(e) => setMaxTokens(Number(e.target.value))}
-                  />)}</Field>
+                <Field label="模型请求上限">
+                  {(field) => (
+                    <input
+                      {...field}
+                      type="number"
+                      min={1}
+                      value={maxRequests}
+                      disabled={busy}
+                      onChange={(e) => setMaxRequests(Number(e.target.value))}
+                    />
+                  )}
+                </Field>
+                <Field label="Token 上限">
+                  {(field) => (
+                    <input
+                      {...field}
+                      type="number"
+                      min={1000}
+                      value={maxTokens}
+                      disabled={busy}
+                      onChange={(e) => setMaxTokens(Number(e.target.value))}
+                    />
+                  )}
+                </Field>
                 {maxCost !== null && (
                   <label>
                     费用预算

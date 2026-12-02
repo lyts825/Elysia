@@ -12,10 +12,23 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
-.center-result-group { display: grid; gap: var(--space-2); min-width: 0; }
-.center-result-group > h3 { margin: var(--space-2) 0 0; font-size: var(--font-md); }
-.center-result-group > h3 small { font-size: var(--font-xs); color: var(--muted); }
-.task-center > .ui-pagination { flex: none; padding-inline: var(--space-4); }
+.center-result-group {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.center-result-group > h3 {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-md);
+}
+.center-result-group > h3 small {
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+.task-center > .ui-pagination {
+  flex: none;
+  padding-inline: var(--space-4);
+}
 .task-center-filters {
   display: flex;
   gap: var(--space-2);
@@ -170,60 +183,10 @@
 .task-center-description .task-center-review-status {
   color: var(--accent-strong);
 }
-.task-center-status {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 5em;
-  white-space: nowrap;
-  text-align: center;
-  color: var(--accent-strong);
-  background: var(--accent-pale);
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  padding: var(--space-1) var(--space-2);
-  font-size: var(--font-xs);
-  line-height: var(--leading-ui);
-}
-.task-center-status.failed {
-  color: var(--danger);
-  background: var(--danger-bg);
-  border-color: var(--danger-border);
-}
-.task-center-status.verification,
-.task-center-status.waiting {
-  color: var(--warning);
-  background: var(--warning-bg);
-  border-color: var(--warning-border);
-}
-.task-center-status.paused,
-.task-center-status.unavailable {
-  color: var(--secondary);
-  background: var(--surface-soft);
-  border-color: var(--border);
-}
-.task-center-status.done {
-  color: var(--success);
-  background: var(--success-bg);
-  border-color: var(--success-border);
-}
 .task-center-empty {
   padding: var(--space-8) 0;
   text-align: center;
   color: var(--muted);
-}
-.task-center-error {
-  display: grid;
-  gap: var(--space-3);
-  color: var(--danger);
-  margin-bottom: var(--space-4);
-  padding: var(--space-3);
-  border: 1px solid var(--danger-border);
-  border-radius: var(--radius-control);
-  background: var(--danger-bg);
-}
-.task-center-error > button {
-  justify-self: start;
 }
 .task-center-error-detail,
 .task-center-item-issue {
@@ -268,16 +231,6 @@
 .task-center-review-issue button {
   justify-self: start;
 }
-.task-center-pagination > span {
-  display: grid;
-  gap: var(--space-1);
-  margin-right: auto;
-  color: var(--muted);
-  font-size: var(--font-sm);
-}
-.task-center-pagination small {
-  font-size: var(--font-xs);
-}
 .task-center-page-actions {
   display: flex;
   gap: var(--space-2);
@@ -286,7 +239,8 @@
  * 窄屏减少任务中心留白并调整搜索栏列数。
  * EN: Reduces task-center padding and changes search-bar columns on narrow screens.
  */
-@media (max-width: 600px) {
+/* 根据实际内容栏宽折行。EN: Wrap controls at the available pane width. */
+@container (max-width: 560px) {
   .task-center-body {
     padding: var(--space-4);
   }
@@ -306,9 +260,6 @@
     padding: var(--space-3);
     gap: var(--space-3) var(--space-2);
   }
-  .task-center-status {
-    justify-self: start;
-  }
   .task-center-description {
     grid-column: 1 / -1;
     grid-row: 2;
@@ -321,16 +272,12 @@
     grid-column: 3;
     grid-row: 1;
   }
-  .task-center-pagination {
-    gap: var(--space-2);
-    align-items: center;
-  }
 }
 /*
  * 短窗口让任务中心整体滚动并固定标题。
  * EN: Scrolls the entire task center with a sticky heading in short windows.
  */
-@media (max-height: 540px) {
+@media (max-height: 600px) {
   .task-center {
     overflow-y: auto;
     scroll-padding-block-start: 7rem;

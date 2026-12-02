@@ -335,7 +335,7 @@
  * 高度受限时压缩空预览的留白和文字间距。
  * EN: Compacts empty-preview whitespace and text spacing when height is limited.
  */
-@media (max-height: 760px) {
+@media (max-height: 600px) {
   .preview-empty {
     padding: var(--space-4) var(--space-6);
   }
@@ -471,58 +471,6 @@
 .preview-format-note button {
   color: var(--accent);
   margin-inline-start: var(--space-1);
-}
-.preview-notice {
-  margin: 0;
-  padding: var(--space-2) 14px;
-  background: var(--canvas);
-  color: var(--secondary);
-  font-size: var(--font-xs);
-}
-.preview-error {
-  margin: 0 14px var(--space-2);
-  font-size: var(--font-sm);
-  color: var(--danger);
-  background: var(--danger-bg);
-  padding: 10px;
-  border-radius: var(--radius-control);
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.preview-error button {
-  white-space: nowrap;
-  color: inherit;
-  flex: none;
-  align-self: flex-start;
-}
-.preview-error > span {
-  flex: 1 1 14rem;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  line-height: 1.7;
-}
-.preview-error > span:focus-visible {
-  outline-offset: -2px;
-}
-.preview-error.preview-resource-warning {
-  color: var(--warning);
-  background: var(--warning-bg);
-}
-.preview-filter-empty {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--font-sm);
-  color: var(--muted);
-}
-.preview-error small {
-  display: block;
-  margin-top: 3px;
-  font-size: var(--font-xs);
 }
 .preview-task-error {
   margin-top: var(--space-3);
@@ -677,7 +625,7 @@
   border-radius: var(--radius-sm);
 }
 .preview-stream {
-  border-color: var(--accent) !important;
+  border-color: var(--accent);
 }
 .preview-stream i {
   display: inline-block;
@@ -700,7 +648,7 @@
 .agent-card .agent-preview-button {
   display: block;
 }
-.quiet-button.preview-toggle {
+.quiet-button.preview-toggle[aria-pressed='true'] {
   color: var(--accent);
   background: var(--accent-pale);
 }
@@ -712,7 +660,7 @@
  * 较窄窗口使用完整宽度的预览面板，并隐藏部分预览标签。
  * EN: Uses a full-width preview panel and hides some preview labels in narrower windows.
  */
-@media (max-width: 1100px) {
+@media (max-width: 1050px) {
   .preview-panel {
     width: 100%;
     min-width: 0;
@@ -741,7 +689,8 @@
  * 极窄屏收紧预览标签、徽标和 Markdown 区域的水平留白。
  * EN: Tightens preview tabs, badges, and Markdown horizontal padding on very narrow screens.
  */
-@media (max-width: 420px) {
+/* 根据实际内容栏宽折行。EN: Wrap controls at the available pane width. */
+@container (max-width: 420px) {
   .preview-tabs button {
     padding-inline: 2px;
     gap: var(--space-1);
@@ -760,7 +709,7 @@
     max-width: 130px;
   }
 }
-@container (max-width: 28rem) {
+@container (max-width: 420px) {
   .preview-tools,
   .preview-file-bar,
   .preview-file-meta {

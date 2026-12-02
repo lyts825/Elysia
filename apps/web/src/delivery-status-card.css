@@ -54,9 +54,6 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.delivery-status-panel .delivery-overview-error .field-error {
-  color: var(--danger);
-}
 /*
  * 窄屏只让完成图标占据标题行，正文与操作复用完整卡片宽度。
  * EN: On narrow screens, keep the completion icon beside the title so content and actions use the full card width.

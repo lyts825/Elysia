@@ -31,6 +31,3 @@
   max-height: min(16rem, 45dvh);
   margin: 0;
 }
-.original-review-error > button {
-  flex: none;
-}

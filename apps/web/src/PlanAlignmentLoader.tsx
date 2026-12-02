@@ -155,7 +155,7 @@ export function PlanAlignmentLoader(props: PlanAlignmentProps & { anchorRef?: Re
           <Panel {...props} />
         </PanelBoundary>
       ) : (
-        <div className="plan-card plan-module-feedback" data-state="loading" role="status" aria-busy="true">
+        <div className="plan-card plan-module-feedback" data-state="loading" aria-busy="true">
           <h3>正在准备计划确认</h3>
           <div className="plan-module-source">
             <p className="plan-module-version">已读计划版本 {plan.version}</p>

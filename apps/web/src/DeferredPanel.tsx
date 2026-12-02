@@ -3,6 +3,7 @@
  * 为可选面板复用React.lazy、Suspense及错误边界，统一加载和恢复提示；局部模块失败保留外层会话。
  * EN: Loads optional panel components on demand and handles loading state. Shares React.lazy, Suspense, and an error boundary for optional panels with consistent loading/recovery feedback, containing local failures within the conversation UI.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import React, { Component, Suspense, useId, type ComponentType, type ReactNode } from 'react';
 import './deferred-panel.css';
 
@@ -21,7 +22,7 @@ function PanelFeedback({ label, failed = false }: { label: string; failed?: bool
     >
       <div className="deferred-panel-message">
         <p className="deferred-panel-state">{failed ? '面板加载失败' : '正在准备面板'}</p>
-        <h3 className="deferred-panel-label" tabIndex={0}>
+        <h3 className="deferred-panel-label" ref={observeReadingOverflow}>
           {label}
         </h3>
         {failed && <p id={scopeId}>重新加载会更新整个界面。</p>}

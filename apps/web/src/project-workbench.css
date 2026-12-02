@@ -13,9 +13,13 @@
   padding: var(--space-8) clamp(var(--space-4), 4vw, calc(var(--space-6) * 2))
     calc(var(--space-8) + var(--space-6));
   color: var(--text);
-  container-type: inline-size;
+  container: project-workbench / inline-size;
 }
-.workbench-goal { max-width: var(--conversation-width); overflow-wrap: anywhere; color: var(--secondary); }
+.workbench-goal {
+  max-width: var(--conversation-width);
+  overflow-wrap: anywhere;
+  color: var(--secondary);
+}
 .project-workbench-heading,
 .project-section-heading {
   display: flex;
@@ -402,7 +406,7 @@
   padding: var(--space-4);
   margin: var(--space-4) 0;
 }
-@container (max-width:680px) {
+@container (max-width:560px) {
   .project-item-layout,
   .project-form-columns {
     grid-template-columns: 1fr;

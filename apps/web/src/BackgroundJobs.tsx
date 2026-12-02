@@ -1,4 +1,6 @@
 /** 后台命令的启动回执、进程结束与副作用核验分开展示，失败读回不清空既有结果。 */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { Pagination } from './Pagination';
 import { useEffect, useRef, useState } from 'react';
 import type { BackgroundJob, BackgroundJobSummary } from '../../../packages/contracts/src/background-jobs';
 import { useSurfaceClient } from './SurfaceClientContext';
@@ -47,7 +49,7 @@ function JobDetails({ runId, job }: { runId: string; job: BackgroundJobSummary }
       )}
       {value && (
         <>
-          <pre tabIndex={0}>{JSON.stringify(value.command, null, 2)}</pre>
+          <pre ref={observeReadingOverflow}>{JSON.stringify(value.command, null, 2)}</pre>
           {value.result ? (
             <>
               <p>
@@ -55,7 +57,7 @@ function JobDetails({ runId, job }: { runId: string; job: BackgroundJobSummary }
                 {value.result.timedOut ? ' · 已超时' : ''}
                 {value.result.truncated ? ' · 输出已截断' : ''}
               </p>
-              <pre tabIndex={0} aria-label="命令输出">
+              <pre ref={observeReadingOverflow} aria-label="命令输出">
                 {value.result.stdout || '无标准输出'}
                 {value.result.stderr ? '\n错误输出：\n' + value.result.stderr : ''}
               </pre>
@@ -193,7 +195,7 @@ export function BackgroundJobs({
           </button>
         </p>
       )}
-      {!page && loading && <p role="status">正在读取后台作业…</p>}
+      {!page && loading && <p>正在读取后台作业…</p>}
       {page && (
         <>
           {!page.total && <p>尚无后台作业。</p>}
@@ -238,7 +240,7 @@ export function BackgroundJobs({
               </li>
             ))}
           </ol>
-          <div className="inbox-receipt-pages">
+          <Pagination label="后台作业分页">
             <button type="button" disabled={loading} onClick={() => void read(undefined, 'latest')}>
               最新作业
             </button>
@@ -256,7 +258,7 @@ export function BackgroundJobs({
             >
               更早作业
             </button>
-          </div>
+          </Pagination>
         </>
       )}
     </details>

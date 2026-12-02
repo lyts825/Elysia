@@ -3,6 +3,8 @@
  * 按项目目录展示运行及其执行、交付、复核状态，复用服务端状态标签；打开、归档和关联动作由父组件提供。
  * EN: Displays paged project tasks and status. Displays project runs with execution/delivery/review status from server records; parent callbacks provide opening, archiving, and association actions.
  */
+import { EmptyState } from './EmptyState';
+import { Pagination } from './Pagination';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { TaskCenterPage } from '../../../packages/contracts/src/task-center';
@@ -94,7 +96,12 @@ export function ProjectRunList({
       </p>
       {loading && <p>正在读取项目任务…</p>}
       {error && (
-        <p className="field-error project-read-error" role="alert" aria-label="项目任务读取问题" ref={observeReadingOverflow}>
+        <p
+          className="field-error project-read-error"
+          role="alert"
+          aria-label="项目任务读取问题"
+          ref={observeReadingOverflow}
+        >
           {error}
         </p>
       )}
@@ -196,28 +203,38 @@ export function ProjectRunList({
         </article>
       ))}
       {page && !page.items.length && (
-        <div className="project-run-empty">
-          <p className="field-help">{query.trim() ? '没有符合搜索条件的任务。' : '当前范围没有任务。'}</p>
-          {query.trim() && (
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => {
-                changeQuery('');
-                searchInput.current?.focus();
-              }}
-            >
-              清除搜索
-            </button>
-          )}
-        </div>
+        <EmptyState
+          title={<>{query.trim() ? '没有符合搜索条件的任务。' : '当前范围没有任务。'}</>}
+          action={
+            <>
+              {query.trim() && (
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => {
+                    changeQuery('');
+                    searchInput.current?.focus();
+                  }}
+                >
+                  清除搜索
+                </button>
+              )}
+            </>
+          }
+        />
       )}
-      <nav className="project-run-pagination" aria-label="项目执行记录翻页">
-        {page && (
-          <p className="field-help">
-            第 {trail.length + 1} 页 · 本页 {page.items.length} 条 · 共 {page.page.total} 条
-          </p>
-        )}
+      <Pagination
+        label="项目执行记录翻页"
+        summary={
+          <>
+            {page && (
+              <p className="field-help">
+                第 {trail.length + 1} 页 · 本页 {page.items.length} 条 · 共 {page.page.total} 条
+              </p>
+            )}
+          </>
+        }
+      >
         <div className="project-actions">
           <button
             type="button"
@@ -242,7 +259,7 @@ export function ProjectRunList({
             下一页
           </button>
         </div>
-      </nav>
+      </Pagination>
     </section>
   );
 }

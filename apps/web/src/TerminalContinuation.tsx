@@ -6,6 +6,7 @@
  * 本模块读取终端会话续接能力及待处理消息，并编辑父层持有的续接模式、正文和消息选择；过期或不完整读取限制可提交性，真正续接由外层命令完成。
  * EN: Reads session-continuation capabilities/pending messages and edits parent-held mode, body, and selection. Stale/incomplete reads constrain submission; outer commands perform continuation.
  */
+import { Notice } from './Notice';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useRef, useState } from 'react';
 import type { Run } from '../../../packages/contracts/src/index';
@@ -202,9 +203,12 @@ export function TerminalContinuation({
             </div>
           )}
         {draft.commandId && (
-          <p className="terminal-continuation-notice" role="status">
-            上次继续请求尚未确认。重试会使用同一请求核对结果；修改正文、方式或消息选择将创建新请求。
-          </p>
+          <Notice
+            title={
+              <>上次继续请求尚未确认。重试会使用同一请求核对结果；修改正文、方式或消息选择将创建新请求。</>
+            }
+            role="status"
+          />
         )}
         <label className="terminal-continuation-field">
           补充需求

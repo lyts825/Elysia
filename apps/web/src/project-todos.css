@@ -104,7 +104,7 @@
   min-height: var(--control-lg);
   align-self: center;
 }
-@container (max-width: 680px) {
+@container (max-width: 560px) {
   .project-todos .project-todo-row {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);

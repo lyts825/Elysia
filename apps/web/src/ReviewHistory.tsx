@@ -3,6 +3,7 @@
  * 按运行及复核基线浏览历史审计，提供原文和版本提示；历史结论不自动视为当前交付已通过。
  * EN: Displays human delivery-review history. Browses historical audits against run/review baselines with raw-text and revision feedback; past conclusions do not automatically approve the current delivery.
  */
+import { Pagination } from './Pagination';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
@@ -127,7 +128,12 @@ export function ReviewHistory({
             </p>
           )}
           {!!visiblePage?.items.length && (
-            <div className="review-history-list" role="region" aria-label="复核历史列表" ref={observeReadingOverflow}>
+            <div
+              className="review-history-list"
+              role="region"
+              aria-label="复核历史列表"
+              ref={observeReadingOverflow}
+            >
               {visiblePage.items.map((item) => (
                 <button
                   type="button"
@@ -180,7 +186,7 @@ export function ReviewHistory({
               {error}
             </p>
           )}
-          <nav className="workflow-pagination" aria-label="复核历史翻页">
+          <Pagination label="复核历史翻页">
             {visiblePage && (
               <span className="workflow-pagination-summary">已读列表 {visiblePage.items.length} 条</span>
             )}
@@ -224,7 +230,7 @@ export function ReviewHistory({
                 刷新复核历史
               </button>
             </div>
-          </nav>
+          </Pagination>
           {visibleDetail && (
             <button
               type="button"

@@ -3,6 +3,8 @@
  * 读取和编辑后续原生任务使用的项目默认值，按基线复核保存；不会追溯修改已创建运行的冻结配置。
  * EN: Edits native-project default run configuration. Reads/edits project defaults for future native tasks and reconciles saves against a baseline without retroactively changing frozen settings of existing runs.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { ErrorBlock } from './ErrorBlock';
 import { useEffect, useId, useRef, useState } from 'react';
 import type {
   NativeProjectDefaults,
@@ -172,7 +174,7 @@ export function NativeProjectDefaultsPanel({
               className="native-defaults-reading"
               role="region"
               aria-label="已保存默认完整配置"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               <DefaultsSummary value={record.defaults} />
             </div>
@@ -180,25 +182,46 @@ export function NativeProjectDefaultsPanel({
         )}
         <details className="native-defaults-summary">
           <summary>查看当前表单配置</summary>
-          <div className="native-defaults-reading" role="region" aria-label="当前表单完整配置" tabIndex={0}>
+          <div
+            className="native-defaults-reading"
+            role="region"
+            aria-label="当前表单完整配置"
+            ref={observeReadingOverflow}
+          >
             <DefaultsSummary value={value} />
           </div>
         </details>
       </div>
       {error && (
-        <div className="native-defaults-error" role="alert">
-          <p className="native-defaults-reading" role="region" aria-label="项目默认操作问题全文" tabIndex={0}>
-            {error}
-          </p>
-          <button
-            type="button"
-            className="text-button"
-            disabled={busy}
-            onClick={() => setRetry((v) => v + 1)}
-          >
-            重新读取
-          </button>
-        </div>
+        <ErrorBlock
+          structured
+          title="读取问题"
+          detail={
+            <>
+              <p
+                className="native-defaults-reading"
+                role="region"
+                aria-label="项目默认操作问题全文"
+                ref={observeReadingOverflow}
+              >
+                {error}
+              </p>
+            </>
+          }
+          actions={
+            <>
+              <button
+                type="button"
+                className="text-button"
+                disabled={busy}
+                onClick={() => setRetry((v) => v + 1)}
+              >
+                重新读取
+              </button>
+            </>
+          }
+          announcement="alert"
+        />
       )}
       <div className="workflow-actions">
         {record?.defaults && (

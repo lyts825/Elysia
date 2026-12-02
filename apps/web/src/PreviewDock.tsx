@@ -3,6 +3,7 @@
  * 管理对话与预览分栏的尺寸、拖动、键盘调整及退出焦点，持久化比例；不负责读取具体预览文件。
  * EN: Provides the preview docking region. Manages conversation/preview split size, dragging, keyboard resizing, exit focus, and persisted ratio without reading preview files.
  */
+import { SegmentedTabs } from './SegmentedTabs';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { Activity, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Artifact } from '../../../packages/contracts/src/index';
@@ -352,31 +353,45 @@ export function PreviewDock({
             </button>
           </div>
         </header>
-        <div className="preview-dock-tabs" role="group" aria-label="预览内容">
-          {workspaceAvailable && (
-            <button
-              aria-pressed={view === 'workspace'}
-              onClick={() => {
-                setView('workspace');
-                setWorkspaceVisited(true);
-                selectArtifact(null);
-              }}
-            >
-              <Icon name="folder" size={15} />
-              工作区
-            </button>
-          )}
-          <button
-            aria-pressed={view === 'artifacts'}
-            onClick={() => {
+        <SegmentedTabs
+          className="preview-dock-tabs"
+          label="预览内容"
+          value={view}
+          items={[
+            ...(workspaceAvailable
+              ? [
+                  {
+                    id: 'workspace' as const,
+                    label: (
+                      <>
+                        <Icon name="folder" size={15} />
+                        工作区
+                      </>
+                    ),
+                  },
+                ]
+              : []),
+            {
+              id: 'artifacts' as const,
+              label: (
+                <>
+                  <Icon name="file" size={15} />
+                  产物<span>{artifacts.length}</span>
+                </>
+              ),
+            },
+          ]}
+          onChange={(key) => {
+            if (key === 'workspace') {
+              setView(key);
+              setWorkspaceVisited(true);
+              selectArtifact(null);
+            } else {
               setArtifactsVisited(true);
-              setView('artifacts');
-            }}
-          >
-            <Icon name="file" size={15} />
-            产物<span>{artifacts.length}</span>
-          </button>
-        </div>
+              setView(key);
+            }
+          }}
+        />
         {workspaceVisited && (
           <Activity mode={view === 'workspace' && workspaceAvailable ? 'visible' : 'hidden'}>
             <div className="preview-dock-workspace" inert={view !== 'workspace' || !workspaceAvailable}>
@@ -477,7 +492,12 @@ export function PreviewDock({
                       : '产物将在这里交付'}
                   </h3>
                   {wantedArtifactId && checkpointKey && (
-                    <p className="preview-dock-target" role="region" aria-label="所选产物标识" ref={observeReadingOverflow}>
+                    <p
+                      className="preview-dock-target"
+                      role="region"
+                      aria-label="所选产物标识"
+                      ref={observeReadingOverflow}
+                    >
                       所选产物：{wantedArtifactId}
                     </p>
                   )}

@@ -92,7 +92,9 @@ export function DeliveryStatusCard({
     >
       <Icon name="check" size={24} />
       <div className="delivery-status-content">
-        <h3><StatusBadge tone="success" label="执行已完成" size="md" /></h3>
+        <h3>
+          <StatusBadge tone="success" label="执行已完成" size="md" />
+        </h3>
         <div className="delivery-status-review">
           <p className="delivery-status-label">用户复核状态</p>
           <p className="delivery-status-conclusion">
@@ -108,7 +110,11 @@ export function DeliveryStatusCard({
             <dl className="delivery-status-time">
               <div>
                 <dt>复核记录时间</dt>
-                <dd className="delivery-status-time-reading" ref={observeReadingOverflow} aria-label="交付复核记录完整时间">
+                <dd
+                  className="delivery-status-time-reading"
+                  ref={observeReadingOverflow}
+                  aria-label="交付复核记录完整时间"
+                >
                   {value.reviewedAt}
                 </dd>
               </div>
@@ -122,9 +128,7 @@ export function DeliveryStatusCard({
               ? '复核已记录需修改，可查看意见后建立后续修订。'
               : '执行完成与用户采纳分别记录，请按验收项核对交付。'}
         </p>
-        {readIssue && (
-          <ErrorBlock title="交付复核状态读取失败" detail={readIssue} />
-        )}
+        {readIssue && <ErrorBlock title="交付复核状态读取失败" detail={readIssue} />}
         <div className="delivery-status-actions">
           {readIssue && (
             <button

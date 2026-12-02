@@ -194,8 +194,7 @@
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
-.project-file-error,
-.project-file-empty {
+.project-file-error {
   display: grid;
   justify-items: start;
   gap: var(--space-3);
@@ -211,18 +210,12 @@
   border-color: var(--danger-border);
   margin-block: var(--space-3);
 }
-.project-file-empty {
-  color: var(--muted);
-  background: var(--surface-soft);
-}
-.project-file-empty p {
-  margin: 0;
-}
 /*
  * 窄屏缩小文件区域的内边距并调整文件列表高度。
  * EN: Reduces file-section padding and changes file-list height on narrow screens.
  */
-@media (max-width: 560px) {
+/* 根据实际内容栏宽折行。EN: Wrap controls at the available pane width. */
+@container (max-width: 560px) {
   .project-files {
     padding: var(--space-3);
   }

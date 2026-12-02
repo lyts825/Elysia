@@ -117,7 +117,6 @@
 }
 .reasoning-copy,
 .reasoning-more,
-.reasoning-read-error button,
 .reasoning-notice button {
   display: inline-flex;
   align-items: center;
@@ -134,14 +133,12 @@
 }
 .reasoning-copy:hover:not(:disabled),
 .reasoning-more:hover:not(:disabled),
-.reasoning-read-error button:hover:not(:disabled),
 .reasoning-notice button:hover:not(:disabled) {
   border-color: var(--border-strong);
   background: var(--surface-hover);
 }
 .reasoning-copy:active:not(:disabled),
 .reasoning-more:active:not(:disabled),
-.reasoning-read-error button:active:not(:disabled),
 .reasoning-notice button:active:not(:disabled) {
   background: var(--surface-selected);
 }
@@ -172,8 +169,7 @@
   outline-offset: -2px;
 }
 .reasoning-notice,
-.reasoning-error,
-.reasoning-read-error {
+.reasoning-error {
   margin: var(--space-2) 0 0;
   font-size: var(--font-sm);
   line-height: var(--leading-body);
@@ -182,17 +178,14 @@
 .reasoning-notice {
   color: var(--muted);
 }
-.reasoning-error,
-.reasoning-read-error {
+.reasoning-error {
   color: var(--danger);
 }
-.reasoning-read-error,
 .reasoning-unread {
   display: grid;
   justify-items: start;
   gap: var(--space-2);
 }
-.reasoning-read-error p,
 .reasoning-unread p {
   margin: 0;
 }

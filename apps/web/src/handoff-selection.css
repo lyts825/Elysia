@@ -114,9 +114,6 @@
 .handoff-current-comparison {
   background: var(--surface-soft);
 }
-.handoff-read-error > button {
-  margin-top: var(--space-3);
-}
 .handoff-review button,
 .handoff-artifacts button {
   white-space: normal;

@@ -6,6 +6,7 @@
  * 本模块分页展示指定应用的安装记录与阶段时长，展开面板才读取历史，并允许选择模板及修复入口；失败保留上次已读页及其来源，不把旧页当成新查询结果。
  * EN: Pages installation jobs/phase ages for one app, reading history only while expanded and offering template/repair choices. Failures retain the prior page with its source rather than relabeling it as the new query result.
  */
+import { Pagination } from './Pagination';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useRef, useState } from 'react';
 import type {
@@ -156,7 +157,12 @@ export function TerminalInstallHistory({
         </p>
       )}
       {error && (
-        <p className="terminal-history-error" role="alert" aria-label="安装历史读取失败详情" ref={observeReadingOverflow}>
+        <p
+          className="terminal-history-error"
+          role="alert"
+          aria-label="安装历史读取失败详情"
+          ref={observeReadingOverflow}
+        >
           {page && <strong>仍显示上次读取的记录。 </strong>}
           {error}
         </p>
@@ -321,7 +327,16 @@ export function TerminalInstallHistory({
       })}
       {page && !page.items.length && <p className="field-help">暂无安装记录。</p>}
       {page && (trail.length > 0 || page.nextCursor) && (
-        <nav className="terminal-history-pagination" aria-label="安装历史分页">
+        <Pagination
+          label="安装历史分页"
+          summary={
+            <>
+              <span>
+                本页 {page.items.length} 条 · 共 {page.total} 条
+              </span>
+            </>
+          }
+        >
           <button
             type="button"
             className="secondary"
@@ -334,9 +349,6 @@ export function TerminalInstallHistory({
           >
             上一页
           </button>
-          <span>
-            本页 {page.items.length} 条 · 共 {page.total} 条
-          </span>
           <button
             type="button"
             className="secondary"
@@ -348,7 +360,7 @@ export function TerminalInstallHistory({
           >
             更早记录
           </button>
-        </nav>
+        </Pagination>
       )}
     </details>
   );

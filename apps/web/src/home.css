@@ -142,8 +142,17 @@
   min-height: var(--control-md);
   padding: 7px var(--space-3);
 }
-.welcome-content > .ui-notice { width: min(100%, var(--conversation-width)); align-items: center; margin-block: var(--space-2); }
-.composer-reason { line-height: var(--leading-ui); font-size: var(--font-xs); color: var(--muted); overflow-wrap: anywhere; }
+.welcome-content > .ui-notice {
+  width: min(100%, var(--conversation-width));
+  align-items: center;
+  margin-block: var(--space-2);
+}
+.composer-reason {
+  line-height: var(--leading-ui);
+  font-size: var(--font-xs);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 
 .home-terminal-template {
   margin: 0 var(--space-4) var(--space-4);
@@ -207,7 +216,7 @@
  * 极窄屏收紧模型选项间距，让模型控件使用可用宽度。
  * EN: Tightens model-option spacing so model controls can use the available width on very narrow screens.
  */
-@media (max-width: 420px) {
+@media (max-width: 480px) {
   .composer-bottom {
     align-items: flex-end;
   }

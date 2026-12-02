@@ -878,7 +878,12 @@ function ProjectSchedulePanel({ projectId, cache, archived = false, openRun }: P
                 {shown.template.sourceTitle} · {shown.template.provider.label} /{' '}
                 {shown.template.provider.model}
               </p>
-              <p className="schedule-objective" role="region" aria-label="定时任务完整目标" ref={observeReadingOverflow}>
+              <p
+                className="schedule-objective"
+                role="region"
+                aria-label="定时任务完整目标"
+                ref={observeReadingOverflow}
+              >
                 {shown.template.objective}
               </p>
               <p>
@@ -902,7 +907,11 @@ function ProjectSchedulePanel({ projectId, cache, archived = false, openRun }: P
               </p>
               <details>
                 <summary>完整任务约定、执行限制与上下文策略</summary>
-                <pre ref={observeReadingOverflow} role="region" aria-label="完整任务约定、执行限制与上下文策略">
+                <pre
+                  ref={observeReadingOverflow}
+                  role="region"
+                  aria-label="完整任务约定、执行限制与上下文策略"
+                >
                   {JSON.stringify(
                     {
                       contract: shown.template.contract,

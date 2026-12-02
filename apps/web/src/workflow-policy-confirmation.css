@@ -108,7 +108,7 @@
  * 短窗口让复核策略确认弹窗整体滚动，并固定标题。
  * EN: Scrolls the whole review-policy confirmation modal with a sticky heading in short windows.
  */
-@media (max-height: 560px) {
+@media (max-height: 600px) {
   /*
    * 内容溢出时允许在此区域滚动，便于查看超出部分。
    * EN: Allows this region to scroll when content exceeds its bounds.

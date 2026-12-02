@@ -393,7 +393,7 @@
  * 压缩用量文字，并调整剩余容量区域的列布局。
  * EN: Compacts usage text and changes the remaining-capacity column layout.
  */
-@media (max-width: 400px) {
+@media (max-width: 480px) {
   .context-usage-summary strong {
     font-size: var(--font-2xl);
   }
@@ -415,7 +415,7 @@
  * 短窗口将弹窗改为外层滚动，并固定标题以保留上下文。
  * EN: Uses outer modal scrolling with a sticky heading in short windows to retain context.
  */
-@media (max-height: 500px) {
+@media (max-height: 480px) {
   /*
    * 内容溢出时在此区域滚动，并阻止滚动继续传递到外层。
    * EN: Scrolls overflowing content within this region and prevents scroll chaining to the outer surface.
@@ -439,7 +439,7 @@
     overflow: visible;
   }
 }
-@media (min-width: 600px) and (max-height: 500px) {
+@media (min-width: 761px) and (max-height: 480px) {
   .context-window-modal:has(.context-current) {
     width: 720px;
   }

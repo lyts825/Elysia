@@ -64,63 +64,69 @@ export function FilePageControls({
       : Math.min(Math.max(0, page.totalBytes - 4), Math.floor((page.totalBytes * target) / 100));
   return (
     <div className="file-page-controls">
-      <Pagination label="文件分页" busy={loading} summary={<span
-        className="file-page-range"
-        title={`字节 ${page.offset.toLocaleString()}–${page.endOffset.toLocaleString()} / ${page.totalBytes.toLocaleString()}`}
+      <Pagination
+        label="文件分页"
+        busy={loading}
+        summary={
+          <span
+            className="file-page-range"
+            title={`字节 ${page.offset.toLocaleString()}–${page.endOffset.toLocaleString()} / ${page.totalBytes.toLocaleString()}`}
+          >
+            <span className="file-page-range-label">当前片段</span>
+            {formatFileBytes(page.offset)}–{formatFileBytes(page.endOffset)}
+            <span> / {formatFileBytes(page.totalBytes)}</span>
+          </span>
+        }
       >
-        <span className="file-page-range-label">当前片段</span>
-        {formatFileBytes(page.offset)}–{formatFileBytes(page.endOffset)}
-        <span> / {formatFileBytes(page.totalBytes)}</span>
-      </span>}>
-      <div className="file-page-actions">
-        {restart && page.offset > 0 && (
-          <button type="button" disabled={loading} onClick={restart} title="回到文件开头">
-            开头
+        <div className="file-page-actions">
+          {restart && page.offset > 0 && (
+            <button type="button" disabled={loading} onClick={restart} title="回到文件开头">
+              开头
+            </button>
+          )}
+          <button type="button" aria-label="上一页" disabled={loading || !hasPrevious} onClick={previous}>
+            <Icon name="chevron" size={13} />
           </button>
-        )}
-        <button type="button" aria-label="上一页" disabled={loading || !hasPrevious} onClick={previous}>
-          <Icon name="chevron" size={13} />
-        </button>
-        <button
-          type="button"
-          aria-label="下一页"
-          disabled={loading || page.nextOffset === null}
-          onClick={next}
-        >
-          <Icon name="chevron" size={13} />
-        </button>
-        <label className="file-page-jump">
-          <span>位置</span>
-          <input
-            aria-label="文件位置百分比"
-            title="按位置读取；100% 查看末尾一页"
+          <button
+            type="button"
+            aria-label="下一页"
+            disabled={loading || page.nextOffset === null}
+            onClick={next}
+          >
+            <Icon name="chevron" size={13} />
+          </button>
+          <label className="file-page-jump">
+            <span>位置</span>
+            <input
+              aria-label="文件位置百分比"
+              title="按位置读取；100% 查看末尾一页"
+              aria-describedby={positionHelpId}
+              aria-invalid={!valid}
+              type="number"
+              min={0}
+              max={100}
+              step={1}
+              value={percent}
+              disabled={loading}
+              onChange={(event) => setPercent(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && valid && !loading) {
+                  event.preventDefault();
+                  jump(targetOffset);
+                }
+              }}
+            />
+            <span>%</span>
+          </label>
+          <button
+            type="button"
+            disabled={loading || !valid || !page.totalBytes}
             aria-describedby={positionHelpId}
-            aria-invalid={!valid}
-            type="number"
-            min={0}
-            max={100}
-            step={1}
-            value={percent}
-            disabled={loading}
-            onChange={(event) => setPercent(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && valid && !loading) {
-                event.preventDefault();
-                jump(targetOffset);
-              }
-            }}
-          />
-          <span>%</span>
-        </label>
-        <button
-          type="button"
-          disabled={loading || !valid || !page.totalBytes}
-          aria-describedby={positionHelpId}
-          onClick={() => jump(targetOffset)}
-        >
-          定位
-        </button>
-      </div>
+            onClick={() => jump(targetOffset)}
+          >
+            定位
+          </button>
+        </div>
       </Pagination>
       <p className="file-page-position-help" id={positionHelpId} data-invalid={!valid}>
         {valid

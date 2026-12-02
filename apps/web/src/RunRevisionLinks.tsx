@@ -3,6 +3,8 @@
  * 展示原运行与后续修订的已记录关联并提供跳转，依赖服务端关系数据；不按名称或文本相似度猜测修订链。
  * EN: Displays source and later-revision relationships. Displays recorded links between an original run and later revisions with navigation, using server relations rather than guessing chains from names or similar text.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { Pagination } from './Pagination';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Run } from '../../../packages/contracts/src/index';
 import type { RunLineage, RunRevisions } from '../../../packages/contracts/src/workflow';
@@ -123,7 +125,7 @@ export function RunRevisionLinks({ runId, openRun }: { runId: string; openRun: (
             各修订独立执行，分支之间不会自动替代。已删除来源仍保留当前任务的来源快照。
           </p>
           {loading && (
-            <p className="run-revision-read-state" role="status">
+            <p className="run-revision-read-state">
               {lineage || revisions ? '正在重新读取关系，已读列表暂时保留。' : '正在读取任务关系…'}
             </p>
           )}
@@ -131,7 +133,12 @@ export function RunRevisionLinks({ runId, openRun }: { runId: string; openRun: (
             来源链 {lineage && <span>已读 {lineage.ancestors.length} 级</span>}
           </h4>
           {!!lineage?.ancestors.length && (
-            <div className="run-revision-list" role="region" aria-label="来源链已读列表" tabIndex={0}>
+            <div
+              className="run-revision-list"
+              role="region"
+              aria-label="来源链已读列表"
+              ref={observeReadingOverflow}
+            >
               <ul>
                 {lineage.ancestors.map((item, index) => (
                   <li key={item.runId} className="run-revision-item">
@@ -140,7 +147,7 @@ export function RunRevisionLinks({ runId, openRun }: { runId: string; openRun: (
                       id={readingId + '-source-' + index}
                       role="region"
                       aria-label="来源任务完整标题与标识"
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       {item.title}
                       <br />
@@ -186,7 +193,12 @@ export function RunRevisionLinks({ runId, openRun }: { runId: string; openRun: (
             <p className="field-help">所选页尚未读取成功，下方保留上次已读修订。</p>
           )}
           {!!revisions?.items.length && (
-            <div className="run-revision-list" role="region" aria-label="后续修订已读列表" tabIndex={0}>
+            <div
+              className="run-revision-list"
+              role="region"
+              aria-label="后续修订已读列表"
+              ref={observeReadingOverflow}
+            >
               <ul>
                 {revisions.items.map((item, index) => (
                   <li key={item.runId} className="run-revision-item">
@@ -195,7 +207,7 @@ export function RunRevisionLinks({ runId, openRun }: { runId: string; openRun: (
                       id={readingId + '-revision-' + index}
                       role="region"
                       aria-label="修订任务完整标题与标识"
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       {item.title}
                       <br />
@@ -225,7 +237,7 @@ export function RunRevisionLinks({ runId, openRun }: { runId: string; openRun: (
           {revisions && !revisions.items.length && (
             <p className="field-help">{readPage.before ? '此页没有后续修订。' : '尚无后续修订。'}</p>
           )}
-          {opening && <p role="status">正在打开所选任务…</p>}
+          {opening && <p>正在打开所选任务…</p>}
           {Object.entries(errors).map(([key, message]) => (
             <div key={key} role="alert" className="run-revision-feedback">
               <strong>
@@ -240,18 +252,24 @@ export function RunRevisionLinks({ runId, openRun }: { runId: string; openRun: (
                 aria-label={
                   (key === 'lineage' ? '来源链' : key === 'revisions' ? '后续修订' : '打开任务') + '问题全文'
                 }
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {message}
               </p>
             </div>
           ))}
-          <nav className="run-revision-pagination" aria-label="后续修订分页与刷新">
-            {revisions && (
-              <p className="field-help">
-                已读第 {readPage.index} 页 · 本页 {revisions.items.length} 条修订
-              </p>
-            )}
+          <Pagination
+            label="后续修订分页与刷新"
+            summary={
+              <>
+                {revisions && (
+                  <p className="field-help">
+                    已读第 {readPage.index} 页 · 本页 {revisions.items.length} 条修订
+                  </p>
+                )}
+              </>
+            }
+          >
             <div className="workflow-actions">
               {!!trail.length && (
                 <button
@@ -292,7 +310,7 @@ export function RunRevisionLinks({ runId, openRun }: { runId: string; openRun: (
                 刷新关系
               </button>
             </div>
-          </nav>
+          </Pagination>
         </>
       )}
     </details>

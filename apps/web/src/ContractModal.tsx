@@ -144,7 +144,12 @@ export function ContractModal({
                 <p>
                   评审配置在创建时固定。每位评审的每项结论均须通过，目标才能确认完成；修改目标或验收标准后需重新评审。
                 </p>
-                <p className="run-setup-reading" role="region" aria-label="评审连接完整标识" ref={observeReadingOverflow}>
+                <p
+                  className="run-setup-reading"
+                  role="region"
+                  aria-label="评审连接完整标识"
+                  ref={observeReadingOverflow}
+                >
                   {contract.peerReview.reviewerProviderIds.join('、')}
                 </p>
               </div>

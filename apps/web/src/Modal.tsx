@@ -45,6 +45,10 @@ export function Modal({
   const titleId = useId();
   const descriptionId = useId();
   const error = useContext(ModalErrorContext);
+  const errorRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (present && error) errorRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [error, present]);
   closeRef.current = close;
   busyRef.current = busy;
   useLayoutEffect(() => {
@@ -83,7 +87,13 @@ export function Modal({
         ...dialog.querySelectorAll<HTMLElement>(
           'button, input, select, textarea, a[href], summary, [tabindex="0"]',
         ),
-      ].filter((node) => node.tabIndex >= 0 && !node.matches(':disabled, [hidden]') && !node.closest('[inert]') && node.getClientRects().length);
+      ].filter(
+        (node) =>
+          node.tabIndex >= 0 &&
+          !node.matches(':disabled, [hidden]') &&
+          !node.closest('[inert]') &&
+          node.getClientRects().length,
+      );
       const first = elements[0],
         last = elements.at(-1);
       if (!first) {
@@ -137,7 +147,8 @@ export function Modal({
                 className="modal-description"
                 id={descriptionId}
                 title={subtitle}
-                role="region" aria-label="窗口完整说明"
+                role="region"
+                aria-label="窗口完整说明"
               >
                 {subtitle}
               </p>
@@ -154,10 +165,12 @@ export function Modal({
             <Icon name="close" />
           </button>
         </header>
-        {error && (
-          <ErrorBlock title="操作失败" detail={error} announcement="alert" />
-        )}
         {children}
+        {error && (
+          <div ref={errorRef} className="modal-action-error">
+            <ErrorBlock title="操作失败" detail={error} announcement="alert" />
+          </div>
+        )}
       </section>
     </div>
   );

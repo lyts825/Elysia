@@ -97,7 +97,12 @@ export function ModelSwitchModal({
           )}
           <section className="execution-config-section" aria-labelledby={id + '-current'}>
             <h3 id={id + '-current'}>当前模型</h3>
-            <div className="execution-config-read" role="region" aria-label="当前模型完整配置" ref={observeReadingOverflow}>
+            <div
+              className="execution-config-read"
+              role="region"
+              aria-label="当前模型完整配置"
+              ref={observeReadingOverflow}
+            >
               <dl className="execution-config-binding">
                 <div>
                   <dt>连接</dt>
@@ -147,11 +152,7 @@ export function ModelSwitchModal({
                 </dl>
               </div>
             )}
-            <p
-              className="model-switch-state"
-              data-state={selectionState}
-              id={id + '-selection-state'}
-            >
+            <p className="model-switch-state" data-state={selectionState} id={id + '-selection-state'}>
               {selectionState === 'busy'
                 ? '当前操作进行中，暂不能应用。'
                 : selectionState === 'blocked'

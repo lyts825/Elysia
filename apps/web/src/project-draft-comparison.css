@@ -120,7 +120,7 @@
 .project-difference-choice select {
   max-width: 24rem;
 }
-@container project-draft-comparison (max-width: 680px) {
+@container project-draft-comparison (max-width: 560px) {
   .project-difference-columns {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -129,7 +129,7 @@
  * 窄容器减少对照区的嵌套留白，让长文本和逐项选择保留空间。
  * EN: Reduce nested comparison spacing in narrow containers to leave room for text and choices.
  */
-@container project-draft-comparison (max-width: 480px) {
+@container project-draft-comparison (max-width: 500px) {
   .project-draft-difference {
     padding: var(--space-3);
   }

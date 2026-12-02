@@ -6,6 +6,7 @@
  * 本模块管理任务检查点读取、要求草稿、批准/撤销命令及结果未知后的核对；以运行和任务身份隔离编辑器，保留命令 ID 和版本依据，服务端负责最终状态转换。
  * EN: Owns checkpoint reads, requirement drafts, approval/revocation commands, and reconciliation after unknown outcomes. Editors are isolated by run/task and retain command IDs/revisions; the server owns final transitions.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import { z } from 'zod';
 import type { TaskWorkingStateView } from '../../../packages/contracts/src/working-state';
@@ -324,12 +325,12 @@ function WorkingStateEditor({
           </button>
         )}
       </div>
-      {view && !current && <p role="status">显示上次读取结果，当前任务状态尚未确认。</p>}
+      {view && !current && <p>显示上次读取结果，当前任务状态尚未确认。</p>}
       {readError && (
         <p
           className="field-error working-state-reading"
           role="alert"
-          tabIndex={0}
+          ref={observeReadingOverflow}
           aria-label="工作状态读取问题全文"
         >
           {readError}
@@ -339,7 +340,7 @@ function WorkingStateEditor({
         <p
           className="field-error working-state-reading"
           role="alert"
-          tabIndex={0}
+          ref={observeReadingOverflow}
           aria-label="工作状态保存问题全文"
         >
           {saveError}
@@ -350,7 +351,7 @@ function WorkingStateEditor({
           <p
             className="working-state-reading"
             role="alert"
-            tabIndex={0}
+            ref={observeReadingOverflow}
             aria-label="工作状态本机草稿问题全文"
           >
             {draftError}
@@ -387,7 +388,12 @@ function WorkingStateEditor({
           {pending.kind === 'approve' && (
             <details>
               <summary>查看上次批准的完整要求</summary>
-              <p className="working-state-text" role="region" tabIndex={0} aria-label="待核对原请求完整要求">
+              <p
+                className="working-state-text"
+                role="region"
+                ref={observeReadingOverflow}
+                aria-label="待核对原请求完整要求"
+              >
                 {pending.currentRequirements}
               </p>
             </details>
@@ -417,7 +423,7 @@ function WorkingStateEditor({
             <p
               className="field-help working-state-reading"
               role="region"
-              tabIndex={0}
+              ref={observeReadingOverflow}
               aria-label="工作状态核对条件全文"
             >
               {view.reason}
@@ -425,9 +431,9 @@ function WorkingStateEditor({
           )}
           {view.approved && (
             <p
-              role="status"
+              role="region"
               className="working-state-reading"
-              tabIndex={0}
+              ref={observeReadingOverflow}
               aria-label="已保存工作状态适用情况"
             >
               {view.approvedValid
@@ -437,7 +443,7 @@ function WorkingStateEditor({
           )}
           <details>
             <summary>查看任务、子任务与证据</summary>
-            <pre role="region" tabIndex={0} aria-label="工作状态任务子任务与证据完整快照">
+            <pre role="region" ref={observeReadingOverflow} aria-label="工作状态任务子任务与证据完整快照">
               {JSON.stringify(view.draft.state, null, 2)}
             </pre>
           </details>
@@ -447,7 +453,7 @@ function WorkingStateEditor({
               <p
                 className="working-state-text"
                 role="region"
-                tabIndex={0}
+                ref={observeReadingOverflow}
                 aria-label="已保存工作状态完整要求"
               >
                 {view.approved.currentRequirements}
@@ -459,7 +465,7 @@ function WorkingStateEditor({
             <dl
               className="working-state-facts working-state-reading"
               role="region"
-              tabIndex={0}
+              ref={observeReadingOverflow}
               aria-label="工作状态快照与批准完整来源"
             >
               <div>

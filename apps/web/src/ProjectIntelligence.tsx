@@ -612,7 +612,12 @@ function IntelligenceEditor({
         </p>
       )}
       {notice && (
-        <p className="intelligence-reading" role="status" aria-label="项目资料操作反馈全文" ref={observeReadingOverflow}>
+        <p
+          className="intelligence-reading"
+          role="status"
+          aria-label="项目资料操作反馈全文"
+          ref={observeReadingOverflow}
+        >
           {notice}
         </p>
       )}
@@ -683,7 +688,12 @@ function IntelligenceEditor({
                 内置 Skills · 显示{' '}
                 {view.catalog.builtinSkills.filter((item) => matched(item.name, item.description)).length} 项
               </legend>
-              <div className="intelligence-options" role="region" aria-label="内置 Skills 列表" ref={observeReadingOverflow}>
+              <div
+                className="intelligence-options"
+                role="region"
+                aria-label="内置 Skills 列表"
+                ref={observeReadingOverflow}
+              >
                 {view.catalog.builtinSkills
                   .filter((item) => matched(item.name, item.description))
                   .map((item) => (
@@ -1181,13 +1191,23 @@ function MemoryContent({ context, text, source }: { context: string; text: strin
     <div className="intelligence-content">
       <div>
         <span className="intelligence-content-label">正文</span>
-        <p className="intelligence-text" role="region" aria-label={`${context}正文`} ref={observeReadingOverflow}>
+        <p
+          className="intelligence-text"
+          role="region"
+          aria-label={`${context}正文`}
+          ref={observeReadingOverflow}
+        >
           {text}
         </p>
       </div>
       <div>
         <span className="intelligence-content-label">来源与核对说明</span>
-        <p className="intelligence-text" role="region" aria-label={`${context}来源`} ref={observeReadingOverflow}>
+        <p
+          className="intelligence-text"
+          role="region"
+          aria-label={`${context}来源`}
+          ref={observeReadingOverflow}
+        >
           {source}
         </p>
       </div>

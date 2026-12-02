@@ -132,7 +132,7 @@ export function PersistentRunSetup({
               </button>
             </>
           ) : (
-            <p role="status">正在读取本入口、当前项目的创建配置…</p>
+            <p>正在读取本入口、当前项目的创建配置…</p>
           )}
         </div>
       </Modal>

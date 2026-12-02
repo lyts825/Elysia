@@ -141,12 +141,6 @@
   margin: 0;
   width: 100%;
 }
-.source-resolution-notice {
-  padding: var(--space-3);
-  background: var(--surface-soft);
-  border-radius: var(--radius-control);
-  line-height: var(--leading-body);
-}
 /*
  * 窄屏减少备注区域留白，并将处理操作纵向排列。
  * EN: Reduces note-section padding and stacks resolution actions on narrow screens.

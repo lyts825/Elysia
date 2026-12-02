@@ -6,7 +6,8 @@
  * 本模块编辑多终端模板与默认模板，分别保留本地草稿、提交基线和最新服务端版本；脏草稿保护及冲突展示防止后台更新覆盖输入，保存通过版本化 API 提交。
  * EN: Edits profiles/default selection while retaining local drafts, submission baselines, and the latest server version separately. Dirty-state protection/conflict UI prevent background overwrites; versioned APIs perform saves.
  */
-import { observeReadingOverflow } from './useOverflowFocusable';
+import { observeReadingOverflow, useReadingRef } from './useOverflowFocusable';
+import { ErrorBlock } from './ErrorBlock';
 import { ActionBar } from './ActionBar';
 import { useEffect, useRef, useState } from 'react';
 import { SurfaceTerminalSettings, type AgentTerminalProfile } from '../../../packages/contracts/src/index';
@@ -78,6 +79,7 @@ export function TerminalSettings({
   handledCallback.current = focusHandled;
   const submitting = useRef(false);
   const editorTitle = useRef<HTMLHeadingElement>(null);
+  const editorTitleReader = useReadingRef(editorTitle);
   const focusEditor = useRef(false);
   const selected = profiles.find((profile) => profile.id === selectedId);
   const selectedConnection = selected?.connectionId
@@ -278,14 +280,24 @@ export function TerminalSettings({
           </div>
         )}
         {focusIssue && (
-          <div className="terminal-control-read-error" role="status" aria-label="终端模板定位提示">
-            <p className="inline-warning">{focusIssue}</p>
-            {reload && (
-              <button type="button" className="secondary" disabled={busy || reloading} onClick={reload}>
-                {reloading ? '正在读取模板记录…' : '重新读取模板记录'}
-              </button>
-            )}
-          </div>
+          <ErrorBlock
+            structured
+            title="终端模板定位提示"
+            detail={
+              <>
+                <p className="inline-warning">{focusIssue}</p>
+              </>
+            }
+            actions={
+              <>
+                {reload && (
+                  <button type="button" className="secondary" disabled={busy || reloading} onClick={reload}>
+                    {reloading ? '正在读取模板记录…' : '重新读取模板记录'}
+                  </button>
+                )}
+              </>
+            }
+          />
         )}
         {confirmClose && (
           <div className="terminal-control-confirm" role="group" aria-label="未保存模板确认">
@@ -309,7 +321,12 @@ export function TerminalSettings({
           </div>
         )}
         {error && (
-          <p className="terminal-profile-error" role="alert" aria-label="终端模板保存失败详情" ref={observeReadingOverflow}>
+          <p
+            className="terminal-profile-error"
+            role="alert"
+            aria-label="终端模板保存失败详情"
+            ref={observeReadingOverflow}
+          >
             {error}
           </p>
         )}
@@ -368,12 +385,7 @@ export function TerminalSettings({
           </div>
           {selected && (
             <div className="terminal-settings-editor">
-              <h3
-                className="terminal-settings-title"
-                ref={editorTitle}
-                tabIndex={0}
-                aria-label="当前模板完整名称"
-              >
+              <h3 className="terminal-settings-title" ref={editorTitleReader} aria-label="当前模板完整名称">
                 {selected.label || '未命名模板'}
               </h3>
               <details className="terminal-profile-identity">

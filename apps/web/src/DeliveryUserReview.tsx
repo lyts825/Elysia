@@ -3,6 +3,7 @@
  * 保存用户逐项备注与交付复核结论，关联标准原文和交付指纹；交付变化时保留输入并要求重新核对。
  * EN: Collects human feedback on a delivery. Stores per-criterion notes and user review conclusions bound to criterion text and delivery fingerprint, retaining input and requiring reinspection after delivery changes.
  */
+import { Notice } from './Notice';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { StatusBadge } from './StatusBadge';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -241,13 +242,24 @@ export function DeliveryUserReview({
           <h3>用户复核</h3>
           <div className="delivery-review-saved-status">
             <span className="field-help">已保存结论</span>
-            <StatusBadge tone={value.userReview?.stale || value.userReview?.decision === 'changes_requested' ? 'warning' : value.userReview?.decision === 'accepted' ? 'success' : 'neutral'} label={value.userReview?.stale
-                ? '旧结论已失效'
-                : value.userReview?.decision === 'accepted'
-                  ? '已采纳'
-                  : value.userReview?.decision === 'changes_requested'
-                    ? '需修改'
-                    : '未复核'} />
+            <StatusBadge
+              tone={
+                value.userReview?.stale || value.userReview?.decision === 'changes_requested'
+                  ? 'warning'
+                  : value.userReview?.decision === 'accepted'
+                    ? 'success'
+                    : 'neutral'
+              }
+              label={
+                value.userReview?.stale
+                  ? '旧结论已失效'
+                  : value.userReview?.decision === 'accepted'
+                    ? '已采纳'
+                    : value.userReview?.decision === 'changes_requested'
+                      ? '需修改'
+                      : '未复核'
+              }
+            />
           </div>
         </header>
         <p className="field-help" id={`${descriptionId}-scope`}>
@@ -256,7 +268,12 @@ export function DeliveryUserReview({
         {value.userReview && <p className="field-help">上次保存：{value.userReview.reviewedAt}</p>}
         <details className="delivery-review-basis">
           <summary>核对当前交付与草稿依据</summary>
-          <dl className="delivery-review-reading" role="region" aria-label="复核版本依据全文" ref={observeReadingOverflow}>
+          <dl
+            className="delivery-review-reading"
+            role="region"
+            aria-label="复核版本依据全文"
+            ref={observeReadingOverflow}
+          >
             <div>
               <dt>已读任务修订</dt>
               <dd>{value.runRevision}</dd>
@@ -407,11 +424,7 @@ export function DeliveryUserReview({
             {error} 当前输入已保留。
           </p>
         )}
-        {notice && (
-          <p className="delivery-review-notice" role="status">
-            {notice}
-          </p>
-        )}
+        {notice && <Notice title={<>{notice}</>} role="status" />}
         <div className="delivery-review-actions">
           <p className="field-help" id={`${descriptionId}-save-range`}>
             本次保存当前结论、整体备注和 {draft.criteriaNotes.length} 项逐项备注。

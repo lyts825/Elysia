@@ -2,19 +2,6 @@
  * 项目运行列表：排列运行标题、说明、状态、分页及单行操作。内容列可收缩，动作按内容取宽；窄视口或容器把行纵向排列，保留完整标题和可点击操作。
  * EN: Project run list: arranges titles, descriptions, states, paging, and row actions. Content shrinks while actions size to content; narrow viewport/container layouts stack rows to retain titles/actions.
  */
-.project-run-pagination {
-  display: grid;
-  gap: var(--space-2);
-  margin-top: var(--space-4);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
-}
-.project-run-pagination p {
-  margin: 0;
-}
-.project-run-empty {
-  padding-block: var(--space-4);
-}
 .project-run-row {
   display: flex;
   justify-content: space-between;
@@ -109,7 +96,7 @@
     gap: var(--space-2);
   }
 }
-@container (max-width: 36rem) {
+@container (max-width: 560px) {
   .project-run-list .project-run-row {
     grid-template-columns: minmax(0, 1fr);
   }

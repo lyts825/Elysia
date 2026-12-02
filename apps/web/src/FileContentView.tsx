@@ -3,7 +3,8 @@
  * 统一处理源码、编码、行定位和阅读区域展示，保留原始文本；分页请求和版本选择由调用方提供。
  * EN: Displays file content and encoding-related options. Shares source, encoding, line-location, and reading-region presentation while retaining original text; callers supply paginated content and revision selection.
  */
-import { observeReadingOverflow } from './useOverflowFocusable';
+import { observeReadingOverflow, useReadingRef } from './useOverflowFocusable';
+import { EmptyState } from './EmptyState';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MarkdownDocument } from './MarkdownDocument';
 import type { FilePreviewContent } from './useFilePage';
@@ -53,7 +54,9 @@ export function FileContentView({
   const [wrap, setWrap] = useState(saved?.wrap || false);
   const scrollKey = JSON.stringify([savedKey, file.page?.version, file.page?.offset, file.encoding, mode]);
   const documentScroll = useReadingScroll(client, scrollKey, !!checkpointKey && readingReady);
+  const documentScrollReader = useReadingRef(documentScroll.ref);
   const sourceScroll = useReadingScroll<HTMLPreElement>(client, scrollKey, !!checkpointKey && readingReady);
+  const sourceScrollReader = useReadingRef(sourceScroll.ref);
   /**
    * 源码显示模式或换行偏好变化时按阅读键保存检查点，跨文件偏好由独立键隔离。
    * EN: Persists source-display mode and wrap preferences by reading key, isolating different files with separate keys.
@@ -185,9 +188,8 @@ export function FileContentView({
             className="file-document-scroll"
             role="region"
             aria-label={'文档内容 · ' + file.path}
-            tabIndex={0}
             key={file.page?.offset || 0}
-            ref={documentScroll.ref}
+            ref={documentScrollReader}
             onScroll={documentScroll.onScroll}
           >
             <MarkdownDocument
@@ -205,8 +207,7 @@ export function FileContentView({
           className={'file-source-scroll' + (wrap ? ' wrapped' : '')}
           role="region"
           aria-label={'文件源码 · ' + file.path}
-          tabIndex={0}
-          ref={sourceScroll.ref}
+          ref={sourceScrollReader}
           onScroll={sourceScroll.onScroll}
         >
           {range && file.text ? (
@@ -233,10 +234,10 @@ export function FileContentView({
       ) : file.mediaType?.startsWith('application/pdf') && file.resourceUrl ? (
         <iframe className="file-pdf-view" title={'PDF 文档 · ' + file.path} src={file.resourceUrl} />
       ) : (
-        <div className="file-content-empty">
-          <strong>{file.kind === 'image' ? '图片无法显示' : '此格式需要对应应用打开'}</strong>
-          <p>文件已读取，可下载后查看。</p>
-        </div>
+        <EmptyState
+          title={<>{file.kind === 'image' ? '图片无法显示' : '此格式需要对应应用打开'}</>}
+          description={<>文件已读取，可下载后查看。</>}
+        />
       )}
     </div>
   );

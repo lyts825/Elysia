@@ -118,7 +118,7 @@
   margin: var(--space-1) 0 0;
   white-space: pre-wrap;
 }
-@container (max-width: 32rem) {
+@container (max-width: 500px) {
   .workspace-home .composer-bottom {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -38,6 +38,7 @@
   margin-top: 0;
 }
 .tool-activity {
+  container-type: inline-size;
   margin-top: var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
@@ -315,7 +316,8 @@
  * 窄屏调整活动摘要的网格、状态与展开箭头的位置。
  * EN: Changes the activity-summary grid and repositions status/expand arrows on narrow screens.
  */
-@media (max-width: 700px) {
+/* 根据实际内容栏宽折行。EN: Wrap controls at the available pane width. */
+@container (max-width: 560px) {
   .tool-activity > summary {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;

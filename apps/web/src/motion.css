@@ -16,7 +16,6 @@ button {
 .run-toolbar {
   animation: surface-arrive var(--motion-enter) var(--ease-enter) both;
 }
-.error-banner,
 .dialog-notice,
 .connection-notice {
   animation: surface-arrive var(--motion-exit) var(--ease-enter) both;
@@ -101,5 +100,11 @@ button {
   *::after {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .status-badge i[data-generating] {
+    animation: working-pulse 1600ms ease-in-out infinite;
   }
 }

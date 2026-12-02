@@ -123,9 +123,7 @@ export function TaskGraph({
           <Icon name="spark" size={15} />
           {rootLabel}
         </span>
-        {root && (
-          <StatusBadge tone={statusTone(root.status)} label={taskStatus(root)} />
-        )}
+        {root && <StatusBadge tone={statusTone(root.status)} label={taskStatus(root)} />}
         {!root && incomplete && <StatusBadge tone="warning" label="记录暂不可读" />}
       </div>
       {incomplete && (

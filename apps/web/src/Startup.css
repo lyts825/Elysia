@@ -322,7 +322,7 @@
  * 窄屏将启动样式预设从四列改为两列，并允许页脚换行。
  * EN: Changes startup presets from four columns to two and lets the footer wrap on narrow screens.
  */
-@media (max-width: 440px) {
+@media (max-width: 480px) {
   .startup-styles {
     grid-template-columns: repeat(2, 1fr);
   }

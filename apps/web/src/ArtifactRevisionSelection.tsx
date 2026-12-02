@@ -3,6 +3,7 @@
  * 将冻结差异与当前指纹绑定，管理加入、移除和逐项修改要求；过期来源保留供核对，不能冒充当前版本。
  * EN: Displays and selects artifact changes that need revision. Binds frozen differences to the current fingerprint and manages selection and per-item requirements; stale sources remain inspectable without being presented as current.
  */
+import { ErrorBlock } from './ErrorBlock';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import type {
@@ -283,7 +284,7 @@ export function ArtifactRevisionSelection({
          * 将局部字段合并到当前身份对应的条目；读取最新列表引用，避免闭包中的旧列表覆盖其他编辑。
          * EN: Merges partial fields into the entry with this identity, using the latest list ref so a stale render cannot overwrite other edits.
          */
-                const patch = (next: Partial<ArtifactRevisionEntry>) =>
+        const patch = (next: Partial<ArtifactRevisionEntry>) =>
           change((ref.current || []).map((e) => (artifactRevisionKey(e) === key ? { ...e, ...next } : e)));
         const issue = artifactRevisionIssue([
           ...entries.filter((e) => artifactRevisionKey(e) !== key),
@@ -398,14 +399,30 @@ export function ArtifactRevisionSelection({
         );
       })}
       {error && (
-        <div className="field-error workflow-read-error handoff-read-error" role="alert">
-          <p className="handoff-reading" role="region" aria-label="差异读取错误全文" ref={observeReadingOverflow}>
-            {error}
-          </p>
-          <button type="button" className="secondary" disabled={disabled || busy} onClick={reload}>
-            重新读取来源
-          </button>
-        </div>
+        <ErrorBlock
+          structured
+          title="读取问题"
+          detail={
+            <>
+              <p
+                className="handoff-reading"
+                role="region"
+                aria-label="差异读取错误全文"
+                ref={observeReadingOverflow}
+              >
+                {error}
+              </p>
+            </>
+          }
+          actions={
+            <>
+              <button type="button" className="secondary" disabled={disabled || busy} onClick={reload}>
+                重新读取来源
+              </button>
+            </>
+          }
+          announcement="alert"
+        />
       )}
     </section>
   );

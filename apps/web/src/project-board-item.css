@@ -71,7 +71,7 @@
   margin: var(--space-2) 0;
   overflow-wrap: anywhere;
 }
-@container (max-width: 680px) {
+@container (max-width: 560px) {
   .project-board-item .project-item-requirements {
     grid-template-columns: 1fr;
   }

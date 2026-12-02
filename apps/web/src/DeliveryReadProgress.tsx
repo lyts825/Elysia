@@ -175,7 +175,12 @@ export function DeliveryReadProgress({
         />
       )}
       {progress?.status === 'failed' && progress.error?.message && (
-        <p className="delivery-read-error" role="region" aria-label="交付读取准备错误全文" ref={observeReadingOverflow}>
+        <p
+          className="delivery-read-error"
+          role="region"
+          aria-label="交付读取准备错误全文"
+          ref={observeReadingOverflow}
+        >
           {progress.error.message}
         </p>
       )}

@@ -136,7 +136,7 @@
   border-radius: var(--radius-control);
   font-size: var(--font-sm);
 }
-@container project-draft-backup (max-width: 440px) {
+@container project-draft-backup (max-width: 420px) {
   .project-draft-backup-summary {
     grid-template-columns: minmax(0, 1fr);
   }

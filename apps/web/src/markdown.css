@@ -258,7 +258,8 @@
  * 窄屏缩小文档字体和表格单元格留白。
  * EN: Reduces document font size and table-cell padding on narrow screens.
  */
-@media (max-width: 560px) {
+/* 根据实际内容栏宽折行。EN: Wrap controls at the available pane width. */
+@container (max-width: 560px) {
   .markdown-document {
     font-size: var(--font-md);
   }

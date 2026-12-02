@@ -5,6 +5,7 @@
  * 围绕单个草稿展示本地与远端差异、导出及明确选择，实际版本竞争交给缓存层。界面确认绑定核对令牌，采用远端前必须另存当前原稿。
  * EN: Guide per-draft comparison, export, and explicit choice while the cache owns revision races. Confirmation binds to an inspection token, and adopting remote requires exporting the local original.
  */
+import { Pagination } from './Pagination';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Modal } from './Modal';
@@ -430,10 +431,16 @@ export function WorkbenchPersistence({
             </article>
           ))}
           {lastPage > 0 && (
-            <nav className="workbench-persistence-pagination" aria-label="保存问题分页">
-              <span>
-                第 {actualPage + 1} / {lastPage + 1} 页
-              </span>
+            <Pagination
+              label="保存问题分页"
+              summary={
+                <>
+                  <span>
+                    第 {actualPage + 1} / {lastPage + 1} 页
+                  </span>
+                </>
+              }
+            >
               <div className="workbench-persistence-actions">
                 <button
                   type="button"
@@ -452,7 +459,7 @@ export function WorkbenchPersistence({
                   下一页
                 </button>
               </div>
-            </nav>
+            </Pagination>
           )}
         </section>
         {inspection && (

@@ -619,7 +619,12 @@ export function ProjectManifests({
             .filter((id) => !board.items.some((item) => item.id === id))
             .map((id) => (
               <div key={id} className="field-error manifest-removed-selection">
-                <p className="manifest-reading" role="region" aria-label="失效交付项完整标识" ref={observeReadingOverflow}>
+                <p
+                  className="manifest-reading"
+                  role="region"
+                  aria-label="失效交付项完整标识"
+                  ref={observeReadingOverflow}
+                >
                   原选交付项已不在当前计划中：{id}
                 </p>
                 <button
@@ -803,7 +808,12 @@ export function ProjectManifests({
           </p>
         )}
         {!!page?.items.length && (
-          <div className="manifest-history-list" role="group" aria-label="本页已冻结清单" ref={observeReadingOverflow}>
+          <div
+            className="manifest-history-list"
+            role="group"
+            aria-label="本页已冻结清单"
+            ref={observeReadingOverflow}
+          >
             {page?.items.map((item) => (
               <button
                 type="button"
@@ -882,7 +892,12 @@ export function ProjectManifests({
           )}
           {downloadError && (
             <div className="field-error" role="alert">
-              <p className="manifest-reading" role="region" aria-label="清单下载错误完整内容" ref={observeReadingOverflow}>
+              <p
+                className="manifest-reading"
+                role="region"
+                aria-label="清单下载错误完整内容"
+                ref={observeReadingOverflow}
+              >
                 {downloadError}
               </p>
             </div>
@@ -1057,7 +1072,12 @@ export function ProjectManifests({
               })}
               <details>
                 <summary>清单校验信息</summary>
-                <small className="manifest-reading" role="region" aria-label="清单完整校验哈希" tabIndex={0}>
+                <small
+                  className="manifest-reading"
+                  role="region"
+                  aria-label="清单完整校验哈希"
+                  ref={observeReadingOverflow}
+                >
                   {detail.manifest.hash}
                 </small>
               </details>

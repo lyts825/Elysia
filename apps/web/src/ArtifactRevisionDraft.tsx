@@ -128,7 +128,7 @@ export function ArtifactRevisionProvider({
                * 接收完整差异列表并校验条数和草稿体积；从最新引用合并后通知上层保存，失败时保留旧稿并返回false。
                * EN: Accepts the complete difference list and enforces count and draft-size limits. It merges against the latest ref before requesting persistence; failure retains the prior draft and returns false.
                */
-                            change: (next) => {
+              change: (next) => {
                 if (next.length > 40) {
                   setError('差异草稿最多保留 40 项，请先移除不再需要的内容。');
                   return false;
@@ -231,7 +231,12 @@ export function ArtifactRevisionEditor({
       </p>
       <details className="revision-draft-source">
         <summary>核对修改目标与来源</summary>
-        <dl className="revision-draft-reading" role="region" aria-label="当前差异完整目标与来源" ref={observeReadingOverflow}>
+        <dl
+          className="revision-draft-reading"
+          role="region"
+          aria-label="当前差异完整目标与来源"
+          ref={observeReadingOverflow}
+        >
           <div>
             <dt>修改目标</dt>
             <dd>{item.after?.name ?? item.before?.name ?? item.artifactId}</dd>

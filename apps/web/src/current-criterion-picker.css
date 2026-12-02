@@ -38,16 +38,11 @@
   color: var(--accent-strong);
   font-size: var(--font-xs);
 }
-.current-criterion-empty,
 .current-criterion-retained {
   margin: 0;
   font-size: var(--font-sm);
   line-height: var(--leading-body);
   overflow-wrap: anywhere;
-}
-.current-criterion-empty {
-  padding-block: var(--space-3);
-  color: var(--muted);
 }
 .current-criterion-picker .workflow-read-error {
   display: grid;

@@ -50,7 +50,12 @@ export function DetailReadNotice({
       : '本机调度已停止';
   if (!executionNotice && preview?.complete !== false) return null;
   return (
-    <div className="detail-read-stack" role="region" aria-label="执行读取与调度提示" ref={observeReadingOverflow}>
+    <div
+      className="detail-read-stack"
+      role="region"
+      aria-label="执行读取与调度提示"
+      ref={observeReadingOverflow}
+    >
       {preview?.complete === false && (
         <section className="detail-read-notice" role="status" aria-label="近期进度读取不完整">
           <h3>部分近期进度未能完整读取</h3>

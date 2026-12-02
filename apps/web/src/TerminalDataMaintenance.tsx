@@ -6,7 +6,9 @@
  * 本模块展示数据占用扫描、备份历史、恢复资格及维护计划，按当前计划身份和版本提交确认操作；本地取消与远端取消分别处理，未确认计划保留以供后续核对。
  * EN: Displays usage scans, backup history, eligibility, and maintenance plans, submitting confirmations with current plan identity/revision. Local and remote cancellation are separate; unconfirmed plans remain available for reconciliation.
  */
-import { observeReadingOverflow } from './useOverflowFocusable';
+import { observeReadingOverflow, useReadingRef } from './useOverflowFocusable';
+import { Notice } from './Notice';
+import { Pagination } from './Pagination';
 import { useEffect, useRef, useState } from 'react';
 import type { Run, RunListItem } from '../../../packages/contracts/src/index';
 import type {
@@ -67,6 +69,7 @@ export function TerminalDataMaintenance({
   const selectedBackup = backups.find((backup) => backup.id === backupId);
   const planHeading = useRef<HTMLHeadingElement>(null);
   const errorElement = useRef<HTMLParagraphElement>(null);
+  const errorElementReader = useReadingRef(errorElement);
   const [feedbackFocus, setFeedbackFocus] = useState<{ target: 'plan' | 'error'; origin: Element | null }>();
   /**
    * 异步结果只在焦点仍停留于触发位置时接管焦点，避免打断用户已转向的输入。
@@ -472,20 +475,15 @@ export function TerminalDataMaintenance({
       )}
       {error && (
         <p
-          ref={errorElement}
+          ref={errorElementReader}
           role="alert"
           className="terminal-maintenance-error"
           aria-label="终端数据维护错误"
-          tabIndex={0}
         >
           {error}
         </p>
       )}
-      {notice && (
-        <p role="status" className="terminal-control-notice">
-          {notice}
-        </p>
-      )}
+      {notice && <Notice title={<>{notice}</>} role="status" />}
       {overview && (
         <>
           <div className="terminal-data-groups">
@@ -510,7 +508,7 @@ export function TerminalDataMaintenance({
                     className="terminal-maintenance-reading"
                     role="region"
                     aria-label={`${group.label}占用说明`}
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     {group.measurementReason}
                   </small>
@@ -664,7 +662,7 @@ export function TerminalDataMaintenance({
                   ? '正在读取快照历史…'
                   : `共 ${historyPage?.total ?? 0} 份，当前页 ${backups.length} 份`}
               </p>
-              <nav className="terminal-backup-pages" aria-label="快照历史分页">
+              <Pagination label="快照历史分页">
                 <button
                   type="button"
                   className="secondary"
@@ -704,7 +702,7 @@ export function TerminalDataMaintenance({
                 >
                   返回最新
                 </button>
-              </nav>
+              </Pagination>
               <label>
                 同机快照
                 <select

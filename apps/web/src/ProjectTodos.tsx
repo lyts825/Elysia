@@ -172,10 +172,20 @@ export function ProjectTodos({
               <span>{item.required ? '必需' : '可选'}</span>
               <span className="project-readiness">{projectTodoLabels[todo.category]}</span>
             </div>
-            <div className="project-todo-reading" role="region" aria-label="待办交付项完整名称" ref={observeReadingOverflow}>
+            <div
+              className="project-todo-reading"
+              role="region"
+              aria-label="待办交付项完整名称"
+              ref={observeReadingOverflow}
+            >
               <h3 id={`${id}-title-${index}`}>{item.title}</h3>
             </div>
-            <div className="project-todo-reading" role="region" aria-label="待办原因全文" ref={observeReadingOverflow}>
+            <div
+              className="project-todo-reading"
+              role="region"
+              aria-label="待办原因全文"
+              ref={observeReadingOverflow}
+            >
               <p>{todo.reason}</p>
             </div>
           </div>

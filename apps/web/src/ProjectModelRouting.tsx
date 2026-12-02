@@ -311,11 +311,7 @@ function RoutingEditor({
       <p className="field-help">
         新任务冻结执行和复核模型；已有任务及累计预算保持。费用未知时无法承诺节省比例。
       </p>
-      {archived && (
-        <p className="routing-status">
-          项目已归档，角色模型仅供核对。
-        </p>
-      )}
+      {archived && <p className="routing-status">项目已归档，角色模型仅供核对。</p>}
       <div className="intelligence-read">
         <button type="button" className="secondary" disabled={busy || reading} onClick={() => void read()}>
           {reading ? '正在读取角色配置…' : '重新读取角色配置'}
@@ -348,7 +344,12 @@ function RoutingEditor({
           detail && (
             <div className="routing-error" role="alert" key={title}>
               <strong>{title}</strong>
-              <p className="routing-reading" role="region" aria-label={`${title}完整说明`} ref={observeReadingOverflow}>
+              <p
+                className="routing-reading"
+                role="region"
+                aria-label={`${title}完整说明`}
+                ref={observeReadingOverflow}
+              >
                 {detail}
               </p>
               {title === '本机草稿读写失败' && !ready && (

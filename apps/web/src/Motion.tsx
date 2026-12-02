@@ -234,7 +234,9 @@ export function MotionTabs({
     (animate: boolean) => {
       const nav = ref.current,
         indicator = marker.current;
-      const selected = nav?.querySelector<HTMLElement>('button[aria-pressed="true"], button[aria-selected="true"]');
+      const selected = nav?.querySelector<HTMLElement>(
+        'button[aria-pressed="true"], button[aria-selected="true"]',
+      );
       if (!nav || !indicator || !selected) return;
       const before = indicator.getBoundingClientRect();
       active.current?.cancel();

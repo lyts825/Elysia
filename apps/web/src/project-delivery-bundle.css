@@ -117,7 +117,7 @@
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-@container (max-width: 440px) {
+@container (max-width: 420px) {
   .project-bundle-summary {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);

@@ -3,7 +3,8 @@
  * 读取本地代理目录、预览和导入状态，并管理选择、更新和卸载入口；实际文件扫描和代理安装由宿主服务执行。
  * EN: Manages local agent resources and settings. Reads local-agent catalogs, previews, and import state and manages selection/update/removal controls; host services perform file scans and installation.
  */
-import { observeReadingOverflow } from './useOverflowFocusable';
+import { observeReadingOverflow, useReadingRef } from './useOverflowFocusable';
+import { EmptyState } from './EmptyState';
 import { ActionBar } from './ActionBar';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useSurfaceClient } from './SurfaceClientContext';
@@ -80,6 +81,7 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
   const viewSequence = useRef(0);
   const preview = useRef<HTMLElement | null>(null);
   const operationError = useRef<HTMLParagraphElement | null>(null);
+  const operationErrorReader = useReadingRef(operationError);
   const searchInput = useRef<HTMLInputElement | null>(null);
   const contentTriggers = useRef(new Map<string, HTMLButtonElement>());
   const toolTriggers = useRef(new Map<string, HTMLButtonElement>());
@@ -372,7 +374,7 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
               <small
                 className="local-agent-path local-capability-reading"
                 role="region"
-                tabIndex={0}
+                ref={observeReadingOverflow}
                 aria-label="本次扫描完整来源目录"
               >
                 {scan.source.root}
@@ -474,9 +476,7 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
                   </button>
                 </>
               )}
-              {!scan.candidates.length && (
-                <p className="field-help local-agent-scan-empty">未发现条目，可调整来源目录后重新扫描。</p>
-              )}
+              {!scan.candidates.length && <EmptyState title={<>未发现条目，可调整来源目录后重新扫描。</>} />}
             </div>
           )}
         </details>
@@ -519,10 +519,9 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
         </div>
         {error && (
           <p
-            ref={operationError}
+            ref={operationErrorReader}
             className="inline-warning local-agent-error local-capability-reading"
             role="alert"
-            tabIndex={0}
             aria-label="本机能力操作失败全文"
           >
             {error}
@@ -535,9 +534,7 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
         )}
         {!overview && !error && <p>正在读取本机能力…</p>}
         {overview && busy === '读取' && (
-          <p className="local-capability-read-status">
-            正在重新读取，以下保留上次目录。
-          </p>
+          <p className="local-capability-read-status">正在重新读取，以下保留上次目录。</p>
         )}
         {overview && (
           <>
@@ -564,13 +561,17 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
           </>
         )}
         {overview && !rows.length && (
-          <div className="local-agent-empty">
-            <span className="local-agent-empty-icon">
-              <Icon name={search ? 'search' : currentTab[2]} size={21} />
-            </span>
-            <strong>{search ? '没有匹配的条目' : `尚未同步${currentTab[1]}`}</strong>
-            <p>{search ? '试试其他名称或说明。' : '展开上方同步入口，选择本机 Agent 的条目。'}</p>
-          </div>
+          <EmptyState
+            title={<>{search ? '没有匹配的条目' : `尚未同步${currentTab[1]}`}</>}
+            description={<>{search ? '试试其他名称或说明。' : '展开上方同步入口，选择本机 Agent 的条目。'}</>}
+            action={
+              search && (
+                <button type="button" className="text-button" onClick={() => setSearch('')}>
+                  清除搜索
+                </button>
+              )
+            }
+          />
         )}
         <ul className="local-agent-list">
           {rows.map((entry, index) => (
@@ -825,7 +826,11 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
             <header>
               <div>
                 <small>内容预览</small>
-                <strong className="local-capability-reading" ref={observeReadingOverflow} aria-label="内容预览完整条目名称">
+                <strong
+                  className="local-capability-reading"
+                  ref={observeReadingOverflow}
+                  aria-label="内容预览完整条目名称"
+                >
                   {view.item.name}
                 </strong>
               </div>
@@ -905,9 +910,7 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
         )}
       </div>
       <ActionBar className="modal-footer">
-        <span className="field-help">
-          {busy ? `${busy}中…` : '同步不会修改来源配置或已有对话。'}
-        </span>
+        <span className="field-help">{busy ? `${busy}中…` : '同步不会修改来源配置或已有对话。'}</span>
         {busy === '扫描' && (
           <button
             className="secondary"

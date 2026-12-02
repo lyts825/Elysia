@@ -299,7 +299,8 @@
  * 较窄窗口减少定时面板的内边距并调整配置字段网格。
  * EN: Reduces schedule-panel padding and changes its configuration-field grid in narrower windows.
  */
-@media (max-width: 720px) {
+/* 根据实际内容栏宽折行。EN: Wrap controls at the available pane width. */
+@container (max-width: 560px) {
   .project-schedules {
     padding: var(--space-4);
   }

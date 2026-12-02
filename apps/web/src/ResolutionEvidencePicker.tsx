@@ -3,6 +3,8 @@
  * 从当前交付快照选择复验证据并展示完整来源，按交付指纹和条目身份校验；只返回选择，不替用户判断证据是否充分。
  * EN: Selects delivery evidence for resolving source feedback. Selects retest evidence from the current delivery snapshot with full provenance and fingerprint/item checks, returning choices without deciding evidence sufficiency for the user.
  */
+import { Pagination } from './Pagination';
+import { ErrorBlock } from './ErrorBlock';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useState } from 'react';
 import type {
@@ -79,7 +81,12 @@ export function ResolutionEvidencePicker({
         已手选 {selected.length} / 10 条；保存时核对并冻结证据引用。
       </p>
       {!!page?.evidence.length && (
-        <div className="resolution-evidence-list" role="region" aria-label="本页登记证据" ref={observeReadingOverflow}>
+        <div
+          className="resolution-evidence-list"
+          role="region"
+          aria-label="本页登记证据"
+          ref={observeReadingOverflow}
+        >
           {page.evidence.map((item, i) => {
             /**
              * 页内位置加 offset 才是提交所需证据索引，避免翻页后将第一个条目误当成同一证据。
@@ -181,13 +188,19 @@ export function ResolutionEvidencePicker({
         <p className="field-help">当前验收项尚无登记证据；可保留待复验或说明判断依据。</p>
       )}
       {page && (
-        <nav className="workflow-pagination" aria-label="登记证据分页">
-          <span className="workflow-pagination-summary">
-            {page.evidence.length
-              ? `${page.page.offset + 1}–${page.page.offset + page.evidence.length}`
-              : '0'}{' '}
-            / {page.page.total} 条证据
-          </span>
+        <Pagination
+          label="登记证据分页"
+          summary={
+            <>
+              <span className="workflow-pagination-summary">
+                {page.evidence.length
+                  ? `${page.page.offset + 1}–${page.page.offset + page.evidence.length}`
+                  : '0'}{' '}
+                / {page.page.total} 条证据
+              </span>
+            </>
+          }
+        >
           <div className="workflow-pagination-actions">
             <button
               type="button"
@@ -206,23 +219,34 @@ export function ResolutionEvidencePicker({
               下一页证据
             </button>
           </div>
-        </nav>
+        </Pagination>
       )}
       {busy && <p>正在读取证据…</p>}
       {error && (
-        <div role="alert" className="workflow-read-error">
-          <p
-            className="resolution-evidence-reading"
-            role="region"
-            aria-label="登记证据读取问题全文"
-            ref={observeReadingOverflow}
-          >
-            {error}
-          </p>
-          <button type="button" className="secondary" onClick={() => setRetry((n) => n + 1)}>
-            重试证据
-          </button>
-        </div>
+        <ErrorBlock
+          structured
+          title="读取问题"
+          detail={
+            <>
+              <p
+                className="resolution-evidence-reading"
+                role="region"
+                aria-label="登记证据读取问题全文"
+                ref={observeReadingOverflow}
+              >
+                {error}
+              </p>
+            </>
+          }
+          actions={
+            <>
+              <button type="button" className="secondary" onClick={() => setRetry((n) => n + 1)}>
+                重试证据
+              </button>
+            </>
+          }
+          announcement="alert"
+        />
       )}
     </fieldset>
   );

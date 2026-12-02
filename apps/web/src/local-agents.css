@@ -236,15 +236,6 @@
   gap: var(--space-2);
   flex-wrap: wrap;
 }
-.local-agent-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--muted);
-  padding: var(--space-6) var(--space-4);
-  text-align: center;
-}
 .local-agent-confirm {
   display: flex;
   flex-wrap: wrap;
@@ -425,10 +416,6 @@
 .local-agent-candidates > .primary {
   align-self: end;
 }
-.local-agent-scan-empty {
-  margin: 0;
-  padding: var(--space-2) 0;
-}
 .local-agent-toolbar label:focus-within {
   border-color: var(--accent);
 }
@@ -443,8 +430,7 @@
   font-size: var(--font-sm);
   font-weight: 500;
 }
-.local-agent-entry-icon,
-.local-agent-empty-icon {
+.local-agent-entry-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -477,22 +463,6 @@
 .local-agent-actions > .quiet-button {
   width: var(--control-sm);
   height: var(--control-sm);
-}
-.local-agent-empty-icon {
-  width: 42px;
-  height: 42px;
-  margin-bottom: 2px;
-  border-radius: var(--radius-card);
-}
-.local-agent-empty strong {
-  color: var(--secondary);
-  font-size: var(--font-md);
-  font-weight: 500;
-}
-.local-agent-empty p {
-  margin: 0;
-  font-size: var(--font-sm);
-  line-height: var(--leading-body);
 }
 .local-agent-confirm span {
   line-height: var(--leading-ui);
@@ -584,7 +554,8 @@
  * 窄屏缩小内边距，并调整本机代理同步表单的网格。
  * EN: Reduces padding and changes the local-agent synchronization form grid on narrow screens.
  */
-@media (max-width: 600px) {
+/* 根据实际内容栏宽折行。EN: Wrap controls at the available pane width. */
+@container (max-width: 560px) {
   .local-agent-body {
     padding: var(--space-4);
     gap: var(--space-3);

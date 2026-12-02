@@ -3,6 +3,8 @@
  * 将实时与已读推理内容组织为可展开阅读面板，保持流式状态和错误可见；推理正文来自请求记录，面板不生成额外推断。
  * EN: Displays public reasoning returned by a model. Organizes live and loaded reasoning into an expandable reader with streaming/error feedback; text comes from request records rather than additional inference by the panel.
  */
+import { Notice } from './Notice';
+import { ErrorBlock } from './ErrorBlock';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
@@ -282,9 +284,12 @@ function ReasoningRecord({
           <pre ref={content} />
         </div>
         {copy.state === 'copied' && (
-          <p className="reasoning-notice" role="status">
-            {copy.text === text ? '已复制显示的内容。' : '已复制点击时显示的内容；新内容尚未复制。'}
-          </p>
+          <Notice
+            title={
+              <>{copy.text === text ? '已复制显示的内容。' : '已复制点击时显示的内容；新内容尚未复制。'}</>
+            }
+            role="status"
+          />
         )}
         {copy.state === 'failed' && (
           <p className="reasoning-error" role="alert">
@@ -292,26 +297,35 @@ function ReasoningRecord({
           </p>
         )}
         {loading && (
-          <p className="reasoning-notice">
-            {text === undefined ? '正在读取思考内容…' : '正在读取更多内容…'}
-          </p>
+          <Notice title={<>{text === undefined ? '正在读取思考内容…' : '正在读取更多内容…'}</>} role="none" />
         )}
         {error && (
-          <div className="reasoning-read-error" role="alert">
-            <p
-              className="reasoning-error-reading"
-              role="region"
-              aria-label={`${label}读取问题全文`}
-              ref={observeReadingOverflow}
-            >
-              {error}
-            </p>
-            {retry && (
-              <button type="button" data-testid="reasoning-retry" disabled={loading} onClick={retry}>
-                重试读取
-              </button>
-            )}
-          </div>
+          <ErrorBlock
+            structured
+            title="读取问题"
+            detail={
+              <>
+                <p
+                  className="reasoning-error-reading"
+                  role="region"
+                  aria-label={`${label}读取问题全文`}
+                  ref={observeReadingOverflow}
+                >
+                  {error}
+                </p>
+              </>
+            }
+            actions={
+              <>
+                {retry && (
+                  <button type="button" data-testid="reasoning-retry" disabled={loading} onClick={retry}>
+                    重试读取
+                  </button>
+                )}
+              </>
+            }
+            announcement="alert"
+          />
         )}
         {!loading && !error && text === undefined && (
           <div className="reasoning-notice reasoning-unread">
@@ -324,11 +338,12 @@ function ReasoningRecord({
           </div>
         )}
         {!loading && !error && text === '' && (
-          <p className="reasoning-notice">
-            {status === 'streaming' ? '等待可展示的思考文本…' : '未返回可展示的思考文本。'}
-          </p>
+          <Notice
+            title={<>{status === 'streaming' ? '等待可展示的思考文本…' : '未返回可展示的思考文本。'}</>}
+            role="none"
+          />
         )}
-        {truncated && <p className="reasoning-notice">内容超过展示上限，仅显示可读取部分。</p>}
+        {truncated && <Notice title={<>内容超过展示上限，仅显示可读取部分。</>} role="none" />}
         {hasMore && onLoad && (
           <button
             type="button"

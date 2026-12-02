@@ -151,16 +151,6 @@
   font-size: var(--font-xs);
   color: var(--muted);
 }
-.provider-state {
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--surface-hover);
-  color: var(--secondary);
-}
-.provider-state.ready {
-  background: var(--success-bg);
-  color: var(--success);
-}
 .provider-editor {
   padding: var(--space-6) var(--space-6) 0;
   overflow-y: auto;
@@ -401,8 +391,15 @@
   width: 100%;
   margin: var(--space-3) 0;
 }
-.provider-field-heading { margin: var(--space-3) 0 var(--space-1); font-size: var(--font-md); color: var(--text); }
-.provider-card-model { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.provider-field-heading {
+  margin: var(--space-3) 0 var(--space-1);
+  font-size: var(--font-md);
+  color: var(--text);
+}
+.provider-card-model {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
 .provider-footer {
   display: flex;
   gap: var(--space-2);
@@ -468,11 +465,8 @@
 .provider-card > small {
   padding-left: 36px;
 }
-.provider-state {
-  margin-left: 36px;
-}
 .connection-models {
-  margin-top: var(--space-6) !important;
+  margin-top: var(--space-6);
   padding-top: var(--space-5);
   border-top: 1px solid var(--border);
 }
@@ -604,9 +598,6 @@
   .provider-card-model,
   .provider-card > small {
     padding-left: 0;
-  }
-  .provider-state {
-    margin-left: 0;
   }
   .provider-footer {
     flex-wrap: wrap;

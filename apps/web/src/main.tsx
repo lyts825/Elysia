@@ -3048,16 +3048,27 @@ function App({
               disabled={!ready}
               onClick={() => setModal('task-center')}
             >
-              <Icon name="grid" size={17} /><span>任务中心</span>
+              <Icon name="grid" size={17} />
+              <span>任务中心</span>
             </button>
-            <button type="button" className="local-chip port-chip quiet-button" popoverTarget={localSurface + '-location'} aria-label="本机地址与完整名称">
+            <button
+              type="button"
+              className="local-chip port-chip quiet-button"
+              popoverTarget={localSurface + '-location'}
+              aria-label="本机地址与完整名称"
+            >
               <Icon name="lock" size={12} />
               本机
             </button>
             <div popover="auto" id={localSurface + '-location'} className="location-info">
               <strong>当前位置</strong>
               {project && <p>项目 · {project.name}</p>}
-              {detail && <><p>任务 · {detail.run.title || detail.run.objective}</p>{detail.run.title && <p>目标 · {detail.run.objective}</p>}</>}
+              {detail && (
+                <>
+                  <p>任务 · {detail.run.title || detail.run.objective}</p>
+                  {detail.run.title && <p>目标 · {detail.run.objective}</p>}
+                </>
+              )}
               <p>本机地址 · {location.origin}</p>
             </div>
             <button
@@ -3068,36 +3079,61 @@ function App({
               disabled={retrying || busy}
               aria-busy={retrying}
             >
-              <Icon name="refresh" size={16} />{retrying && <span>刷新中…</span>}
+              <Icon name="refresh" size={16} />
+              {retrying && <span>刷新中…</span>}
             </button>
           </div>
         </header>
-        {(error || readIssue) && <NoticeStack grouped={!!error && !!readIssue} count={Number(!!error) + Number(!!readIssue)}>
-          {error && <Notice tone="danger" title="操作失败" actions={<button className="icon-button" onClick={() => setError('')} aria-label="关闭错误">
-              <Icon name="close" size={16} />
-            </button>}>{error}</Notice>}
-          {readIssue && <Notice tone="warning" title="连接读取异常" role="none" actions={<>
-            {readIssue.retryable && (
-              <button
-                className="secondary"
-                aria-label="重试连接"
-                disabled={retrying || busy}
-                aria-busy={retrying}
-                onClick={() => void connect(true, readSource, readIssue.runId)}
+        {(error || readIssue) && (
+          <NoticeStack grouped={!!error && !!readIssue} count={Number(!!error) + Number(!!readIssue)}>
+            {error && (
+              <Notice
+                tone="danger"
+                title="操作失败"
+                actions={
+                  <button className="icon-button" onClick={() => setError('')} aria-label="关闭错误">
+                    <Icon name="close" size={16} />
+                  </button>
+                }
               >
-                <Icon name="refresh" size={16} />
-                {retrying ? '正在重试…' : '重试连接'}
-              </button>
+                {error}
+              </Notice>
             )}
-            <button
-              className="icon-button"
-              onClick={() => readSource && clearReadIssue(readSource)}
-              aria-label="关闭连接错误"
-            >
-              <Icon name="close" size={16} />
-            </button>
-          </>}>{readIssue.message}{readIssue.reopen && ' 请双击 Start-Elysia.vbs 重新打开 Elysia。'}</Notice>}
-        </NoticeStack>}
+            {readIssue && (
+              <Notice
+                tone="warning"
+                title="连接读取异常"
+                role="none"
+                actions={
+                  <>
+                    {readIssue.retryable && (
+                      <button
+                        className="secondary"
+                        aria-label="重试连接"
+                        disabled={retrying || busy}
+                        aria-busy={retrying}
+                        onClick={() => void connect(true, readSource, readIssue.runId)}
+                      >
+                        <Icon name="refresh" size={16} />
+                        {retrying ? '正在重试…' : '重试连接'}
+                      </button>
+                    )}
+                    <button
+                      className="icon-button"
+                      onClick={() => readSource && clearReadIssue(readSource)}
+                      aria-label="关闭连接错误"
+                    >
+                      <Icon name="close" size={16} />
+                    </button>
+                  </>
+                }
+              >
+                {readIssue.message}
+                {readIssue.reopen && ' 请双击 Start-Elysia.vbs 重新打开 Elysia。'}
+              </Notice>
+            )}
+          </NoticeStack>
+        )}
         {!runId ? (
           project && !terminalSurface ? (
             <ProjectWorkbench
@@ -3152,7 +3188,19 @@ function App({
               aria-label="执行状态"
             >
               <div className="run-status">
-                <StatusBadge tone={statusTone(feedback?.displayStatus || detail.run.status)} label={runStatusLabels[feedback?.displayStatus || detail.run.status] || (feedback?.displayStatus || detail.run.status)} />
+                <StatusBadge
+                  generating={
+                    detail.run.status === 'RUNNING' &&
+                    streamRun.current === detail.run.id &&
+                    (Object.keys(streaming).length > 0 || Object.keys(streamingReasoning).length > 0)
+                  }
+                  tone={statusTone(feedback?.displayStatus || detail.run.status)}
+                  label={
+                    runStatusLabels[feedback?.displayStatus || detail.run.status] ||
+                    feedback?.displayStatus ||
+                    detail.run.status
+                  }
+                />
                 <span className="run-reason" title={feedback?.text}>
                   {feedback?.text}
                 </span>
@@ -3267,12 +3315,37 @@ function App({
                   <Icon name="panel" size={14} />
                   {previewOpen ? '收起预览' : '打开预览'}
                 </button>
-                <OverflowMenu label="更多" items={[
-                  { id: 'manage', label: '管理对话', onSelect: () => setModal('manage:runs') },
-                  ...(!isChat ? [{ id: 'contract', label: '任务约定', onSelect: () => setModal('contract') }] : []),
-                  ...(isChat && !terminalSurface && !archived ? [{ id: 'handoff', label: '在项目中执行', disabled: busy, reason: '请等待当前操作完成', onSelect: () => setModal('handoff') }] : []),
-                  ...(feedback?.limit && feedback.action !== 'limits' ? [{ id: 'limits', label: '查看限制', disabled: busy, reason: '请等待当前操作完成', onSelect: () => setModal('limits') }] : []),
-                ]} />
+                <OverflowMenu
+                  label="更多"
+                  items={[
+                    { id: 'manage', label: '管理对话', onSelect: () => setModal('manage:runs') },
+                    ...(!isChat
+                      ? [{ id: 'contract', label: '任务约定', onSelect: () => setModal('contract') }]
+                      : []),
+                    ...(isChat && !terminalSurface && !archived
+                      ? [
+                          {
+                            id: 'handoff',
+                            label: '在项目中执行',
+                            disabled: busy,
+                            reason: '请等待当前操作完成',
+                            onSelect: () => setModal('handoff'),
+                          },
+                        ]
+                      : []),
+                    ...(feedback?.limit && feedback.action !== 'limits'
+                      ? [
+                          {
+                            id: 'limits',
+                            label: '查看限制',
+                            disabled: busy,
+                            reason: '请等待当前操作完成',
+                            onSelect: () => setModal('limits'),
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
                 {!['DONE', 'CANCELLED'].includes(detail.run.status) && (
                   <button
                     className="quiet-button danger"
@@ -3322,13 +3395,7 @@ function App({
             >
               <section className="conversation" inert={detailsOverlayOpen}>
                 {conversationSearchOpen && (
-                  <React.Suspense
-                    fallback={
-                      <p className="field-help">
-                        正在载入搜索…
-                      </p>
-                    }
-                  >
+                  <React.Suspense fallback={<p className="field-help">正在载入搜索…</p>}>
                     <ConversationSearch
                       embedded
                       onClose={() => setConversationSearchOpen(false)}
@@ -3375,7 +3442,20 @@ function App({
                   {(detail.messagePage?.hasMore ||
                     detail.messagePage?.before ||
                     detail.messagePage?.hasNewer) && (
-                    <nav className="conversation-pages" aria-label="对话历史分页">
+                    <Pagination
+                      label="对话历史分页"
+                      summary={
+                        <>
+                          <span>
+                            {historyLoading
+                              ? '读取历史…'
+                              : detail.messagePage?.before || detail.messagePage?.hasNewer
+                                ? `已加载 ${detail.messages.length} 条历史${detail.messages.length + messageHistoryPageSize > messageHistoryWindowLimit ? ' · 继续将切换历史段落' : ''}`
+                                : '最近消息'}
+                          </span>
+                        </>
+                      }
+                    >
                       <button
                         className="secondary"
                         disabled={historyLoading || !detail.messagePage?.nextBefore}
@@ -3390,13 +3470,6 @@ function App({
                           ? '继续更早消息'
                           : '更早消息'}
                       </button>
-                      <span>
-                        {historyLoading
-                          ? '读取历史…'
-                          : detail.messagePage?.before || detail.messagePage?.hasNewer
-                            ? `已加载 ${detail.messages.length} 条历史${detail.messages.length + messageHistoryPageSize > messageHistoryWindowLimit ? ' · 继续将切换历史段落' : ''}`
-                            : '最近消息'}
-                      </span>
                       {(detail.messagePage?.before || detail.messagePage?.hasNewer) && (
                         <>
                           <button
@@ -3418,7 +3491,7 @@ function App({
                           </button>
                         </>
                       )}
-                    </nav>
+                    </Pagination>
                   )}
                   {legacyTerminal && (
                     <div className="system-note">
@@ -3518,7 +3591,9 @@ function App({
                                   ? isChat
                                     ? '助手'
                                     : '总代理'
-                                  : task?.parentTaskId ? '子代理 · ' + (task.spec.title || '未命名') : task?.spec.title || '代理'}
+                                  : task?.parentTaskId
+                                    ? '子代理 · ' + (task.spec.title || '未命名')
+                                    : task?.spec.title || '代理'}
                             <small>
                               {m.role === 'assistant'
                                 ? request?.providerBinding.model || agent?.providerBinding.model
@@ -3683,10 +3758,7 @@ function App({
                         !detail.messagePage?.before,
                     )
                     .map((t) => (
-                      <div
-                        className="message assistant pending-response"
-                        key={'pending:' + t.id}
-                      >
+                      <div className="message assistant pending-response" key={'pending:' + t.id}>
                         <div className="message-avatar assistant">
                           <Icon name="spark" size={17} />
                         </div>
@@ -4186,13 +4258,15 @@ function App({
                                 ? '执行操作暂不可用 · 输入草稿保留'
                                 : archived
                                   ? '已归档，保留全部对话记录'
-                                  : ['DONE','CANCELLED'].includes(detail.run.status) ? '任务已结束，不能补充需求'
-                                  : !reply.trim() ? '输入内容后可发送 · Ctrl / ⌘ + Enter'
-                                  : isChat
-                                    ? 'Ctrl + Enter 发送 · 独立会话自动保存'
-                                    : detail.run.execution?.kind === 'docker-agent'
-                                      ? 'Ctrl + Enter 发送 · 消息状态见终端通信'
-                                      : 'Ctrl + Enter 发送 · 补充需求在安全边界应用'}
+                                  : ['DONE', 'CANCELLED'].includes(detail.run.status)
+                                    ? '任务已结束，不能补充需求'
+                                    : !reply.trim()
+                                      ? '输入内容后可发送 · Ctrl / ⌘ + Enter'
+                                      : isChat
+                                        ? 'Ctrl + Enter 发送 · 独立会话自动保存'
+                                        : detail.run.execution?.kind === 'docker-agent'
+                                          ? 'Ctrl + Enter 发送 · 消息状态见终端通信'
+                                          : 'Ctrl + Enter 发送 · 补充需求在安全边界应用'}
                         </span>
                       </div>
                       <button
@@ -4336,7 +4410,10 @@ function App({
                       <Icon name="close" size={17} />
                     </button>
                   </div>
-                  <SegmentedTabs className="detail-tabs" label={isChat ? '模型与用量' : '任务详情'} value={tab}
+                  <SegmentedTabs
+                    className="detail-tabs"
+                    label={isChat ? '模型与用量' : '任务详情'}
+                    value={tab}
                     items={(isChat
                       ? [
                           { key: 'agents', icon: 'chat', title: '模型' },
@@ -4348,15 +4425,32 @@ function App({
                           { key: 'artifacts', icon: 'file', title: '产物' },
                           { key: 'usage', icon: 'chart', title: '用量' },
                         ]
-                    ).map(t => ({id: t.key, label: <><Icon name={t.icon} size={15} />{t.title}</>}))}
-                    onChange={key => {
+                    ).map((t) => ({
+                      id: t.key,
+                      label: (
+                        <>
+                          <Icon name={t.icon} size={15} />
+                          {t.title}
+                        </>
+                      ),
+                    }))}
+                    onChange={(key) => {
                       setTab(key);
-                      if (['agents', 'artifacts', 'usage'].includes(key) && detail.summaryDeferred) void loadDetailedSummary();
-                    }} />
+                      if (['agents', 'artifacts', 'usage'].includes(key) && detail.summaryDeferred)
+                        void loadDetailedSummary();
+                    }}
+                  />
                   <MotionContent className="detail-content" motionKey={tab}>
                     {(tab === 'tasks' || tab === 'agents') && detail.taskPage && (
-                      <Pagination label="代理分页" busy={agentPaging}
-                        summary={<>本页 {detail.agents.length} · 共 {detail.taskPage.total} 个代理（含总代理和上级）</>}>
+                      <Pagination
+                        label="代理分页"
+                        busy={agentPaging}
+                        summary={
+                          <>
+                            本页 {detail.agents.length} · 共 {detail.taskPage.total} 个代理（含总代理和上级）
+                          </>
+                        }
+                      >
                         <button
                           className="secondary"
                           disabled={agentPaging || !detail.taskPage.after}
@@ -4425,7 +4519,10 @@ function App({
                           >
                             <div>
                               <strong>{t.spec.title}</strong>
-                              <StatusBadge tone={statusTone(t.status)} label={runStatusLabels[t.status] || (t.status)} />
+                              <StatusBadge
+                                tone={statusTone(t.status)}
+                                label={runStatusLabels[t.status] || t.status}
+                              />
                             </div>
                             <p>
                               {t.waitReason === 'rate_limit'
@@ -4601,8 +4698,9 @@ function App({
                         <div className="panel-heading">
                           <h3>版本化产物</h3>
                           <span>
-                            {detail.summaryDeferred ? '已加载 ' : ''}
-                            {detail.recordCounts?.artifacts ?? detail.artifacts.length} 个
+                            {detail.summaryDeferred || detail.recordCounts?.artifacts == null
+                              ? `已读 ${detail.artifacts.length} 个`
+                              : `共 ${detail.recordCounts.artifacts} 个`}
                           </span>
                         </div>
                         {!terminalSurface && !legacyTerminal && !isChat && (
@@ -4620,7 +4718,7 @@ function App({
                               <p>
                                 v{a.version} · {a.verified ? '证据已核验' : '待验收'}
                               </p>
-                              <small>SHA256 {a.hash.slice(0, 12)}</small>
+                              <small className="artifact-checksum">SHA-256 {a.hash}</small>
                             </div>
                             <Icon name="arrow" size={14} />
                           </button>
@@ -5014,9 +5112,7 @@ function App({
                     <React.Suspense
                       fallback={
                         <Modal title="终端管理" close={() => setModal('')}>
-                          <div className="form-body">
-                            正在加载终端管理…
-                          </div>
+                          <div className="form-body">正在加载终端管理…</div>
                         </Modal>
                       }
                     >
@@ -5082,9 +5178,7 @@ function App({
                             )
                           }
                         >
-                          <div className="form-body">
-                            正在加载模型设置…
-                          </div>
+                          <div className="form-body">正在加载模型设置…</div>
                         </Modal>
                       }
                     >
@@ -5184,9 +5278,7 @@ function App({
                 )}
                 {modal.startsWith('context:') && detail && !contextAgent && (
                   <Modal title="上下文设置" close={() => setModal('')}>
-                    <p className="field-help">
-                      {contextReading ? '正在读取上下文…' : '上下文暂时不可用。'}
-                    </p>
+                    <p className="field-help">{contextReading ? '正在读取上下文…' : '上下文暂时不可用。'}</p>
                     {!contextReading && (
                       <button className="secondary" onClick={() => void openContext(modal.slice(8))}>
                         重试
@@ -5893,11 +5985,7 @@ function DecisionModal({
         }}
       >
         <div className="form-body">
-          {disabledReason && (
-            <p className="field-help">
-              {disabledReason}
-            </p>
-          )}
+          {disabledReason && <p className="field-help">{disabledReason}</p>}
           <pre>{JSON.stringify(operation.evidence || operation.args, null, 2)}</pre>
           {operation.name === 'job_execution' && (
             <label className="checkbox-label">

@@ -6,7 +6,8 @@
  * 本模块合并已读工具调用账本与工具消息，保留参数原文、执行状态、结果及审计关联，并按需读取省略的结果；工具完成与业务成功分开解释，未知格式保留原始信息。
  * EN: Combines read tool-call ledger entries/messages, preserving raw arguments, execution states, results, and audit links while loading omitted results on demand. Tool completion is distinct from business success and unknown formats retain raw information.
  */
-import { observeReadingOverflow } from './useOverflowFocusable';
+import { observeReadingOverflow, useReadingRef } from './useOverflowFocusable';
+import { ErrorBlock } from './ErrorBlock';
 import { Disclosure } from './Disclosure';
 import { StatusBadge } from './StatusBadge';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -291,6 +292,7 @@ export function ToolActivity({
     [readAttempt, setReadAttempt] = useState(0);
   const activity = useRef<HTMLDetailsElement>(null);
   const readErrorRef = useRef<HTMLParagraphElement>(null);
+  const readErrorRefReader = useReadingRef(readErrorRef);
   const retryFocus = useRef(false);
   const [focusRequest, setFocusRequest] = useState<{ target: 'summary' | 'error' }>();
   /**
@@ -516,40 +518,55 @@ export function ToolActivity({
       data-history-anchor={toolResponse?.id}
       onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
       summaryProps={{ 'data-testid': 'tool-activity-toggle' } as React.ComponentProps<'summary'>}
-      summary={<>
-        <span className="tool-activity-glyph" aria-hidden="true">
-          <Icon
-            name={call.name === 'exec' ? 'code' : call.name === 'fetch_url' ? 'globe' : 'file'}
-            size={15}
-          />
-        </span>
-        <span className="tool-activity-heading">
-          <span className="tool-activity-kind">
-            {invocationLabel && <span>{invocationLabel}</span>}
-            <span>工具调用</span>
-            <code>{call.name}</code>
+      summary={
+        <>
+          <span className="tool-activity-glyph" aria-hidden="true">
+            <Icon
+              name={call.name === 'exec' ? 'code' : call.name === 'fetch_url' ? 'globe' : 'file'}
+              size={15}
+            />
           </span>
-          <span className="tool-activity-name">{toolNames[call.name] || '其他工具'}</span>
-          {(target || briefResult) && (
-            <span className="tool-activity-overview">
-              {target && <code title={target}>{target === '.' ? '当前目录' : target}</code>}
-              {briefResult && <span>{briefResult}</span>}
+          <span className="tool-activity-heading">
+            <span className="tool-activity-kind">
+              {invocationLabel && <span>{invocationLabel}</span>}
+              <span>工具调用</span>
+              <code>{call.name}</code>
             </span>
-          )}
-          {error && (
-            <span className="tool-activity-error-summary" title={error}>
-              {error.trim().split(/\r?\n/)[0]}
-            </span>
-          )}
-        </span>
-        <span className="tool-activity-status" data-testid="tool-activity-status">
-          <StatusBadge tone={tone === 'failed' ? 'danger' : tone === 'uncertain' ? 'warning' : tone === 'done' ? 'success' : 'neutral'} label={status} />
-          {typeof result?.durationMs === 'number' && Number.isFinite(result.durationMs) && result.durationMs >= 0 && <small>{result.durationMs.toLocaleString()} ms</small>}
-        </span>
-        <span className="tool-activity-chevron" aria-hidden="true">
-          <Icon name="arrow" size={13} />
-        </span>
-</>}
+            <span className="tool-activity-name">{toolNames[call.name] || '其他工具'}</span>
+            {(target || briefResult) && (
+              <span className="tool-activity-overview">
+                {target && <code title={target}>{target === '.' ? '当前目录' : target}</code>}
+                {briefResult && <span>{briefResult}</span>}
+              </span>
+            )}
+            {error && (
+              <span className="tool-activity-error-summary" title={error}>
+                {error.trim().split(/\r?\n/)[0]}
+              </span>
+            )}
+          </span>
+          <span className="tool-activity-status" data-testid="tool-activity-status">
+            <StatusBadge
+              tone={
+                tone === 'failed'
+                  ? 'danger'
+                  : tone === 'uncertain'
+                    ? 'warning'
+                    : tone === 'done'
+                      ? 'success'
+                      : 'neutral'
+              }
+              label={status}
+            />
+            {typeof result?.durationMs === 'number' &&
+              Number.isFinite(result.durationMs) &&
+              result.durationMs >= 0 && <small>{result.durationMs.toLocaleString()} ms</small>}
+          </span>
+          <span className="tool-activity-chevron" aria-hidden="true">
+            <Icon name="arrow" size={13} />
+          </span>
+        </>
+      }
     >
       <div className="tool-activity-body" data-testid="tool-activity-body" aria-busy={loading}>
         {target && (
@@ -577,28 +594,35 @@ export function ToolActivity({
         {waiting && (
           <p className="tool-activity-note">该次调用返回时已登记等待；当前是否仍在等待，以会话进度为准。</p>
         )}
-        {loading && (
-          <p className="tool-activity-note">
-            正在读取完整参数与结果，当前摘要仍保留。
-          </p>
-        )}
+        {loading && <p className="tool-activity-note">正在读取完整参数与结果，当前摘要仍保留。</p>}
         {readError && (
-          <div className="tool-activity-read-error" role="alert">
-            <p ref={readErrorRef} tabIndex={0} role="region" aria-label="工具详情读取失败">
-              {readError}
-            </p>
-            <button
-              type="button"
-              className="secondary"
-              data-testid="tool-activity-retry"
-              onClick={() => {
-                retryFocus.current = true;
-                setReadAttempt((value) => value + 1);
-              }}
-            >
-              重试读取
-            </button>
-          </div>
+          <ErrorBlock
+            structured
+            title="读取问题"
+            detail={
+              <>
+                <p ref={readErrorRefReader} role="region" aria-label="工具详情读取失败">
+                  {readError}
+                </p>
+              </>
+            }
+            actions={
+              <>
+                <button
+                  type="button"
+                  className="secondary"
+                  data-testid="tool-activity-retry"
+                  onClick={() => {
+                    retryFocus.current = true;
+                    setReadAttempt((value) => value + 1);
+                  }}
+                >
+                  重试读取
+                </button>
+              </>
+            }
+            announcement="alert"
+          />
         )}
         {!loaded && omitted && (
           <p className="tool-activity-note">当前显示摘要，参数与结果可能省略；完整记录在展开时读取。</p>

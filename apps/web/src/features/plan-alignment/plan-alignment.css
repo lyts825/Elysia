@@ -61,7 +61,8 @@
  * 窄屏缩小合同外边距，并将合同网格改为单列。
  * EN: Reduces contract margins and switches its grid to one column on narrow screens.
  */
-@media (max-width: 600px) {
+/* 根据实际内容栏宽折行。EN: Wrap controls at the available pane width. */
+@container (max-width: 560px) {
   .plan-contract {
     margin-inline: var(--space-3);
   }

@@ -187,7 +187,18 @@ export function TerminalRuntimePanel({
                     >
                       {names.get(item.taskId) || '终端任务'}
                     </strong>
-                    <StatusBadge label={phases[item.phase]} tone="accent" />
+                    <StatusBadge
+                      label={phases[item.phase]}
+                      tone={
+                        item.phase === 'unavailable'
+                          ? 'danger'
+                          : item.phase === 'review' || item.phase === 'verification'
+                            ? 'warning'
+                            : item.phase === 'stopped'
+                              ? 'neutral'
+                              : 'accent'
+                      }
+                    />
                   </div>
                   <div className="terminal-runtime-times">
                     {['preparing', 'starting', 'running', 'finalizing'].includes(item.phase) && (

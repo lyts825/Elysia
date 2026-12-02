@@ -1,6 +1,9 @@
 /** 按消息展示原生收件状态；读回失败保留上次结果，分页成功后才推进位置。
  * EN: Displays per-message native receipts; failed reads preserve the previous page and position.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { ErrorBlock } from './ErrorBlock';
+import { Pagination } from './Pagination';
 import { useEffect, useRef, useState } from 'react';
 import type {
   NativeInboxReceipt,
@@ -52,14 +55,25 @@ function Receipt({ runId, item }: { runId: string; item: NativeInboxReceipt }) {
       <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
         <summary>查看消息{item.truncated && !open ? '（长文按需读取）' : ''}</summary>
         {error ? (
-          <div className="inbox-receipt-error" role="alert">
-            <p>{error}</p>
-            <button type="button" className="secondary" onClick={() => setRetry((value) => value + 1)}>
-              重试读取
-            </button>
-          </div>
+          <ErrorBlock
+            structured
+            title="读取问题"
+            detail={
+              <>
+                <p>{error}</p>
+              </>
+            }
+            actions={
+              <>
+                <button type="button" className="secondary" onClick={() => setRetry((value) => value + 1)}>
+                  重试读取
+                </button>
+              </>
+            }
+            announcement="alert"
+          />
         ) : (
-          <pre tabIndex={0} aria-label="补充消息原文">
+          <pre ref={observeReadingOverflow} aria-label="补充消息原文">
             {item.truncated ? (text ?? '正在读取原文…') : item.preview}
           </pre>
         )}
@@ -132,22 +146,33 @@ export function NativeInboxReceipts({ runId }: { runId: string }) {
       <summary>补充消息状态{result ? ` · 待应用 ${result.pending}` : ''}</summary>
       <p className="field-help">加入上下文表示执行器已保存这条消息，不代表模型已读或工作已完成。</p>
       {error && (
-        <div className="inbox-receipt-error" role="alert">
-          <p>
-            {error}
-            {result ? ' 当前显示上次已读状态。' : ''}
-          </p>
-          <button type="button" className="secondary" onClick={() => setRefresh((value) => value + 1)}>
-            重试
-          </button>
-        </div>
+        <ErrorBlock
+          structured
+          title="读取问题"
+          detail={
+            <>
+              <p>
+                {error}
+                {result ? ' 当前显示上次已读状态。' : ''}
+              </p>
+            </>
+          }
+          actions={
+            <>
+              <button type="button" className="secondary" onClick={() => setRefresh((value) => value + 1)}>
+                重试
+              </button>
+            </>
+          }
+          announcement="alert"
+        />
       )}
       {result && !result.coverage.complete && (
         <p className="inbox-receipt-error" role="status">
           本页有 {result.coverage.unavailable} 条记录无法核验，不能据此判断全部消息已处理。
         </p>
       )}
-      {!result && loading && <p role="status">正在读取消息状态…</p>}
+      {!result && loading && <p>正在读取消息状态…</p>}
       {result && (
         <>
           <p className="field-help">
@@ -160,7 +185,7 @@ export function NativeInboxReceipts({ runId }: { runId: string }) {
               <Receipt key={item.id} runId={runId} item={item} />
             ))}
           </ol>
-          <div className="inbox-receipt-pages">
+          <Pagination label="补充消息分页">
             <button
               type="button"
               className="secondary"
@@ -185,7 +210,7 @@ export function NativeInboxReceipts({ runId }: { runId: string }) {
             >
               更早消息
             </button>
-          </div>
+          </Pagination>
         </>
       )}
     </details>

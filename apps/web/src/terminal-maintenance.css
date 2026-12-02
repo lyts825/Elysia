@@ -180,11 +180,6 @@
 .terminal-backup-selection code {
   font-size: inherit;
 }
-.terminal-backup-pages {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
 .terminal-backup-eligibility {
   padding: var(--space-3);
   border: 1px solid var(--border);

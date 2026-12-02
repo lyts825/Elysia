@@ -3,6 +3,8 @@
  * 按入口、项目和定时任务分页读取执行历史，保留最后成功页并支持打开运行；取消或失败不会推进可见页位置。
  * EN: Displays scheduled project run history. Paginates execution history by surface/project/schedule, retaining the last successful page and run navigation; cancellation or failure does not advance the visible position.
  */
+import { Notice } from './Notice';
+import { Pagination } from './Pagination';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ProjectScheduleHistory as HistoryPage } from '../../../packages/contracts/src/project-schedules';
 import { executionLabel } from './ProjectRunList';
@@ -197,11 +199,7 @@ function ScheduleHistory({ projectId, scheduleId, name, close, openRun }: Props)
               <dd>{page.coverage.traceableRuns} 个</dd>
             </div>
           </dl>
-          {!page.coverage.complete && (
-            <p className="schedule-history-notice" role="status">
-              {page.coverage.message}
-            </p>
-          )}
+          {!page.coverage.complete && <Notice title={<>{page.coverage.message}</>} role="status" />}
           {page.coverage.missingDispatches > 0 && (
             <p className="field-help">
               有 {page.coverage.missingDispatches} 次创建已无可追溯记录，无法还原其内容。
@@ -268,10 +266,16 @@ function ScheduleHistory({ projectId, scheduleId, name, close, openRun }: Props)
               </li>
             ))}
           </ol>
-          <nav className="schedule-history-pagination" aria-label="创建历史分页">
-            <span>
-              第 {position.trail.length + 1} 页 · 本页 {page.items.length} 条
-            </span>
+          <Pagination
+            label="创建历史分页"
+            summary={
+              <>
+                <span>
+                  第 {position.trail.length + 1} 页 · 本页 {page.items.length} 条
+                </span>
+              </>
+            }
+          >
             <div className="schedule-history-page-actions">
               <button
                 type="button"
@@ -294,7 +298,7 @@ function ScheduleHistory({ projectId, scheduleId, name, close, openRun }: Props)
                 下一页历史
               </button>
             </div>
-          </nav>
+          </Pagination>
         </>
       )}
     </section>

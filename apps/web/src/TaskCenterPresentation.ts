@@ -133,11 +133,21 @@ export function groupTaskCenterPage(items: TaskCenterItem[], attention: boolean)
   const order = ['待回应', '待核验', '失败', '读取异常', '待复核', '其他待处理'];
   const groups = new Map<string, TaskCenterItem[]>();
   for (const item of items) {
-    const label = item.readIssue || item.reviewIssue || item.category === 'unavailable' ? '读取异常'
-      : item.category === 'waiting' ? '待回应' : item.category === 'verification' ? '待核验'
-      : item.category === 'failed' ? '失败' : item.reviewStatus ? '待复核' : '其他待处理';
+    const label =
+      item.readIssue || item.reviewIssue || item.category === 'unavailable'
+        ? '读取异常'
+        : item.category === 'waiting'
+          ? '待回应'
+          : item.category === 'verification'
+            ? '待核验'
+            : item.category === 'failed'
+              ? '失败'
+              : item.reviewStatus
+                ? '待复核'
+                : '其他待处理';
     const group = groups.get(label) ?? [];
-    group.push(item); groups.set(label, group);
+    group.push(item);
+    groups.set(label, group);
   }
-  return order.filter(label => groups.has(label)).map(label => ({ label, items: groups.get(label)! }));
+  return order.filter((label) => groups.has(label)).map((label) => ({ label, items: groups.get(label)! }));
 }

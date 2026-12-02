@@ -133,7 +133,8 @@
  * 窄屏减少分页控件的水平留白并调整操作区位置。
  * EN: Reduces pagination horizontal spacing and repositions actions on narrow screens.
  */
-@media (max-width: 420px) {
+/* 根据实际内容栏宽折行。EN: Wrap controls at the available pane width. */
+@container (max-width: 420px) {
   .file-page-controls {
     padding-inline: var(--space-3);
   }

@@ -7,7 +7,7 @@ import { observeReadingOverflow } from './useOverflowFocusable';
 import { ErrorBlock } from './ErrorBlock';
 import { EmptyState } from './EmptyState';
 import { Pagination } from './Pagination';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { RecordPage, ProjectionReadCoverage } from '../../../packages/contracts/src/run-reads';
 import { useSurfaceClient } from './SurfaceClientContext';
 import './record-history.css';
@@ -32,29 +32,30 @@ export function RecordHistory(props: HistoryProps) {
   return <HistoryList key={JSON.stringify([props.runId, props.kind])} {...props} />;
 }
 
-function HistoryList({
-  runId,
-  kind,
-  label,
-  version,
-  total,
-  render,
-}: HistoryProps) {
+function HistoryList({ runId, kind, label, version, total, render }: HistoryProps) {
   const { api } = useSurfaceClient();
   /**
    * 历史分页按运行、记录类型和版本管理；展开后才读取。
    * EN: Track history paging by run/type/version and read only after expansion.
    */
   const [page, setPage] = useState<(HistoryPage & { cursor: string; trail: string[] }) | null>(null);
-  const [before, setBefore] = useState(''),
-    [trail, setTrail] = useState<string[]>([]),
-    [error, setError] = useState('');
+  const [destination, setDestination] = useState({ cursor: '', trail: [] as string[] });
+  const { cursor: before, trail } = destination;
+  const [error, setError] = useState('');
+  const requestedByUser = useRef(false);
+  const [announceError, setAnnounceError] = useState(false);
+  function goTo(cursor: string, nextTrail: string[]) {
+    requestedByUser.current = true;
+    setDestination({ cursor, trail: nextTrail });
+  }
   const [open, setOpen] = useState(false),
     [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     if (!open) return;
     const request = new AbortController();
+    const announce = requestedByUser.current;
+    requestedByUser.current = false;
     setBusy(true);
     setError('');
     void api<HistoryPage>(
@@ -67,15 +68,25 @@ function HistoryList({
         if (!request.signal.aborted) setPage({ ...value, cursor: before, trail });
       })
       .catch((issue) => {
-        if (!request.signal.aborted) setError(issue instanceof Error ? issue.message : '读取失败');
+        if (!request.signal.aborted) {
+          setAnnounceError(announce);
+          setError(issue instanceof Error ? issue.message : '读取失败');
+        }
       })
       .finally(() => {
         if (!request.signal.aborted) setBusy(false);
       });
     return () => request.abort();
-  }, [runId, kind, before, open, version, total, api, retry]);
+  }, [runId, kind, destination, open, version, total, api, retry]);
   return (
-    <details className="record-history" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details
+      className="record-history"
+      onToggle={(event) => {
+        if (event.target !== event.currentTarget) return;
+        requestedByUser.current = event.currentTarget.open;
+        setOpen(event.currentTarget.open);
+      }}
+    >
       <summary>
         <span>{label}</span>
         <small>{total == null ? '总数未知' : `共 ${total} 条`}</small>
@@ -83,32 +94,68 @@ function HistoryList({
       {open && (
         <>
           {error && (
-            <ErrorBlock title={`第 ${trail.length + 1} 页读取失败`} detail={error}
-              busy={busy} onRetry={() => setRetry(value => value + 1)} announcement="alert" />
+            <ErrorBlock
+              title={`第 ${trail.length + 1} 页读取失败`}
+              detail={error}
+              busy={busy}
+              onRetry={() => {
+                requestedByUser.current = true;
+                setRetry((value) => value + 1);
+              }}
+              announcement={announceError ? 'alert' : 'none'}
+            />
           )}
           {page?.readCoverage && !page.readCoverage.complete && (
-            <p className="field-error" role="status">
+            <p className="field-error">
               另有 {page.readCoverage.unavailable} 条记录暂不可读取。此页仅显示可读取记录，完整结果仍未知。
             </p>
           )}
-          <Pagination label={label + '分页'} busy={busy}
-            summary={<>{page ? `第 ${page.trail.length + 1} 页 · 本页 ${page.items.length} 条` : '本页数量未知'}
-              {busy && ` · 正在读取第 ${trail.length + 1} 页…`}
-              {error && page && ' · 保留上次读取结果'}</>}
-            previous={{ label: '更新记录', disabled: !page?.trail.length, onActivate: () => {
-              if (!page) return;
-              const prior = [...page.trail]; setBefore(prior.pop() || ''); setTrail(prior);
-            } }}
-            next={{ label: '更早记录', disabled: !page?.page.hasMore, onActivate: () => {
-              if (!page?.page.nextBefore) return;
-              setTrail([...page.trail, page.cursor]); setBefore(page.page.nextBefore);
-            } }}
-            extra={<button className="text-button" type="button" disabled={busy || (!before && !page?.cursor)}
-              onClick={() => { setBefore(''); setTrail([]); }}>返回最新</button>}
+          <Pagination
+            label={label + '分页'}
+            busy={busy}
+            summary={
+              <>
+                {page ? `第 ${page.trail.length + 1} 页 · 本页 ${page.items.length} 条` : '本页数量未知'}
+                {busy && ` · 正在读取第 ${trail.length + 1} 页…`}
+                {error && page && ' · 保留上次读取结果'}
+              </>
+            }
+            previous={{
+              label: '更新记录',
+              disabled: !page?.trail.length,
+              onActivate: () => {
+                if (!page) return;
+                const prior = [...page.trail];
+                goTo(prior.pop() || '', prior);
+              },
+            }}
+            next={{
+              label: '更早记录',
+              disabled: !page?.page.hasMore,
+              onActivate: () => {
+                if (!page?.page.nextBefore) return;
+                goTo(page.page.nextBefore, [...page.trail, page.cursor]);
+              },
+            }}
+            extra={
+              <button
+                className="text-button"
+                type="button"
+                disabled={busy || (!before && !page?.cursor)}
+                onClick={() => goTo('', [])}
+              >
+                返回最新
+              </button>
+            }
           />
           {page && !page.items.length && !busy && !error && <EmptyState title="此页暂无可读取记录" />}
           {!!page?.items.length && (
-            <div className="record-history-list" role="region" aria-label={label + '本页记录'} ref={observeReadingOverflow}>
+            <div
+              className="record-history-list"
+              role="region"
+              aria-label={label + '本页记录'}
+              ref={observeReadingOverflow}
+            >
               {page.items.map((record) =>
                 render ? (
                   <div className="record-history-custom" key={record.id}>
@@ -163,7 +210,12 @@ function RecordItem({ runId, kind, record }: { runId: string; kind: string; reco
         <span className="record-history-name">{title}</span>
         <small>{record.status}</small>
       </summary>
-      <p className="record-history-identity" role="region" aria-label="记录完整标识" ref={observeReadingOverflow}>
+      <p
+        className="record-history-identity"
+        role="region"
+        aria-label="记录完整标识"
+        ref={observeReadingOverflow}
+      >
         {title}
         {title !== record.id && (
           <>

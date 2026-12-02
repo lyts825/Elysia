@@ -6,6 +6,8 @@
  * 本模块负责终端间接收方查询、消息分页、草稿发送及人工处理界面；草稿归父层管理，读取按任务作用域隔离，排队回执与实际加入接收方上下文分别呈现。
  * EN: Owns peer search, message paging, draft submission, and manual resolution UI. The parent owns drafts, reads are scoped to a run, and queued receipts remain distinct from inclusion in recipient context.
  */
+import { Pagination } from './Pagination';
+import { Notice } from './Notice';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useRef, useState } from 'react';
 import type { Run } from '../../../packages/contracts/src/index';
@@ -655,12 +657,18 @@ export function TerminalCommunication({
             ))}
           </ol>
         )}
-        <div className="terminal-communication-pages">
-          <span>
-            {messages.value
-              ? `第 ${visibleMessageCursors.length + 1} 页 · 共 ${messages.value.page.total} 条`
-              : ''}
-          </span>
+        <Pagination
+          label="终端通信分页"
+          summary={
+            <>
+              <span>
+                {messages.value
+                  ? `第 ${visibleMessageCursors.length + 1} 页 · 共 ${messages.value.page.total} 条`
+                  : ''}
+              </span>
+            </>
+          }
+        >
           {!!visibleMessageCursors.length && (
             <button
               type="button"
@@ -702,7 +710,7 @@ export function TerminalCommunication({
               返回最新消息
             </button>
           )}
-        </div>
+        </Pagination>
         <p className="field-help">
           “已加入终端上下文”只表示内容已保存到任务上下文，不代表 CLI 已读或工作已完成。
         </p>
@@ -742,7 +750,12 @@ export function TerminalCommunication({
               <p className="field-help">已有提交记录，重试将使用原文版本和原理由核对同一次处置。</p>
             )}
             {resolutionIssue && (
-              <p className="inline-warning" role="alert" ref={observeReadingOverflow} aria-label="消息处置提示">
+              <p
+                className="inline-warning"
+                role="alert"
+                ref={observeReadingOverflow}
+                aria-label="消息处置提示"
+              >
                 {resolutionIssue}
               </p>
             )}
@@ -885,12 +898,18 @@ export function TerminalCommunication({
               ))}
             </div>
           )}
-          <div className="terminal-communication-pages">
-            <span>
-              {peers.value
-                ? `第 ${visiblePeerCursors.length + 1} 页 · 共 ${peers.value.page.total} 个终端`
-                : ''}
-            </span>
+          <Pagination
+            label="终端通信分页"
+            summary={
+              <>
+                <span>
+                  {peers.value
+                    ? `第 ${visiblePeerCursors.length + 1} 页 · 共 ${peers.value.page.total} 个终端`
+                    : ''}
+                </span>
+              </>
+            }
+          >
             {!!visiblePeerCursors.length && (
               <button
                 type="button"
@@ -934,7 +953,7 @@ export function TerminalCommunication({
                 返回终端首页
               </button>
             )}
-          </div>
+          </Pagination>
           {!!draft.targetRunId && (
             <div className="terminal-selected-peer">
               <span>接收终端：{peer?.title || (selection?.loading ? '正在核对…' : draft.targetRunId)}</span>
@@ -944,7 +963,12 @@ export function TerminalCommunication({
                 </button>
               )}
               {selection?.issue && (
-                <p className="inline-warning" role="region" aria-label="接收终端核对提示" ref={observeReadingOverflow}>
+                <p
+                  className="inline-warning"
+                  role="region"
+                  aria-label="接收终端核对提示"
+                  ref={observeReadingOverflow}
+                >
                   {selection.issue}
                 </p>
               )}
@@ -979,11 +1003,7 @@ export function TerminalCommunication({
               {sendIssue}
             </p>
           )}
-          {notice && (
-            <p className="terminal-communication-notice" role="status">
-              {notice}
-            </p>
-          )}
+          {notice && <Notice title={<>{notice}</>} role="status" />}
           <button
             type="button"
             className="secondary"

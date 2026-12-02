@@ -21,11 +21,6 @@
 .workflow-body .delivery-review-heading h3 {
   margin: 0;
 }
-.delivery-review-status {
-  color: var(--muted);
-  font-size: var(--font-sm);
-  font-weight: 600;
-}
 .delivery-review-saved-status {
   display: flex;
   align-items: baseline;
@@ -116,13 +111,6 @@
 .delivery-review-count {
   margin: 0;
   font-variant-numeric: tabular-nums;
-}
-.delivery-review-notice {
-  padding: var(--space-3);
-  border-inline-start: 3px solid var(--success-border);
-  background: var(--success-bg);
-  color: var(--success);
-  line-height: var(--leading-body);
 }
 .delivery-review-actions > button {
   min-height: var(--control-lg);

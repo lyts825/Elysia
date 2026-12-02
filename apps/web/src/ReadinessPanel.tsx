@@ -3,8 +3,8 @@
  * 读取当前入口和项目的已保存配置与检查记录，按问题提供修复导航；刷新需通过Schema和归属检查，不直接执行新的模型探测。
  * EN: Displays application readiness and guided actions. Reads saved configuration/check records for a surface/project and offers repair navigation; refreshed data must pass schema/ownership checks without directly launching a model probe.
  */
+import { observeReadingOverflow, useReadingRef } from './useOverflowFocusable';
 import { ActionBar } from './ActionBar';
-import { observeReadingOverflow } from './useOverflowFocusable';
 import { StatusBadge } from './StatusBadge';
 import { Notice } from './Notice';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -65,6 +65,7 @@ function ReadinessContent({ projectId, close, repair }: ReadinessPanelProps) {
   const controller = useRef<AbortController | null>(null),
     mounted = useRef(true);
   const errorRef = useRef<HTMLParagraphElement>(null);
+  const errorRefReader = useReadingRef(errorRef);
   const [errorFocus, setErrorFocus] = useState(0);
   useEffect(() => {
     if (!errorFocus) return;
@@ -169,17 +170,15 @@ function ReadinessContent({ projectId, close, repair }: ReadinessPanelProps) {
           )}
         </div>
         {error && (
-          <p
-            className="readiness-error"
-            role="alert"
-            aria-label="使用前检查问题全文"
-            ref={errorRef}
-            tabIndex={0}
-          >
+          <p className="readiness-error" role="alert" aria-label="使用前检查问题全文" ref={errorRefReader}>
             {error}
           </p>
         )}
-        {!snapshot && !loading && <Notice tone="info" title="尚未获得检查记录">读取失败时，配置状态仍未知。</Notice>}
+        {!snapshot && !loading && (
+          <Notice tone="info" title="尚未获得检查记录">
+            读取失败时，配置状态仍未知。
+          </Notice>
+        )}
         {snapshot && (
           <>
             <p className="readiness-time">
@@ -217,7 +216,16 @@ function ReadinessContent({ projectId, close, repair }: ReadinessPanelProps) {
                 <li key={check.id} data-status={check.status}>
                   <div className="readiness-row-head">
                     <h3 id={`${identity}-check-${index}`}>{check.title}</h3>
-                    <StatusBadge label={statuses[check.status]} tone={check.status === 'recorded' ? 'success' : ['missing', 'review'].includes(check.status) ? 'warning' : 'neutral'} />
+                    <StatusBadge
+                      label={statuses[check.status]}
+                      tone={
+                        check.status === 'recorded'
+                          ? 'success'
+                          : ['missing', 'review'].includes(check.status)
+                            ? 'warning'
+                            : 'neutral'
+                      }
+                    />
                   </div>
                   <p
                     className="readiness-record-reading"

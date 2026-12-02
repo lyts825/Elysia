@@ -3,6 +3,7 @@
  * 把多行表单映射成看板输入并定位Schema问题，保留交付项身份；提交回调负责版本控制和实际持久化。
  * EN: Edits project plans and produces versioned save payloads. Maps multiline forms to board input and locates schema issues while retaining item identity; submission callbacks own revision control and persistence.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import {
   ProjectDeliveryBoardInput,
@@ -195,7 +196,7 @@ export function ProjectBoardEditor({
       <details className="plan-editor-index" open>
         <summary>交付项索引 · {edit.items.length} / 40 项</summary>
         {edit.items.length ? (
-          <nav className="plan-editor-index-list" aria-label="定位交付项" tabIndex={0}>
+          <nav className="plan-editor-index-list" aria-label="定位交付项" ref={observeReadingOverflow}>
             {edit.items.map((item, index) => (
               <button
                 key={item.id}

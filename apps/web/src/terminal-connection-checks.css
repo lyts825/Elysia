@@ -53,16 +53,11 @@
 .terminal-check-result[data-status='running'] .terminal-check-state {
   color: var(--accent);
 }
-.terminal-check-pending,
-.terminal-check-empty {
+.terminal-check-pending {
   margin: 0;
   color: var(--muted);
   font-size: var(--font-sm);
   line-height: var(--leading-body);
-}
-.terminal-check-empty {
-  padding-left: var(--space-3);
-  border-left: 2px solid var(--border-strong);
 }
 /*
  * 内容溢出时在此区域滚动，并阻止滚动继续传递到外层。

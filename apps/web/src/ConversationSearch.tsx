@@ -3,6 +3,7 @@
  * 管理运行内搜索、取消及跳转到历史消息，异步结果绑定运行和查询；实际检索与历史窗口切换通过API和父回调完成。
  * EN: Provides search within conversation content. Manages per-run search, cancellation, and historical-message navigation with results scoped to run/query; APIs and parent callbacks perform retrieval and history-window changes.
  */
+import { useReadingRef } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { MessageSearchPage } from '../../../packages/contracts/src/task-center';
 import { Icon } from './Icon';
@@ -49,7 +50,9 @@ export function ConversationSearch({
   const trigger = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const errorRef = useRef<HTMLDivElement>(null);
+  const errorRefReader = useReadingRef(errorRef);
   const resultsRef = useRef<HTMLDivElement>(null);
+  const resultsRefReader = useReadingRef(resultsRef);
   const [focusRequest, setFocusRequest] = useState<{ target: 'error' | 'results' }>();
   const request = useRef<AbortController | undefined>(undefined);
   const sequence = useRef(0);
@@ -281,7 +284,7 @@ export function ConversationSearch({
                     : '输入关键词，按需读取消息。'}
           </p>
           {error && (
-            <div className="conversation-search-error" role="alert" ref={errorRef} tabIndex={0}>
+            <div className="conversation-search-error" role="alert" ref={errorRefReader}>
               <span>{error}</span>
               <button
                 type="button"
@@ -303,8 +306,7 @@ export function ConversationSearch({
                 className="conversation-search-results"
                 role="region"
                 aria-label="正文匹配结果"
-                ref={resultsRef}
-                tabIndex={0}
+                ref={resultsRefReader}
               >
                 {result.items.map((item) => (
                   <button

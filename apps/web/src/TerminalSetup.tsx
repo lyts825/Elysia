@@ -146,7 +146,12 @@ export function TerminalSetup({
       <details className="terminal-profile-summary">
         <summary>查看当前配置值摘要</summary>
         {issue && <p className="field-help">命令输入尚未通过解析，摘要展示当前配置值，请核对原始输入。</p>}
-        <dl className="terminal-profile-reading" ref={observeReadingOverflow} role="region" aria-label="当前终端模板配置摘要">
+        <dl
+          className="terminal-profile-reading"
+          ref={observeReadingOverflow}
+          role="region"
+          aria-label="当前终端模板配置摘要"
+        >
           <div>
             <dt>名称</dt>
             <dd>{value.label}</dd>

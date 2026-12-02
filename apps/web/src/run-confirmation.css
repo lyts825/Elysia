@@ -86,7 +86,7 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-@container run-confirmation (max-width: 25rem) {
+@container run-confirmation (max-width: 420px) {
   .run-review-confirmation .run-review-fields > div {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-1);

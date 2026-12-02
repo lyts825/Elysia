@@ -3,6 +3,8 @@
  * 按任务目录和文件版本组织HTML、Markdown、源码与差异视图，支持分页定位、检查点和有界自动重试；正文仅在完整读取身份匹配时显示。
  * EN: Displays workspace files and related previews. Organizes HTML, Markdown, source, and diff views by task directory/file revision with paged location, checkpoints, and bounded automatic retry; content displays only for a matching complete read identity.
  */
+import { ErrorBlock } from './ErrorBlock';
+import { EmptyState } from './EmptyState';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { SegmentedTabs } from './SegmentedTabs';
 import { Notice } from './Notice';
@@ -861,16 +863,35 @@ export function PreviewPanel({
           </div>
         </dl>
       </details>
-      <SegmentedTabs className="preview-tabs" label="预览视图" value={view}
-        items={([['page','文档'], ['source','源码'], ['diff','变更'], ['activity','动态']] as const).map(([id,label]) => ({
-          id, label: <><Icon name={{page:'panel',source:'file',diff:'code',activity:'tree'}[id]} size={14} />{label}
-            {id === 'diff' && <small>{current ? current.files.filter(f => f.change).length : '未知'}</small>}</>
+      <SegmentedTabs
+        className="preview-tabs"
+        label="预览视图"
+        value={view}
+        items={(
+          [
+            ['page', '文档'],
+            ['source', '源码'],
+            ['diff', '变更'],
+            ['activity', '动态'],
+          ] as const
+        ).map(([id, label]) => ({
+          id,
+          label: (
+            <>
+              <Icon name={{ page: 'panel', source: 'file', diff: 'code', activity: 'tree' }[id]} size={14} />
+              {label}
+              {id === 'diff' && (
+                <small>{current ? current.files.filter((f) => f.change).length : '未知'}</small>
+              )}
+            </>
+          ),
         }))}
-        onChange={key => {
+        onChange={(key) => {
           cancelLocation();
           if (key === 'diff' && position.offset > 0) moveTo(0, []);
           setView(key);
-        }} />
+        }}
+      />
       <div className="preview-tools">
         <label>
           <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
@@ -884,39 +905,57 @@ export function PreviewPanel({
         </button>
       </div>
       {snapshotError && (
-        <div role="alert" className="preview-error">
-          <span role="region" aria-label="工作区同步失败详情" ref={observeReadingOverflow}>
-            工作区同步失败：{snapshotError}
-          </span>
-          <button className="quiet-button" onClick={refreshPreview}>
-            重试
-          </button>
-        </div>
+        <ErrorBlock
+          structured
+          title="读取问题"
+          detail={
+            <>
+              <span role="region" aria-label="工作区同步失败详情" ref={observeReadingOverflow}>
+                工作区同步失败：{snapshotError}
+              </span>
+            </>
+          }
+          actions={
+            <>
+              <button className="quiet-button" onClick={refreshPreview}>
+                重试
+              </button>
+            </>
+          }
+          announcement="alert"
+        />
       )}
       {fileError && (
-        <div role="alert" className="preview-error">
-          <span role="region" aria-label="预览文件读取失败详情" ref={observeReadingOverflow}>
-            文件读取失败：{fileError}
-            <small>
-              {fileRetryPending && auto
-                ? `将自动重试（${fileRetryCount + 1}/2）…`
-                : loading
-                  ? `正在重试（${fileRetryCount}/2）…`
-                  : fileRetryCount >= 2
-                    ? '自动重试 2 次仍未成功，请手动重试。'
-                    : '自动更新已关闭，请手动重试。'}
-            </small>
-          </span>
-          <button className="quiet-button" disabled={loading} onClick={refreshPreview}>
-            重试
-          </button>
-        </div>
+        <ErrorBlock
+          structured
+          title="读取问题"
+          detail={
+            <>
+              <span role="region" aria-label="预览文件读取失败详情" ref={observeReadingOverflow}>
+                文件读取失败：{fileError}
+                <small>
+                  {fileRetryPending && auto
+                    ? `将自动重试（${fileRetryCount + 1}/2）…`
+                    : loading
+                      ? `正在重试（${fileRetryCount}/2）…`
+                      : fileRetryCount >= 2
+                        ? '自动重试 2 次仍未成功，请手动重试。'
+                        : '自动更新已关闭，请手动重试。'}
+                </small>
+              </span>
+            </>
+          }
+          actions={
+            <>
+              <button className="quiet-button" disabled={loading} onClick={refreshPreview}>
+                重试
+              </button>
+            </>
+          }
+          announcement="alert"
+        />
       )}
-      {locating && (
-        <p className="preview-format-note">
-          正在定位链接…
-        </p>
-      )}
+      {locating && <p className="preview-format-note">正在定位链接…</p>}
       {location?.status === 'continue' && location.scope === readScope && (
         <div className="preview-format-note">
           <button
@@ -928,15 +967,18 @@ export function PreviewPanel({
           </button>
         </div>
       )}
-      {readingNotice && (
-        <p className="preview-notice" role="status">
-          {readingNotice}
-        </p>
-      )}
+      {readingNotice && <Notice title={<>{readingNotice}</>} role="status" />}
       {view === 'page' && selectedFile?.kind === 'html' && resourceIssueCount > 0 && (
-        <Notice tone="warning" collapsible title="页面资源加载不完整，部分内容可能无法显示或交互。" actions={<button className="quiet-button" disabled={loading} onClick={refreshPreview}>
-            刷新页面
-          </button>}>
+        <Notice
+          tone="warning"
+          collapsible
+          title="页面资源加载不完整，部分内容可能无法显示或交互。"
+          actions={
+            <button className="quiet-button" disabled={loading} onClick={refreshPreview}>
+              刷新页面
+            </button>
+          }
+        >
           <ReadingRegion label="页面资源加载问题详情">
             {resourceIssues.map((issue, index) => (
               <small key={issue.path || index}>
@@ -1066,18 +1108,22 @@ export function PreviewPanel({
             </div>
           </div>
           {filter.trim() && !visible.length && (
-            <div className="preview-filter-empty">
-              <span>没有匹配的文件。{selected ? '当前文件预览仍保留。' : ''}</span>
-              <button
-                className="text-button"
-                onClick={() => {
-                  setFilter('');
-                  filterInput.current?.focus();
-                }}
-              >
-                清除筛选
-              </button>
-            </div>
+            <EmptyState
+              title={<>没有匹配的文件。{selected ? '当前文件预览仍保留。' : ''}</>}
+              action={
+                <>
+                  <button
+                    className="text-button"
+                    onClick={() => {
+                      setFilter('');
+                      filterInput.current?.focus();
+                    }}
+                  >
+                    清除筛选
+                  </button>
+                </>
+              }
+            />
           )}
           {selectedEntry && (
             <div className="preview-file-meta">
@@ -1169,14 +1215,10 @@ export function PreviewPanel({
               currentUnlistedEntry?.error ? (
                 <PreviewEmpty title="无法读取所选文件" text={currentUnlistedEntry.error} />
               ) : (
-                <div className="preview-loading">
-                  正在核对文件…
-                </div>
+                <div className="preview-loading">正在核对文件…</div>
               )
             ) : loading && !selectedFile ? (
-              <div className="preview-loading">
-                正在读取文件…
-              </div>
+              <div className="preview-loading">正在读取文件…</div>
             ) : selectedFile ? (
               view === 'diff' ? (
                 <div className="preview-diff">
@@ -1345,11 +1387,5 @@ export function PreviewPanel({
  * EN: Renders a consistent preview empty state with file icon, title, and explanation without initiating a file read.
  */
 function PreviewEmpty({ title, text }: { title: string; text: string }) {
-  return (
-    <div className="preview-empty">
-      <Icon name="file" size={24} />
-      <h3>{title}</h3>
-      <p>{text}</p>
-    </div>
-  );
+  return <EmptyState title={title} description={text} art="delivery" />;
 }

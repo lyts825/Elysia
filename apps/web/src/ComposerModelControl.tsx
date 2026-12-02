@@ -90,7 +90,7 @@ export function ComposerModelControl({
    * 关闭上下文浮层；仅显式键盘关闭等需要时恢复触发按钮焦点，避免外部点击抢焦点。
    * EN: Closes the context popup and optionally restores trigger focus; outside clicks can close it without stealing focus.
    */
-    const dismiss = (restoreFocus = false) => {
+  const dismiss = (restoreFocus = false) => {
     setOpen(false);
     if (restoreFocus) trigger.current?.focus();
   };
@@ -114,7 +114,7 @@ export function ComposerModelControl({
      * 测量按钮与visualViewport后直接更新浮层位置及高度；将边界夹在可见视口内以适应缩放和软键盘。
      * EN: Measures the trigger and visualViewport, then updates popup position and height directly. Clamping to the visible viewport accommodates zoom and the software keyboard.
      */
-        const place = () => {
+    const place = () => {
       const button = trigger.current,
         popup = panel.current;
       if (!button || !popup) return;
@@ -132,7 +132,7 @@ export function ComposerModelControl({
      * 将同一帧内的尺寸和滚动事件合并为一次定位；已有帧时跳过，清理由所属effect取消。
      * EN: Coalesces resize and scroll events into one positioning pass per animation frame. It skips an already queued frame, which the owning effect cancels on cleanup.
      */
-        const schedule = () => {
+    const schedule = () => {
       if (frame !== undefined) return;
       frame = requestAnimationFrame(() => {
         frame = undefined;
@@ -167,7 +167,7 @@ export function ComposerModelControl({
      * 检查指针或焦点是否同时位于浮层和触发器之外；仅外部交互关闭，以保留内部操作。
      * EN: Closes only when a pointer or focus event occurs outside both popup and trigger, preserving interactions inside either element.
      */
-        const outside = (event: PointerEvent | FocusEvent) => {
+    const outside = (event: PointerEvent | FocusEvent) => {
       if (!panel.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node))
         dismiss();
     };
@@ -175,7 +175,7 @@ export function ComposerModelControl({
      * 拦截Escape并关闭浮层、恢复触发焦点；阻止继续传播以免同一按键关闭更外层界面。
      * EN: Intercepts Escape, closes the popup, and restores trigger focus; stopping propagation prevents the same key from dismissing an outer interface.
      */
-        const escape = (event: KeyboardEvent) => {
+    const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();

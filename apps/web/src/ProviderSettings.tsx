@@ -3,8 +3,7 @@
  * 管理模型连接的编辑、目录探测和配置版本，保留未保存输入并区分读取与验证结果；密钥存储和真实供应商请求由服务端执行。
  * EN: Manages model-provider connections and configuration. Manages connection edits, catalog probes, and configuration revision while preserving unsaved input and distinguishing reads from verification; the server stores secrets and contacts providers.
  */
-import { observeReadingOverflow } from './useOverflowFocusable';
-import { useOverflowFocusable } from './useOverflowFocusable';
+import { observeReadingOverflow, useOverflowFocusable, useReadingRef } from './useOverflowFocusable';
 import { StatusBadge } from './StatusBadge';
 import { Field } from './Field';
 import { ActionBar } from './ActionBar';
@@ -129,6 +128,7 @@ export function ProviderSettings({
   const [confirmClose, setConfirmClose] = useState(false);
   const actionPending = useRef(false);
   const errorRef = useRef<HTMLParagraphElement>(null);
+  const errorRefReader = useReadingRef(errorRef);
   const choiceRef = useRef<HTMLDivElement>(null);
   const closePromptRef = useRef<HTMLDivElement>(null);
   const editorTitleRef = useRef<HTMLHeadingElement>(null);
@@ -326,23 +326,25 @@ export function ProviderSettings({
         `实际调用成功：${result.response || '已收到完整响应'}${result.usage?.inputTotal != null ? ` · 输入 ${result.usage.inputTotal} / 输出 ${result.usage.outputTotal ?? '未知'} Token` : ''}`,
       );
     });
-  const verifyUnavailable = dirty ||
-                    !saved ||
-                    (!subscription && !credentialReady) ||
-                    !!retiredModelIssue ||
-                    (subscription && !saved.keyConfigured) ||
-                    (subscription && !subscriptionReady) ||
-                    unsupportedApiModel;
+  const verifyUnavailable =
+    dirty ||
+    !saved ||
+    (!subscription && !credentialReady) ||
+    !!retiredModelIssue ||
+    (subscription && !saved.keyConfigured) ||
+    (subscription && !subscriptionReady) ||
+    unsupportedApiModel;
+  function requestClose() {
+    if (dirty) setConfirmClose(true);
+    else close();
+  }
   return (
     <Modal
       title="模型与连接"
       subtitle="为你的代理配置模型与账号"
       className="provider-center"
       busy={busy}
-      close={() => {
-        if (dirty) setConfirmClose(true);
-        else close();
-      }}
+      close={requestClose}
     >
       {confirmClose && (
         <div className="dialog-notice" role="alert" ref={closePromptRef} tabIndex={-1}>
@@ -423,8 +425,10 @@ export function ProviderSettings({
                       ? 'Responses API'
                       : 'Chat Completions'}
               </small>
-              <StatusBadge tone={!p.keyConfigured ? 'neutral' : p.checkedRevision === p.revision ? 'success' : 'warning'}
-                label={!p.keyConfigured ? '待连接' : p.checkedRevision === p.revision ? '已验证' : '待验证'} />
+              <StatusBadge
+                tone={!p.keyConfigured ? 'neutral' : p.checkedRevision === p.revision ? 'success' : 'warning'}
+                label={!p.keyConfigured ? '待连接' : p.checkedRevision === p.revision ? '已验证' : '待验证'}
+              />
             </button>
           ))}
           {!providers.length && <p className="field-help">从预设添加第一个连接。</p>}
@@ -546,7 +550,15 @@ export function ProviderSettings({
               )}
               <h4 className="provider-field-heading">基本配置</h4>
               <div className="form-columns">
-                <Field label="显示名称">{field => <input {...field} value={config.label} onChange={e => change({ label: e.target.value })} />}</Field>
+                <Field label="显示名称">
+                  {(field) => (
+                    <input
+                      {...field}
+                      value={config.label}
+                      onChange={(e) => change({ label: e.target.value })}
+                    />
+                  )}
+                </Field>
                 <label>
                   连接方式
                   <select
@@ -603,7 +615,8 @@ export function ProviderSettings({
                 </>
               )}
               {!subscription && (
-                <section className="connection-panel"><h4 className="provider-field-heading">连接与凭据</h4>
+                <section className="connection-panel">
+                  <h4 className="provider-field-heading">连接与凭据</h4>
                   {deepSeek && (
                     <div className="deepseek-guide">
                       <div>
@@ -952,8 +965,7 @@ export function ProviderSettings({
                 <p
                   className="provider-error provider-feedback-reading"
                   role="alert"
-                  ref={errorRef}
-                  tabIndex={0}
+                  ref={errorRefReader}
                   aria-label="模型连接操作失败全文"
                 >
                   {error}
@@ -992,6 +1004,9 @@ export function ProviderSettings({
                   onClick={() => void verify()}
                 >
                   验证实际调用
+                </button>
+                <button className="text-button" type="button" disabled={busy} onClick={requestClose}>
+                  关闭设置
                 </button>
               </ActionBar>
             </fieldset>

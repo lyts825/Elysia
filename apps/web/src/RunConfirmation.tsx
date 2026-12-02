@@ -56,7 +56,12 @@ export function RunConfirmation({
           <dt>项目与目标</dt>
           <dd>
             {projectName && (
-              <p className="run-setup-reading" role="region" aria-label="所属项目完整名称" ref={observeReadingOverflow}>
+              <p
+                className="run-setup-reading"
+                role="region"
+                aria-label="所属项目完整名称"
+                ref={observeReadingOverflow}
+              >
                 {projectName}
               </p>
             )}
