@@ -4,6 +4,7 @@
  * EN: Provides media-query and drawer-focus hooks. Shares media-query subscriptions and mobile-drawer focus constraints with surface-root/portal-menu coordination; callers choose breakpoints and open state.
  */
 import { useSurfaceRoot } from './SurfaceClientContext';
+import { trapTab } from './SurfaceModals';
 import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from 'react';
 
 /**
@@ -53,44 +54,14 @@ export function useDrawerFocus(ref: RefObject<HTMLElement | null>, open: boolean
         (node) => !node.closest('[inert]') && node.getClientRects().length,
       );
       if (top !== drawer) return;
-      /**
-       * portal 会话菜单自行处理键盘导航。
-       * EN: A portalled session menu owns its keyboard navigation.
-       */
-      if ((event.target as HTMLElement).closest('[role="menu"]')) return;
+      // 菜单处理 Tab 后会先把焦点交回抽屉入口，原事件目标仍是菜单项。
+      if (document.activeElement?.closest('[role="menu"]')) return;
       if (event.key === 'Escape' && !event.isComposing) {
         event.preventDefault();
         closeRef.current();
         return;
       }
-      if (event.key !== 'Tab') return;
-      /**
-       * Tab 在当前抽屉的可见可用控件之间循环，不将焦点移到背景。
-       * EN: Cycle Tab within visible usable drawer controls, never into background.
-       */
-      const elements = [
-        ...drawer.querySelectorAll<HTMLElement>(
-          'button, input, select, textarea, a[href], summary, [tabindex="0"]',
-        ),
-      ].filter(
-        (node) =>
-          !node.matches(':disabled, [hidden]') && !node.closest('[inert]') && node.getClientRects().length,
-      );
-      const first = elements[0],
-        last = elements.at(-1);
-      if (!first) {
-        event.preventDefault();
-        drawer.focus();
-      } else if (!drawer.contains(document.activeElement)) {
-        event.preventDefault();
-        (event.shiftKey ? last! : first).focus();
-      } else if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last!.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
+      trapTab(event, drawer);
     };
     document.addEventListener('keydown', keydown);
     return () => {

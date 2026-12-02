@@ -22,9 +22,23 @@ export function canFocus(node: HTMLElement | null): node is HTMLElement {
     !!node?.isConnected &&
     !node.closest('[inert], [hidden]') &&
     !node.matches(':disabled') &&
-    !!node.getClientRects().length &&
-    getComputedStyle(node).visibility === 'visible'
+    node.checkVisibility({ visibilityProperty: true })
   );
+}
+
+/** 折叠的 details 会保留子控件的布局框。每次按键只使用此刻可聚焦、可进入 Tab 序的控件。 */
+export function trapTab(event: KeyboardEvent, panel: HTMLElement) {
+  if (event.key !== 'Tab') return;
+  const stops = Array.from(
+    panel.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], summary, [tabindex="0"]'),
+  ).filter((node) => node.tabIndex >= 0 && canFocus(node));
+  const first = stops[0],
+    last = stops.at(-1);
+  const active = document.activeElement;
+  if (first && panel.contains(active) && active !== panel && active !== (event.shiftKey ? first : last))
+    return;
+  event.preventDefault();
+  ((event.shiftKey ? last : first) ?? panel).focus();
 }
 
 /** Keep the opener across lazy dialog replacements and Activity hide/reveal cycles. */

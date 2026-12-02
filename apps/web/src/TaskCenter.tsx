@@ -72,7 +72,7 @@ export function TaskCenter({
   changeState: (state: TaskCenterState) => void;
   onAttentionRead: (count: number | null) => void;
   projects: Project[];
-  openRun: (id: string, category: TaskCenterCategory | 'review') => Promise<void>;
+  openRun: (id: string, category: TaskCenterCategory | 'review', signal: AbortSignal) => Promise<void>;
   close: () => void;
 }) {
   const client = useSurfaceClient();
@@ -91,12 +91,26 @@ export function TaskCenter({
     }
     return { projectsById, activeProjects };
   }, [projects]);
-  const [result, setResult] = useState<TaskCenterPage>();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [retry, setRetry] = useState(0);
-  const retryReviews = useRef(false);
-  const retryProjections = useRef(false);
+  const scope = JSON.stringify([
+    surface,
+    state.filter,
+    state.projectId,
+    state.query?.trim(),
+    state.reviewFilter,
+    state.before,
+  ]);
+  const [readState, setReadState] = useState<{
+    scope: string;
+    page?: TaskCenterPage;
+    error?: string;
+    background: boolean;
+  }>();
+  const current = readState?.scope === scope ? readState : undefined;
+  const result = current?.page;
+  const error = current?.error;
+  const [loading, setLoading] = useState(true);
+  const [retry, setRetry] = useState<{ state: TaskCenterState; part?: 'reviews' | 'projections' }>();
+  const refresh = (part?: 'reviews' | 'projections') => setRetry({ state, part });
   const [opening, setOpening] = useState('');
   const [openingError, setOpeningError] = useState<{ id: string; message: string }>();
   const openingErrorRef = useRef<HTMLParagraphElement>(null);
@@ -112,13 +126,14 @@ export function TaskCenter({
   const [notificationError, setNotificationError] = useState('');
   const [notificationHealth, setNotificationHealth] = useState(() => readNotificationHealth(client));
   const [savingNotifications, setSavingNotifications] = useState(false);
-  useEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    setOpening('');
+    setOpeningError(undefined);
+    return () => {
       openingFocus.current?.controller.abort();
       openingFocus.current = undefined;
-    },
-    [],
-  );
+    };
+  }, [scope]);
   /**
    * 导航失败只在用户尚未离开触发按钮时聚焦错误；后续选择或窗口失焦会取消该意图。
    *
@@ -170,21 +185,18 @@ export function TaskCenter({
     const controller = new AbortController();
     let pending = false;
     /**
-     * 切换筛选清空旧页，当前查询定时刷新失败则保留已读结果和明确错误。
+     * 新筛选只展示本范围的数据。同页重读可保留快照，后台轮询不禁用翻页控件。
      *
      * EN: Changing filters clears the old page; refresh failures retain the successful current-query page with an explicit error.
      */
-    setResult(undefined);
-    openingFocus.current?.controller.abort();
-    openingFocus.current = undefined;
-    setOpeningError(undefined);
+    setLoading(true);
     /**
      * 读取当前筛选页并消费一次性的重试标志；并发门闩阻止慢请求叠加，取消后不发布结果。
      * 游标失效回到首页，其他失败保留已读页并显示错误；finally 只结束本次仍有效的加载状态。
      * EN: Reads the filtered page and consumes one-shot retry flags. A latch prevents overlapping slow reads and cancellation suppresses updates.
      * Invalid cursors return to page one; other failures retain the last page with an error, and finally clears loading only for a live read.
      */
-    const read = async () => {
+    const read = async (background: boolean) => {
       /**
        * 定时器可能在慢请求期间触发，pending 防止同一查询并行叠加。
        *
@@ -192,7 +204,6 @@ export function TaskCenter({
        */
       if (pending || controller.signal.aborted) return;
       pending = true;
-      setLoading(true);
       const attentionScope =
         state.filter === 'attention' && !state.projectId && !state.query?.trim() && !state.reviewFilter;
       try {
@@ -200,10 +211,10 @@ export function TaskCenter({
         if (state.projectId) query.set('projectId', state.projectId);
         if (state.query?.trim()) query.set('query', state.query.trim());
         if (surface === 'native' && state.reviewFilter) query.set('reviewFilter', state.reviewFilter);
-        if (surface === 'native' && retryReviews.current) query.set('retryReviews', 'true');
-        retryReviews.current = false;
-        if (retryProjections.current) query.set('retryProjections', 'true');
-        retryProjections.current = false;
+        if (!background && retry?.state === state) {
+          if (surface === 'native' && retry.part === 'reviews') query.set('retryReviews', 'true');
+          if (retry.part === 'projections') query.set('retryProjections', 'true');
+        }
         if (state.before) query.set('before', state.before);
         const value = await api<TaskCenterPage>(
           '/task-center?' + query,
@@ -217,8 +228,7 @@ export function TaskCenter({
               value.projectionCoverage?.complete && value.reviewCoverage.complete ? value.page.total : null,
             );
           }
-          setResult(value);
-          setError('');
+          setReadState({ scope, page: value, background });
         }
       } catch (issue) {
         if (!controller.signal.aborted) {
@@ -230,21 +240,29 @@ export function TaskCenter({
              * EN: Returns to page one if deletion/rebuilding invalidates a cursor instead of attaching an old page number to new results.
              */
             changeState({ ...state, before: '', trail: [] });
-          else setError(issue instanceof Error ? issue.message : '任务读取失败，请重试。');
+          else {
+            const message = issue instanceof Error ? issue.message : '任务读取失败，请重试。';
+            setReadState((last) => ({
+              scope,
+              page: last?.scope === scope ? last.page : undefined,
+              error: message,
+              background,
+            }));
+          }
         }
       } finally {
         pending = false;
-        if (!controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted && !background) setLoading(false);
       }
     };
-    const start = setTimeout(() => void read(), state.query ? 200 : 0);
-    const timer = setInterval(() => void read(), 5000);
+    const start = setTimeout(() => void read(false), state.query ? 200 : 0);
+    const timer = setInterval(() => void read(true), 5000);
     return () => {
       controller.abort();
       clearInterval(timer);
       clearTimeout(start);
     };
-  }, [api, state, changeState, onAttentionRead, retry, surface]);
+  }, [api, state, changeState, onAttentionRead, retry, scope, surface]);
   const filtered = !!(state.filter !== 'attention' || state.query || state.projectId || state.reviewFilter);
   const restoreFilters = () => {
     changeState({
@@ -259,6 +277,7 @@ export function TaskCenter({
     queryInput.current?.focus({ preventScroll: true });
   };
   const groups = groupTaskCenterPage(result?.items ?? [], state.filter === 'attention');
+  const selectedProject = state.projectId ? projectsById.get(state.projectId) : undefined;
   const partialProjections = result?.projectionCoverage && !result.projectionCoverage.complete;
   const partialReviews = result?.reviewCoverage && !result.reviewCoverage.complete;
   const totalLabel = partialProjections
@@ -281,7 +300,10 @@ export function TaskCenter({
           keyboard="roving"
           value={state.filter}
           items={(Object.keys(labels) as TaskCenterFilter[]).map((id) => ({ id, label: labels[id] }))}
-          onChange={(filter) => changeState({ ...state, filter, before: '', trail: [] })}
+          onChange={(filter) => {
+            if (filter !== state.filter || state.before)
+              changeState({ ...state, filter, before: '', trail: [] });
+          }}
         />
         {state.filter === 'attention' && (
           <p className="task-center-attention-summary">
@@ -342,9 +364,9 @@ export function TaskCenter({
               }
             >
               <option value="">全部项目</option>
-              {!!state.projectId && !projectsById.has(state.projectId) && (
+              {!!state.projectId && (!selectedProject || selectedProject.archived) && (
                 <option value={state.projectId} disabled>
-                  原项目不可用
+                  {selectedProject ? selectedProject.name + '（已归档）' : '原项目不可用'}
                 </option>
               )}
               {activeProjects.map((project) => (
@@ -356,9 +378,7 @@ export function TaskCenter({
           </label>
         </div>
         {state.projectId && (
-          <p className="task-center-project-summary">
-            当前项目：{projectsById.get(state.projectId)?.name || '原项目不可用'}
-          </p>
+          <p className="task-center-project-summary">当前项目：{selectedProject?.name || '原项目不可用'}</p>
         )}
         {filtered && (
           <div className="task-center-filter-summary">
@@ -399,7 +419,7 @@ export function TaskCenter({
             className="icon-button"
             aria-label="刷新任务中心"
             disabled={loading}
-            onClick={() => setRetry((value) => value + 1)}
+            onClick={() => refresh()}
           >
             <Icon name="refresh" size={16} />
           </button>
@@ -423,31 +443,25 @@ export function TaskCenter({
         {error && (
           <ErrorBlock
             title="任务列表读取失败"
-            detail={error}
-            onRetry={() => setRetry((value) => value + 1)}
+            detail={error + (result ? ' 当前显示上次成功读取的本页结果。' : '')}
+            announcement={current?.background ? 'none' : 'alert'}
+            onRetry={() => refresh()}
             busy={loading}
           />
         )}
         {result?.projectionCoverage && !result.projectionCoverage.complete && (
-          <div className="task-center-review-issue" role="status">
+          <div className="task-center-review-issue" role={current?.background ? 'none' : 'status'}>
             <p>
               {result.projectionCoverage.unavailable} 项任务信息暂不可读取，无法判断其执行状态。
               当前筛选、搜索与总数可能不完整，健康记录仍可使用。
             </p>
-            <button
-              className="secondary"
-              disabled={loading}
-              onClick={() => {
-                retryProjections.current = true;
-                setRetry((value) => value + 1);
-              }}
-            >
+            <button className="secondary" disabled={loading} onClick={() => refresh('projections')}>
               重试读取异常任务
             </button>
           </div>
         )}
         {result?.reviewCoverage && !result.reviewCoverage.complete && (
-          <div className="task-center-review-issue" role="status">
+          <div className="task-center-review-issue" role={current?.background ? 'none' : 'status'}>
             <p>
               {result.reviewCoverage.unavailable} 项复核状态暂不可读取。
               {state.reviewFilter
@@ -456,14 +470,7 @@ export function TaskCenter({
                   ? '读取异常仍列入需要处理的范围，复核结论保持未知。'
                   : '任务记录仍可打开，暂不归入任何复核状态。'}
             </p>
-            <button
-              className="secondary"
-              disabled={loading}
-              onClick={() => {
-                retryReviews.current = true;
-                setRetry((value) => value + 1);
-              }}
-            >
+            <button className="secondary" disabled={loading} onClick={() => refresh('reviews')}>
               重试读取异常复核
             </button>
           </div>
@@ -522,19 +529,21 @@ export function TaskCenter({
                         );
                         setOpening(item.id);
                         setOpeningError(undefined);
-                        void openRun(item.id, presentation.target)
+                        void openRun(item.id, presentation.target, focus.controller.signal)
                           .then(() => {
+                            if (openingFocus.current !== focus) return;
+                            setOpening('');
                             focus.controller.abort();
-                            if (openingFocus.current === focus) openingFocus.current = undefined;
+                            openingFocus.current = undefined;
                           })
                           .catch((issue) => {
                             if (openingFocus.current !== focus) return;
+                            setOpening('');
                             setOpeningError({
                               id: item.id,
                               message: issue instanceof Error ? issue.message : '无法打开对话。',
                             });
-                          })
-                          .finally(() => setOpening(''));
+                          });
                       }}
                     >
                       <StatusBadge
@@ -601,7 +610,7 @@ export function TaskCenter({
             </section>
           ))}
           {!result?.items.length &&
-            (loading ? (
+            (!result && !error ? (
               <p className="field-help">正在读取任务…</p>
             ) : !error && result ? (
               <EmptyState
@@ -628,8 +637,10 @@ export function TaskCenter({
         busy={loading}
         summary={
           result
-            ? `${totalLabel} ${result.page.total} 项 · 第 ${state.trail.length + 1} 页 · 本页 ${result.items.length} 项`
-            : '每页最多 40 项'
+            ? `${error ? '上次已读 · ' : ''}${totalLabel} ${result.page.total} 项 · 第 ${state.trail.length + 1} 页 · 本页 ${result.items.length} 项`
+            : error
+              ? `第 ${state.trail.length + 1} 页 · 本页数量未知`
+              : '每页最多 40 项'
         }
       >
         <button

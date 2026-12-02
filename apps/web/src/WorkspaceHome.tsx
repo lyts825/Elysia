@@ -220,28 +220,15 @@ export function WorkspaceHome({
                   </>
                 ) : (
                   <>
-                    {connected ? (
-                      <ComposerModelPicker
-                        providers={providers}
-                        value={modelChoice}
-                        change={changeModel}
-                        ready={setModelReady}
-                        disabled={busy}
-                        settings={openSettings}
-                      />
-                    ) : (
-                      <button
-                        type="button"
-                        className="composer-model composer-picker-trigger"
-                        aria-label={connectionLabel + '，打开模型与连接设置'}
-                        aria-haspopup="dialog"
-                        disabled={busy}
-                        onClick={openSettings}
-                      >
-                        <Icon name="spark" size={16} />
-                        <span>{connectionLabel}</span>
-                      </button>
-                    )}
+                    <ComposerModelPicker
+                      providers={providers}
+                      value={modelChoice}
+                      change={changeModel}
+                      ready={setModelReady}
+                      disabled={busy}
+                      settings={openSettings}
+                      connectionLabel={connected ? undefined : connectionLabel}
+                    />
                     {contextControl}
                   </>
                 )}

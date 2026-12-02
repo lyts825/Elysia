@@ -123,7 +123,8 @@ export function ProviderSettings({
   const [catalog, setCatalog] = useState<CatalogModel[]>([]),
     [subscriptionReady, setSubscriptionReady] = useState(false),
     [deleting, setDeleting] = useState(false),
-    [advanced, setAdvanced] = useState('');
+    [advanced, setAdvanced] = useState<string | null>(null);
+  const advancedToggle = useRef<HTMLButtonElement>(null);
   const [pendingChoice, setPendingChoice] = useState<Provider>();
   const [confirmClose, setConfirmClose] = useState(false);
   const actionPending = useRef(false);
@@ -183,10 +184,17 @@ export function ProviderSettings({
     }
   }, [providers, config, requestedProviderId, adding]);
   const subscription = !!config && ['codex', 'chatgpt'].includes(config.authMode || '');
+  const advancedSource = config
+    ? JSON.stringify({ cache: config.cache, prices: config.prices }, null, 2)
+    : '';
+  const advancedDirty = advanced !== null && advanced !== advancedSource;
   const saved = providers.find((p) => p.id === config?.id),
     dirty =
       !!config &&
-      (editable(config) !== editable(saved) || !!apiKey || (!subscription && keyMode !== savedKeyMode));
+      (advancedDirty ||
+        editable(config) !== editable(saved) ||
+        !!apiKey ||
+        (!subscription && keyMode !== savedKeyMode));
   useEffect(() => {
     if (!dirty) setConfirmClose(false);
   }, [dirty]);
@@ -237,6 +245,7 @@ export function ProviderSettings({
   const choose = (next: Provider, force = false, completedAction = false) => {
     if (actionPending.current && !completedAction) return;
     setRequestedProviderId(undefined);
+    setConfirmClose(false);
     if (dirty && !force) {
       setPendingChoice(next);
       return;
@@ -253,7 +262,7 @@ export function ProviderSettings({
     setAdding(false);
     setDeleting(false);
     setPendingChoice(undefined);
-    setAdvanced('');
+    setAdvanced(null);
   };
   useEffect(() => {
     if (!requestedProviderId || busy) return;
@@ -269,6 +278,8 @@ export function ProviderSettings({
   const perform = async (fn: () => Promise<void>) => {
     if (actionPending.current) return;
     actionPending.current = true;
+    setPendingChoice(undefined);
+    setConfirmClose(false);
     setBusy(true);
     setError('');
     setNotice('');
@@ -337,6 +348,8 @@ export function ProviderSettings({
     (subscription && !subscriptionReady) ||
     unsupportedApiModel;
   function requestClose() {
+    if (actionPending.current) return;
+    setPendingChoice(undefined);
     if (dirty) setConfirmClose(true);
     else close();
   }
@@ -503,17 +516,14 @@ export function ProviderSettings({
                     className="secondary"
                     disabled={busy}
                     onClick={() =>
-                      choose(
-                        {
-                          ...config,
-                          id: crypto.randomUUID(),
-                          label: config.label + ' 副本',
-                          revision: 0,
-                          checkedRevision: null,
-                          checkedAt: undefined,
-                        },
-                        true,
-                      )
+                      choose({
+                        ...config,
+                        id: crypto.randomUUID(),
+                        label: config.label + ' 副本',
+                        revision: 0,
+                        checkedRevision: null,
+                        checkedAt: undefined,
+                      })
                     }
                   >
                     复制
@@ -928,17 +938,22 @@ export function ProviderSettings({
                   </p>
                 )}
                 <button
+                  ref={advancedToggle}
                   className="text-button"
-                  onClick={() =>
-                    setAdvanced(JSON.stringify({ cache: config.cache, prices: config.prices }, null, 2))
-                  }
+                  aria-expanded={advanced !== null}
+                  onClick={() => setAdvanced(advanced === null ? advancedSource : null)}
                 >
-                  编辑缓存和价格 JSON
+                  {advanced === null
+                    ? '编辑缓存和价格 JSON'
+                    : advancedDirty
+                      ? '舍弃未应用的 JSON'
+                      : '收起 JSON 编辑'}
                 </button>
-                {advanced && (
+                {advanced !== null && (
                   <>
                     <textarea
                       className="code-input"
+                      aria-label="缓存和价格 JSON"
                       rows={10}
                       value={advanced}
                       onChange={(e) => setAdvanced(e.target.value)}
@@ -949,6 +964,8 @@ export function ProviderSettings({
                         try {
                           const value = JSON.parse(advanced);
                           change({ cache: value.cache, prices: subscription ? null : value.prices });
+                          setAdvanced(null);
+                          advancedToggle.current?.focus();
                           setError('');
                         } catch {
                           setError('高级配置不是有效 JSON');
@@ -984,11 +1001,20 @@ export function ProviderSettings({
                 </p>
               )}
               <ActionBar className="provider-footer">
-                <span>{busy ? '正在处理…' : dirty ? '未保存' : '已保存'}</span>
+                <span>
+                  {busy
+                    ? '正在处理…'
+                    : advancedDirty
+                      ? '请先应用或舍弃高级 JSON 修改'
+                      : dirty
+                        ? '未保存'
+                        : '已保存'}
+                </span>
                 <button
                   className={verifyUnavailable ? 'primary' : 'secondary'}
                   disabled={
                     busy ||
+                    advancedDirty ||
                     !config.label.trim() ||
                     !config.model.trim() ||
                     (subscription && !config.subscriptionAccountId) ||

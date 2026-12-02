@@ -93,11 +93,17 @@ export function ProjectWorkbench({
   navigationLifecycle?: RefObject<ProjectPlanNavigationLifecycle | null>;
 }) {
   const { api, mutation, workbenchScope } = useSurfaceClient();
-  const [board, setBoard] = useState<ProjectDeliveryBoard>(),
+  const [lastReadBoard, setBoard] = useState<ProjectDeliveryBoard>(),
     [readError, setReadError] = useState(''),
     [actionError, setActionError] = useState(''),
     [openError, setOpenError] = useState(''),
     [draftError, setDraftError] = useState('');
+  const archived = project.archived || !!lastReadBoard?.archived;
+  const board = useMemo(
+    () =>
+      lastReadBoard && archived && !lastReadBoard.archived ? { ...lastReadBoard, archived } : lastReadBoard,
+    [lastReadBoard, archived],
+  );
   const [loaded, setLoaded] = useState(false),
     [loading, setLoading] = useState(false),
     [busy, setBusy] = useState(false),
@@ -632,9 +638,7 @@ export function ProjectWorkbench({
         </section>
       )}
       {!draft && !parseError && !draftError && <p>正在读取此项目的工作台草稿…</p>}
-      {(project.archived || board?.archived) && (
-        <p className="field-help">项目已归档，可查看历史与草稿。恢复项目后才能修改交付计划。</p>
-      )}
+      {archived && <p className="field-help">项目已归档，可查看历史与草稿。恢复项目后才能修改交付计划。</p>}
       {draft && (board || draft.edit) && (
         <p className={'project-workbench-basis' + (draft.edit || readError ? ' needs-review' : '')}>
           {board ? `已读计划版本 ${board.revision}` : '项目计划尚未读取'}
@@ -698,7 +702,7 @@ export function ProjectWorkbench({
           key={`intelligence:${project.id}`}
           projectId={project.id}
           cache={cache}
-          archived={project.archived}
+          archived={archived}
         />
       )}
       {schedulesOpen && (
@@ -706,7 +710,7 @@ export function ProjectWorkbench({
           key={`schedules:${project.id}`}
           projectId={project.id}
           cache={cache}
-          archived={project.archived}
+          archived={archived}
           openRun={navigate}
         />
       )}

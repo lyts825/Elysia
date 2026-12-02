@@ -8,7 +8,7 @@ import { observeReadingOverflow } from './useOverflowFocusable';
 import { useSurfaceRoot } from './SurfaceClientContext';
 import { createContext, useContext, useLayoutEffect, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { canFocus, ParentModal, SurfaceModals } from './SurfaceModals';
+import { canFocus, ParentModal, SurfaceModals, trapTab } from './SurfaceModals';
 import { Icon } from './Icon';
 import { usePresenceMotion } from './Motion';
 
@@ -83,37 +83,7 @@ export function Modal({
         event.preventDefault();
         if (!busyRef.current) closeRef.current();
       }
-      if (event.key !== 'Tab') return;
-      /**
-       * 仅顶层弹窗处理键盘导航，Tab 循环在可见且可操作的控件之间。
-       * EN: Only the top modal handles keys; cycle Tab among visible, usable controls.
-       */
-      const elements = [
-        ...dialog.querySelectorAll<HTMLElement>(
-          'button, input, select, textarea, a[href], summary, [tabindex="0"]',
-        ),
-      ].filter(
-        (node) =>
-          node.tabIndex >= 0 &&
-          !node.matches(':disabled, [hidden]') &&
-          !node.closest('[inert]') &&
-          node.getClientRects().length,
-      );
-      const first = elements[0],
-        last = elements.at(-1);
-      if (!first) {
-        event.preventDefault();
-        dialog.focus();
-      } else if (!dialog.contains(document.activeElement)) {
-        event.preventDefault();
-        (event.shiftKey ? last! : first).focus();
-      } else if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
-        event.preventDefault();
-        last!.focus();
-      } else if (!event.shiftKey && (document.activeElement === last || document.activeElement === dialog)) {
-        event.preventDefault();
-        first.focus();
-      }
+      trapTab(event, dialog);
     };
     document.addEventListener('keydown', keydown);
     return () => document.removeEventListener('keydown', keydown);

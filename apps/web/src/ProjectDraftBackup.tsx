@@ -128,12 +128,13 @@ export function ProjectDraftBackup({
    * EN: Reads the local protection copy for the current workbench/project binding, leaving storage-error presentation to its caller.
    */
   const readProtection = () => localStorage.getItem(projectDraftProtectionKey(binding));
+  // 同一项目重读原稿时保留待核对的备份；切换项目、入口或认证范围后清除它。
+  useLayoutEffect(() => setPreview(undefined), [ownerKey]);
   useLayoutEffect(() => {
     setProtectedRaw(null);
     setError('');
     setNotice('');
     setReading(false);
-    setPreview(undefined);
     setAcknowledged(false);
     setReplace(false);
     setDownloadedProtection(null);
@@ -705,7 +706,8 @@ export function ProjectDraftBackup({
               </details>
               <div className="project-draft-restore-confirmation">
                 <h4>确认恢复到本地草稿</h4>
-                {!unchanged && (
+                {!draftLoaded && <p className="field-help">恢复预览已保留，等待读取当前原稿后重新确认。</p>}
+                {draftLoaded && !unchanged && (
                   <>
                     <p className="field-error" role="alert">
                       当前原稿或恢复前副本已变化，请重新核对。恢复预览保留，尚未覆盖任何输入。
@@ -725,7 +727,7 @@ export function ProjectDraftBackup({
                     <input
                       type="checkbox"
                       checked={replace}
-                      disabled={busy || downloadedProtection !== preview.protection}
+                      disabled={busy || !draftLoaded || downloadedProtection !== preview.protection}
                       onChange={(event) => setReplace(event.target.checked)}
                     />
                     <span>已另存现有恢复前副本，允许用当前原稿替换这份本地备份。</span>

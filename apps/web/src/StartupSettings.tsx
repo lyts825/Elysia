@@ -44,6 +44,21 @@ const stageLabels: Record<StartupStage, string> = {
   'media-ready': '动画就绪',
 };
 
+function samePreferences(left: StartupPreferences, right: StartupPreferences) {
+  return (
+    left.enabled === right.enabled &&
+    left.style === right.style &&
+    left.title === right.title &&
+    left.caption === right.caption &&
+    left.accent === right.accent &&
+    left.background === right.background &&
+    left.media?.id === right.media?.id &&
+    left.media?.name === right.media?.name &&
+    left.media?.mime === right.media?.mime &&
+    left.media?.size === right.media?.size
+  );
+}
+
 /**
  * 本次编辑使用独立草稿和待上传媒体，预览不立即写入偏好。
  * 共享配置更新只在当前草稿未编辑时跟随；导入先完成实际解码，保存成功才清除 dirty 和上传对象。
@@ -52,13 +67,14 @@ const stageLabels: Record<StartupStage, string> = {
 export function StartupSettings({ close }: { close: () => void }) {
   const { config, loaded, error: readError } = useStartupPreferences();
   const fieldsId = useId();
-  const [draft, setDraft] = useState<StartupPreferences>(config);
-  const [dirty, setDirty] = useState(false);
+  const [edited, setEdited] = useState<StartupPreferences>();
+  const draft = edited ?? config;
   const [confirmClose, setConfirmClose] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [upload, setUpload] = useState<StartupMediaUpload>();
+  const dirty = !!edited || !!upload;
   const [diagnostics, setDiagnostics] = useState<StartupDiagnosticSnapshot>();
   const [diagnosticError, setDiagnosticError] = useState('');
   const input = useRef<HTMLInputElement>(null);
@@ -76,9 +92,6 @@ export function StartupSettings({ close }: { close: () => void }) {
       mounted.current = false;
     };
   }, []);
-  useEffect(() => {
-    if (!dirty) setDraft(config);
-  }, [config, dirty]);
   useLayoutEffect(() => {
     if (confirmClose) {
       closePrompt.current?.focus();
@@ -102,14 +115,16 @@ export function StartupSettings({ close }: { close: () => void }) {
     setConfirmClose(true);
   }
   /**
-   * 合并启动偏好局部修改，标记脏状态并撤销旧成功提示和错误，使保存反映当前输入。
-   * EN: Merges partial startup-preference edits, marks the form dirty, and clears old success/error feedback so saving reflects the current input.
+   * 改回已读值后结束编辑，仍有待上传媒体时保留关闭确认。
+   * EN: Reverting to the loaded values ends the edit. A pending media upload still needs confirmation.
    */
   function change(value: Partial<StartupPreferences>) {
-    setDirty(true);
     setSaved(false);
     setError('');
-    setDraft((previous) => ({ ...previous, ...value }));
+    setEdited((previous) => {
+      const next = { ...(previous ?? config), ...value };
+      return samePreferences(next, config) ? undefined : next;
+    });
   }
   /**
    * 浏览器 File 或桌面选择器统一校验为媒体上传对象；卸载后不回写表单。
@@ -146,7 +161,7 @@ export function StartupSettings({ close }: { close: () => void }) {
     try {
       await saveStartupPreferences(draft, upload);
       if (mounted.current) {
-        setDirty(false);
+        setEdited(undefined);
         setSaved(true);
         setUpload(undefined);
       }
@@ -179,12 +194,6 @@ export function StartupSettings({ close }: { close: () => void }) {
         </div>
       )}
       <div className="startup-settings-body" ref={body} inert={confirmClose}>
-        <div className="startup-settings-preview" style={startupColors(draft)}>
-          <StartupVisual config={draft} upload={upload} onError={setError} />
-          <strong>{draft.title || 'Elysia'}</strong>
-          <p>{draft.caption}</p>
-        </div>
-        <p className="startup-settings-hint">上方为当前草稿预览；保存后供下次启动使用。</p>
         {(error || readError) && (
           <p
             className="startup-settings-error startup-preferences-reading"
@@ -195,6 +204,12 @@ export function StartupSettings({ close }: { close: () => void }) {
             {error || readError}
           </p>
         )}
+        <div className="startup-settings-preview" style={startupColors(draft)}>
+          <StartupVisual config={draft} upload={upload} onError={setError} />
+          <strong>{draft.title || 'Elysia'}</strong>
+          <p>{draft.caption}</p>
+        </div>
+        <p className="startup-settings-hint">上方为当前草稿预览；保存后供下次启动使用。</p>
         <section className="startup-preferences-group" aria-label="启动行为设置">
           <h3>启动行为</h3>
           <label className="startup-settings-toggle">
@@ -435,8 +450,11 @@ export function StartupSettings({ close }: { close: () => void }) {
           className="secondary"
           disabled={busy}
           onClick={() => {
-            setDraft({ ...defaultStartupPreferences });
-            setDirty(true);
+            setEdited(
+              readError || !samePreferences(defaultStartupPreferences, config)
+                ? defaultStartupPreferences
+                : undefined,
+            );
             setSaved(false);
             setError('');
             setUpload(undefined);
@@ -444,22 +462,25 @@ export function StartupSettings({ close }: { close: () => void }) {
         >
           恢复默认
         </button>
-        <span role="status">
+        <span role="status" id={`${fieldsId}-save-status`}>
           {busy
             ? '正在处理本机外观设置…'
             : saved
               ? '已保存，将在下次启动时应用'
               : !loaded
                 ? '正在读取偏好…'
-                : dirty
-                  ? '当前预览有未保存修改'
-                  : readError
-                    ? '偏好读取有问题，请核对上方说明'
+                : readError
+                  ? dirty
+                    ? '保存将用当前设置替换原启动偏好'
+                    : '原偏好已保留。修改设置或选择恢复默认后可保存。'
+                  : dirty
+                    ? '当前预览有未保存修改'
                     : '显示已读偏好，修改后需保存'}
         </span>
         <button
           className="primary"
-          disabled={busy || !loaded || !draft.title.trim()}
+          aria-describedby={`${fieldsId}-save-status`}
+          disabled={busy || !loaded || !draft.title.trim() || (!!readError && !dirty)}
           onClick={() => void save()}
         >
           {busy ? '处理中…' : '保存'}

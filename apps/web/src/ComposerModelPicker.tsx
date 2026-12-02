@@ -4,7 +4,7 @@
  * EN: Selects a model from the message composer. Mounts a native popover under the surface root and owns opening, placement, and focus; ModelPicker and the parent manage catalog validity and selected values.
  */
 import { surfacePopupHost, useSurfaceRoot } from './SurfaceClientContext';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from './Icon';
 import { ModelPicker, type ModelChoice, type SelectableProvider } from './ModelPicker';
@@ -22,6 +22,7 @@ export function ComposerModelPicker({
   ready,
   disabled,
   settings,
+  connectionLabel,
 }: {
   providers: SelectableProvider[];
   value: ModelChoice;
@@ -29,12 +30,14 @@ export function ComposerModelPicker({
   ready: (valid: boolean) => void;
   disabled: boolean;
   settings: () => void;
+  connectionLabel?: string;
 }) {
   const surfaceRoot = useSurfaceRoot();
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const renderPanel = !connectionLabel || open;
   const selected = providers.find((provider) => provider.id === value.providerId);
   /**
    * 依据按钮上下可用空间决定浮层方向并限制尺寸；直接更新样式，使滚动和窗口变化后选择器仍可访问。
@@ -97,7 +100,7 @@ export function ComposerModelPicker({
       node.removeEventListener('toggle', toggled);
       node.hidePopover();
     };
-  }, []);
+  }, [renderPanel]);
   /**
    * 展开期间观察浮层尺寸并监听窗口与滚动变化重新定位；关闭后解除全部几何监听。
    * EN: Observes popup size and viewport/scroll changes for repositioning while open, removing geometry listeners on closure.
@@ -134,6 +137,13 @@ export function ComposerModelPicker({
   useEffect(() => {
     if (disabled) panel.current?.hidePopover();
   }, [disabled]);
+  useLayoutEffect(() => {
+    const node = panel.current;
+    if (!connectionLabel || !node?.matches(':popover-open')) return;
+    const restore = node.contains(document.activeElement) || document.activeElement === document.body;
+    node.hidePopover();
+    if (restore) trigger.current?.focus({ preventScroll: true });
+  }, [connectionLabel]);
   /**
    * 通过原生API隐藏模型选择器并恢复触发器焦点；preventScroll避免关闭时页面跳动。
    * EN: Hides the model picker through the native API and restores trigger focus with preventScroll to avoid a page jump.
@@ -149,63 +159,86 @@ export function ComposerModelPicker({
         className="composer-model composer-picker-trigger"
         ref={trigger}
         disabled={disabled}
-        aria-label={`选择模型${selected ? `：${selected.label} · ${value.model || selected.model}` : ''}`}
-        aria-expanded={open}
-        aria-controls={id}
+        aria-label={
+          connectionLabel
+            ? connectionLabel + '，打开模型与连接设置'
+            : `选择模型${selected ? `：${selected.label} · ${value.model || selected.model}` : ''}`
+        }
+        aria-expanded={connectionLabel ? undefined : open}
+        aria-controls={connectionLabel ? undefined : id}
         aria-haspopup="dialog"
-        popoverTarget={id}
-        popoverTargetAction="toggle"
-        title={selected ? `${selected.label} · ${value.model || selected.model}` : '选择模型'}
-        onClick={position}
+        popoverTarget={connectionLabel ? undefined : id}
+        popoverTargetAction={connectionLabel ? undefined : 'toggle'}
+        title={
+          connectionLabel || (selected ? `${selected.label} · ${value.model || selected.model}` : '选择模型')
+        }
+        onClick={connectionLabel ? settings : position}
       >
         <Icon name="spark" size={16} />
-        <span className="composer-picker-label">
-          <span>{selected ? value.model || selected.label : '选择模型'}</span>
-          <small>{selected?.label || (value.providerId ? '原连接不可用' : '未选择连接')}</small>
-        </span>
-        <Icon name="chevron" size={13} />
+        {connectionLabel ? (
+          <span>{connectionLabel}</span>
+        ) : (
+          <>
+            <span className="composer-picker-label">
+              <span>{selected ? value.model || selected.label : '选择模型'}</span>
+              <small>{selected?.label || (value.providerId ? '原连接不可用' : '未选择连接')}</small>
+            </span>
+            <Icon name="chevron" size={13} />
+          </>
+        )}
       </button>
-      {createPortal(
-        <div
-          className="composer-model-panel composer-picker-panel"
-          id={id}
-          ref={panel}
-          popover="auto"
-          role="dialog"
-          aria-label="选择模型"
-        >
-          <div className="composer-model-heading">
-            <h3>选择模型</h3>
-            <button type="button" className="icon-button" aria-label="关闭模型选择" onClick={close}>
-              <Icon name="close" size={16} />
-            </button>
-          </div>
-          <ModelPicker
-            providers={providers}
-            value={value}
-            change={change}
-            ready={ready}
-            disabled={disabled}
-          />
-          <div className="composer-model-footer">
-            <button
-              type="button"
-              className="text-button"
-              disabled={disabled}
-              onClick={() => {
-                close();
-                settings();
-              }}
-            >
-              模型与连接设置
-            </button>
-            <button type="button" className="secondary" disabled={disabled} onClick={close}>
-              完成
-            </button>
-          </div>
-        </div>,
-        surfacePopupHost(surfaceRoot),
-      )}
+      {renderPanel &&
+        createPortal(
+          <div
+            className="composer-model-panel composer-picker-panel"
+            id={id}
+            ref={panel}
+            popover="auto"
+            role="dialog"
+            aria-label="选择模型"
+            onKeyDown={(event) => {
+              if (event.key !== 'Tab') return;
+              const node = event.currentTarget;
+              requestAnimationFrame(() => {
+                if (node.matches(':popover-open') && !node.contains(document.activeElement))
+                  node.hidePopover();
+              });
+            }}
+          >
+            <div className="composer-model-heading">
+              <h3>选择模型</h3>
+              <button type="button" className="icon-button" aria-label="关闭模型选择" onClick={close}>
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+            {!connectionLabel && (
+              <ModelPicker
+                providers={providers}
+                value={value}
+                change={change}
+                ready={ready}
+                disabled={disabled}
+              />
+            )}
+            <div className="composer-model-footer">
+              <button
+                type="button"
+                className="text-button"
+                disabled={disabled}
+                onClick={() => {
+                  close();
+                  settings();
+                }}
+              >
+                模型与连接设置
+              </button>
+              <button type="button" className="secondary" disabled={disabled} onClick={close}>
+                完成
+              </button>
+            </div>
+          </div>,
+          surfacePopupHost(surfaceRoot),
+        )}
     </>
   );
 }

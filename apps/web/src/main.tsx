@@ -4890,12 +4890,13 @@ function App({
                 onAttentionRead={setLastAttentionCount}
                 projects={projects}
                 close={() => setModal('')}
-                openRun={async (id, category) => {
+                openRun={async (id, category, signal) => {
                   const epoch = navigationEpoch.current,
                     intent = projectLeaveGuard.begin();
                   try {
-                    const target = await api<Run>('/runs/' + id + '/header');
+                    const target = await api<Run>('/runs/' + id + '/header', undefined, 'GET', signal);
                     if (
+                      signal.aborted ||
                       epoch !== navigationEpoch.current ||
                       !projectLeaveGuard.current(intent) ||
                       modalCurrent.current !== 'task-center'
@@ -4913,7 +4914,7 @@ function App({
                       },
                     });
                   } catch (issue) {
-                    if (projectLeaveGuard.current(intent)) throw issue;
+                    if (!signal.aborted && projectLeaveGuard.current(intent)) throw issue;
                   }
                 }}
               />
