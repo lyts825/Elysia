@@ -6,6 +6,9 @@
  * 本模块合并已读工具调用账本与工具消息，保留参数原文、执行状态、结果及审计关联，并按需读取省略的结果；工具完成与业务成功分开解释，未知格式保留原始信息。
  * EN: Combines read tool-call ledger entries/messages, preserving raw arguments, execution states, results, and audit links while loading omitted results on demand. Tool completion is distinct from business success and unknown formats retain raw information.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { Disclosure } from './Disclosure';
+import { StatusBadge } from './StatusBadge';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Message, Operation, Task, ToolCall } from '../../../packages/contracts/src/index';
 import { useSurfaceClient } from './SurfaceClientContext';
@@ -449,8 +452,7 @@ export function ToolActivity({
     (result?.timedOut === true || (result !== null && 'exitCode' in result && result.exitCode !== 0));
   const stopped = !!taskStatus && ['DONE', 'FAILED', 'CANCELLED'].includes(taskStatus);
   let status = '尚无执行记录',
-    tone = 'pending',
-    statusIcon = 'history';
+    tone = 'pending';
   if (operation?.status === 'UNCERTAIN') {
     /**
      * 未知副作用优先于其他错误显示，不能因存在旧回执就降为普通失败或成功。
@@ -459,19 +461,15 @@ export function ToolActivity({
      */
     status = '待核验';
     tone = 'uncertain';
-    statusIcon = 'lock';
   } else if (operation?.status === 'FAILED' || commandFailed || responseFailed || mcpFailed) {
     status = '失败';
     tone = 'failed';
-    statusIcon = 'close';
   } else if (operation?.status === 'DONE' || (!operation && toolResponse)) {
     status = operation && !waiting ? '已完成' : '已返回';
     tone = 'done';
-    statusIcon = 'check';
   } else if (operation?.status === 'INTENT') {
     status = stopped ? '结果未记录' : '等待结果';
     tone = 'pending';
-    statusIcon = 'history';
   }
   const target =
     call.name === 'exec'
@@ -507,7 +505,7 @@ export function ToolActivity({
   const briefResult =
     !error && tone === 'done' && outcome !== undefined ? resultSummary(call.name, outcome) : '';
   return (
-    <details
+    <Disclosure
       ref={activity}
       className={`tool-activity ${tone}`}
       data-testid="tool-activity"
@@ -517,8 +515,8 @@ export function ToolActivity({
       data-operation-state={operation?.status || (toolResponse ? 'RETURNED' : 'UNRECORDED')}
       data-history-anchor={toolResponse?.id}
       onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
-    >
-      <summary data-testid="tool-activity-toggle">
+      summaryProps={{ 'data-testid': 'tool-activity-toggle' } as React.ComponentProps<'summary'>}
+      summary={<>
         <span className="tool-activity-glyph" aria-hidden="true">
           <Icon
             name={call.name === 'exec' ? 'code' : call.name === 'fetch_url' ? 'globe' : 'file'}
@@ -545,13 +543,14 @@ export function ToolActivity({
           )}
         </span>
         <span className="tool-activity-status" data-testid="tool-activity-status">
-          <Icon name={statusIcon} size={12} />
-          {status}
+          <StatusBadge tone={tone === 'failed' ? 'danger' : tone === 'uncertain' ? 'warning' : tone === 'done' ? 'success' : 'neutral'} label={status} />
+          {typeof result?.durationMs === 'number' && Number.isFinite(result.durationMs) && result.durationMs >= 0 && <small>{result.durationMs.toLocaleString()} ms</small>}
         </span>
         <span className="tool-activity-chevron" aria-hidden="true">
           <Icon name="arrow" size={13} />
         </span>
-      </summary>
+</>}
+    >
       <div className="tool-activity-body" data-testid="tool-activity-body" aria-busy={loading}>
         {target && (
           <section aria-label="完整工具作用目标">
@@ -559,7 +558,7 @@ export function ToolActivity({
             <p
               className="tool-activity-target-reading"
               role="region"
-              tabIndex={0}
+              ref={observeReadingOverflow}
               aria-label="工具调用完整目标"
             >
               {target === '.' ? '当前目录（.）' : target}
@@ -579,7 +578,7 @@ export function ToolActivity({
           <p className="tool-activity-note">该次调用返回时已登记等待；当前是否仍在等待，以会话进度为准。</p>
         )}
         {loading && (
-          <p className="tool-activity-note" role="status">
+          <p className="tool-activity-note">
             正在读取完整参数与结果，当前摘要仍保留。
           </p>
         )}
@@ -656,7 +655,7 @@ export function ToolActivity({
           <dl
             className="tool-activity-record-reading"
             role="region"
-            tabIndex={0}
+            ref={observeReadingOverflow}
             aria-label="工具调用完整记录来源"
           >
             <div>
@@ -712,6 +711,6 @@ export function ToolActivity({
           </dl>
         </section>
       </div>
-    </details>
+    </Disclosure>
   );
 }

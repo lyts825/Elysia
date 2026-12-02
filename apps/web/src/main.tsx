@@ -3515,7 +3515,7 @@ function App({
                                   ? isChat
                                     ? '助手'
                                     : '总代理'
-                                  : task?.spec.title || 'Agent'}
+                                  : task?.parentTaskId ? '子代理 · ' + (task.spec.title || '未命名') : task?.spec.title || '代理'}
                             <small>
                               {m.role === 'assistant'
                                 ? request?.providerBinding.model || agent?.providerBinding.model
@@ -4175,7 +4175,7 @@ function App({
                             detail.run.execution?.kind === 'docker-agent'
                           }
                         />
-                        <span className="reply-hint">
+                        <span className="reply-hint" id={localSurface + '-reply-hint'}>
                           {busy
                             ? '正在提交…'
                             : legacyTerminal
@@ -4184,6 +4184,8 @@ function App({
                                 ? '执行操作暂不可用 · 输入草稿保留'
                                 : archived
                                   ? '已归档，保留全部对话记录'
+                                  : ['DONE','CANCELLED'].includes(detail.run.status) ? '任务已结束，不能补充需求'
+                                  : !reply.trim() ? '输入内容后可发送 · Ctrl / ⌘ + Enter'
                                   : isChat
                                     ? 'Ctrl + Enter 发送 · 独立会话自动保存'
                                     : detail.run.execution?.kind === 'docker-agent'
@@ -4193,7 +4195,9 @@ function App({
                       </div>
                       <button
                         className="send-button"
-                        aria-label="发送补充需求"
+                        aria-label="发送补充需求 · Ctrl 或 Command 加 Enter"
+                        aria-keyshortcuts="Control+Enter Meta+Enter"
+                        aria-describedby={localSurface + '-reply-hint'}
                         title="发送补充需求 · Ctrl + Enter"
                         disabled={
                           runReadOnly ||

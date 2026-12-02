@@ -320,7 +320,7 @@ export function ComposerModelControl({
                 <dd>{count(projection?.observedOutputTokens)}</dd>
               </div>
             </dl>
-            <p className="composer-context-updated" role="status">
+            <p className="composer-context-updated">
               {contextLoading
                 ? '正在刷新预览…'
                 : timestamp

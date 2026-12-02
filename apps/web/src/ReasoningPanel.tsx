@@ -3,6 +3,7 @@
  * 将实时与已读推理内容组织为可展开阅读面板，保持流式状态和错误可见；推理正文来自请求记录，面板不生成额外推断。
  * EN: Displays public reasoning returned by a model. Organizes live and loaded reasoning into an expandable reader with streaming/error feedback; text comes from request records rather than additional inference by the panel.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import './reasoning.css';
@@ -201,6 +202,7 @@ function ReasoningRecord({
           <Icon name="history" size={15} />
         </span>
         <span className="reasoning-title">{label}</span>
+        {text !== undefined && !open && <small>已显示 {text.length.toLocaleString()} 字符</small>}
         <span
           className="reasoning-state"
           data-testid="reasoning-status"
@@ -290,7 +292,7 @@ function ReasoningRecord({
           </p>
         )}
         {loading && (
-          <p className="reasoning-notice" role="status">
+          <p className="reasoning-notice">
             {text === undefined ? '正在读取思考内容…' : '正在读取更多内容…'}
           </p>
         )}
@@ -300,7 +302,7 @@ function ReasoningRecord({
               className="reasoning-error-reading"
               role="region"
               aria-label={`${label}读取问题全文`}
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {error}
             </p>

@@ -3,6 +3,7 @@
  * 把详情覆盖不足或读取失败转为统一可访问提示，消费已有读取状态；不自行发起补读或改变任务状态。
  * EN: Displays detail-reading status and notices. Turns incomplete detail coverage or read failure into consistent accessible feedback from supplied state, without fetching missing detail or changing task state.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { detailReadReason, type DetailReadState } from './DetailReadState';
 import { useId, useState } from 'react';
 import type { RunStopCurrentResult } from '../../../packages/contracts/src/run-reads';
@@ -49,7 +50,7 @@ export function DetailReadNotice({
       : '本机调度已停止';
   if (!executionNotice && preview?.complete !== false) return null;
   return (
-    <div className="detail-read-stack" role="region" aria-label="执行读取与调度提示" tabIndex={0}>
+    <div className="detail-read-stack" role="region" aria-label="执行读取与调度提示" ref={observeReadingOverflow}>
       {preview?.complete === false && (
         <section className="detail-read-notice" role="status" aria-label="近期进度读取不完整">
           <h3>部分近期进度未能完整读取</h3>
@@ -77,7 +78,7 @@ export function DetailReadNotice({
             id={`${explanationId}-execution`}
             role="region"
             aria-label="执行读取与停止状态完整说明"
-            tabIndex={0}
+            ref={observeReadingOverflow}
           >
             {reason ||
               (finished
@@ -89,7 +90,7 @@ export function DetailReadNotice({
               className="field-help detail-read-prose detail-read-reading"
               role="region"
               aria-label="已保存停止标记完整说明"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {finished
                 ? detail.executionHold.reason === 'recovery_unreadable'
@@ -204,7 +205,7 @@ export function DetailReadNotice({
               }
               role="status"
               aria-label="停止请求完整结果"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {stopped.replayed
                 ? '这是先前停止请求的结果，本次未再次停止执行。'
@@ -220,7 +221,7 @@ export function DetailReadNotice({
               className="detail-read-error detail-read-reading"
               role="alert"
               aria-label="读取或调度操作失败全文"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {error}
             </p>

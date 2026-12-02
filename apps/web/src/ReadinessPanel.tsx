@@ -3,6 +3,7 @@
  * 读取当前入口和项目的已保存配置与检查记录，按问题提供修复导航；刷新需通过Schema和归属检查，不直接执行新的模型探测。
  * EN: Displays application readiness and guided actions. Reads saved configuration/check records for a surface/project and offers repair navigation; refreshed data must pass schema/ownership checks without directly launching a model probe.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { StatusBadge } from './StatusBadge';
 import { Notice } from './Notice';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -159,7 +160,7 @@ function ReadinessContent({ projectId, close, repair }: ReadinessPanelProps) {
             </button>
           )}
           {snapshot && (
-            <span role="status">
+            <span>
               {stale
                 ? `保留上次已读 ${snapshot.checks.length} 项记录`
                 : `本次已读 ${snapshot.checks.length} 项记录 · ${needsAttention} 项需要配置或核对`}
@@ -189,7 +190,7 @@ function ReadinessContent({ projectId, close, repair }: ReadinessPanelProps) {
               <dl
                 className="readiness-record-reading"
                 role="region"
-                tabIndex={0}
+                ref={observeReadingOverflow}
                 aria-label="使用前检查完整范围与来源"
               >
                 <div>
@@ -220,7 +221,7 @@ function ReadinessContent({ projectId, close, repair }: ReadinessPanelProps) {
                   <p
                     className="readiness-record-reading"
                     role="region"
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                     aria-label={`${check.title}完整检查说明`}
                   >
                     {check.detail}
@@ -230,7 +231,7 @@ function ReadinessContent({ projectId, close, repair }: ReadinessPanelProps) {
                     <dl
                       className="readiness-record-reading"
                       role="region"
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                       aria-label={`${check.title}完整检查来源`}
                     >
                       <div>

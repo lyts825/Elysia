@@ -3,6 +3,7 @@
  * 以受控Markdown渲染器处理标题、表格、代码和本地资源，隔离文档锚点；外部链接与项目内定位走不同导航路径。
  * EN: Renders Markdown documents and resolves local links. Renders headings, tables, code, and local resources through controlled Markdown components with document-scoped anchors; external links and project-local navigation use distinct paths.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { Children, isValidElement, memo, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -322,7 +323,7 @@ export const MarkdownDocument = memo(function MarkdownDocument({
            * EN: Wraps Markdown tables in a focusable horizontal scroll region so wide tables do not expand the document layout.
            */
           table: ({ children }) => (
-            <div className="markdown-table-scroll" role="region" aria-label="文档表格" tabIndex={0}>
+            <div className="markdown-table-scroll" role="region" aria-label="文档表格" ref={observeReadingOverflow}>
               <table>{children}</table>
             </div>
           ),
