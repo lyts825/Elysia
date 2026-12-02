@@ -6,6 +6,7 @@
  * 本模块编辑多终端模板与默认模板，分别保留本地草稿、提交基线和最新服务端版本；脏草稿保护及冲突展示防止后台更新覆盖输入，保存通过版本化 API 提交。
  * EN: Edits profiles/default selection while retaining local drafts, submission baselines, and the latest server version separately. Dirty-state protection/conflict UI prevent background overwrites; versioned APIs perform saves.
  */
+import { ActionBar } from './ActionBar';
 import { useEffect, useRef, useState } from 'react';
 import { SurfaceTerminalSettings, type AgentTerminalProfile } from '../../../packages/contracts/src/index';
 import { ApiError } from './api';
@@ -516,14 +517,14 @@ export function TerminalSettings({
           )}
         </div>
       </div>
-      <footer className="modal-footer">
+      <ActionBar className="modal-footer">
         <button type="button" className="secondary" disabled={busy} onClick={requestClose}>
           返回
         </button>
         <button className="primary" disabled={busy || !valid || !changed}>
           {busy ? '正在保存…' : '保存设置'}
         </button>
-      </footer>
+      </ActionBar>
     </form>
   );
   return embedded ? (

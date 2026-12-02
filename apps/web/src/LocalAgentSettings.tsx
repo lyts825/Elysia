@@ -3,6 +3,7 @@
  * 读取本地代理目录、预览和导入状态，并管理选择、更新和卸载入口；实际文件扫描和代理安装由宿主服务执行。
  * EN: Manages local agent resources and settings. Reads local-agent catalogs, previews, and import state and manages selection/update/removal controls; host services perform file scans and installation.
  */
+import { ActionBar } from './ActionBar';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useSurfaceClient } from './SurfaceClientContext';
 import { Modal } from './Modal';
@@ -902,7 +903,7 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
           </section>
         )}
       </div>
-      <footer className="modal-footer">
+      <ActionBar className="modal-footer">
         <span className="field-help" role="status">
           {busy ? `${busy}中…` : '同步不会修改来源配置或已有对话。'}
         </span>
@@ -920,7 +921,7 @@ export function LocalAgentSettings({ close }: { close: () => void }) {
         <button className="secondary" disabled={!!busy && busy !== '读取'} onClick={close}>
           关闭
         </button>
-      </footer>
+      </ActionBar>
     </Modal>
   );
 }

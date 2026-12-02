@@ -637,6 +637,12 @@ a {
 .segmented-tabs > button:hover:not(.active):not(:disabled) { background: var(--surface-hover); }
 .ui-pagination { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: space-between;
   padding-block: var(--space-2); color: var(--secondary); font-size: var(--font-sm); font-variant-numeric: tabular-nums; }
+.ui-field { display: grid; min-width: 0; gap: var(--space-1); }
+.ui-field > div:first-child { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); }
+.ui-field .field-error { display: flex; gap: var(--space-1); align-items: baseline; }
+.action-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+.action-bar > button { max-inline-size: 100%; white-space: normal; }
+.action-bar[data-sticky] { position: sticky; bottom: 0; background: var(--surface); }
 .empty-state { display: grid; justify-items: start; gap: var(--space-2); padding: var(--space-3);
   background: var(--surface-soft); color: var(--secondary); border-radius: var(--radius-control); overflow-wrap: anywhere; }
 .empty-state > strong { color: var(--text); }

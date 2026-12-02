@@ -3,6 +3,7 @@
  * 组合交接摘要、产物与复核备注选择及续接要求，管理来源读取和草稿；实际续接通过父组件统一提交。
  * EN: Displays and prepares run handoff content. Combines handoff summaries, artifacts, review-note choices, and continuation requirements with source reading/draft state; the parent submits continuation.
  */
+import { ActionBar } from './ActionBar';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ContextPolicy, Project, Run } from '../../../packages/contracts/src/index';
 import {
@@ -849,7 +850,7 @@ export function RunHandoff({
             </>
           )}
         </div>
-        <footer className="modal-footer">
+        <ActionBar className="modal-footer">
           {backToReview && (
             <button type="button" className="secondary" onClick={backToReview} disabled={busy}>
               返回复核，保留草稿
@@ -861,7 +862,7 @@ export function RunHandoff({
           <button className="primary" disabled={busy || !canContinue}>
             确认内容，设置任务
           </button>
-        </footer>
+        </ActionBar>
       </form>
     </Modal>
   );

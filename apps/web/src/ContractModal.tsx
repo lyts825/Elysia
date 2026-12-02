@@ -3,6 +3,8 @@
  * 将已读取的任务契约作为只读详情展开，复用通用弹窗的焦点与关闭行为；不重写或重新协商任务契约。
  * EN: Displays and edits a task contract in a dialog. Displays an already-read task contract as read-only detail using shared modal focus and dismissal behavior; it does not renegotiate or rewrite the contract.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { ActionBar } from './ActionBar';
 import { useId, useState } from 'react';
 import type { Contract } from '../../../packages/contracts/src/index';
 import { Modal } from './Modal';
@@ -67,7 +69,7 @@ export function ContractModal({
         }}
       >
         <div className="form-body">
-          <p className="contract-editor-state" role="status">
+          <p className="contract-editor-state">
             <strong>
               {busy
                 ? '正在保存约定'
@@ -142,7 +144,7 @@ export function ContractModal({
                 <p>
                   评审配置在创建时固定。每位评审的每项结论均须通过，目标才能确认完成；修改目标或验收标准后需重新评审。
                 </p>
-                <p className="run-setup-reading" role="region" aria-label="评审连接完整标识" tabIndex={0}>
+                <p className="run-setup-reading" role="region" aria-label="评审连接完整标识" ref={observeReadingOverflow}>
                   {contract.peerReview.reviewerProviderIds.join('、')}
                 </p>
               </div>
@@ -173,14 +175,14 @@ export function ContractModal({
             </dl>
           </section>
         </div>
-        <footer className="modal-footer">
+        <ActionBar className="modal-footer">
           <button type="button" className="secondary" disabled={busy} onClick={close}>
             关闭
           </button>
           <button className="primary" disabled={busy || disabled || reviewConfirmationPending}>
             {busy ? '正在保存约定…' : planMode ? '保存并重新规划' : '保存约定并继续'}
           </button>
-        </footer>
+        </ActionBar>
       </form>
     </Modal>
   );

@@ -3,6 +3,8 @@
  * 读取当前绑定和可选模型，核对任务修订后提交切换或恢复；未知结果保留操作依据，避免直接重放新命令。
  * EN: Provides the task model-switch dialog. Reads current bindings and model choices and submits a switch/resume against the task revision, retaining operation evidence for unknown outcomes rather than blindly replaying new commands.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { ActionBar } from './ActionBar';
 import { useId, useState } from 'react';
 import type { Agent, Task } from '../../../packages/contracts/src/index';
 import { Modal } from './Modal';
@@ -87,7 +89,7 @@ export function ModelSwitchModal({
                 className="execution-config-read execution-config-task"
                 role="region"
                 aria-label="当前任务完整名称"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {task.spec.title}
               </div>
@@ -95,7 +97,7 @@ export function ModelSwitchModal({
           )}
           <section className="execution-config-section" aria-labelledby={id + '-current'}>
             <h3 id={id + '-current'}>当前模型</h3>
-            <div className="execution-config-read" role="region" aria-label="当前模型完整配置" tabIndex={0}>
+            <div className="execution-config-read" role="region" aria-label="当前模型完整配置" ref={observeReadingOverflow}>
               <dl className="execution-config-binding">
                 <div>
                   <dt>连接</dt>
@@ -127,7 +129,7 @@ export function ModelSwitchModal({
                 className="execution-config-read execution-config-selected"
                 role="region"
                 aria-label="待应用模型完整配置"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 <dl className="execution-config-binding">
                   <div>
@@ -149,7 +151,6 @@ export function ModelSwitchModal({
               className="model-switch-state"
               data-state={selectionState}
               id={id + '-selection-state'}
-              role="status"
             >
               {selectionState === 'busy'
                 ? '当前操作进行中，暂不能应用。'
@@ -179,7 +180,7 @@ export function ModelSwitchModal({
                 className="execution-config-read model-switch-identity-reading"
                 role="region"
                 aria-label="模型切换完整连接标识与版本"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 <div>
                   <dt>当前绑定连接</dt>
@@ -215,19 +216,19 @@ export function ModelSwitchModal({
             )}
           </div>
           {disabledReason && (
-            <div className="inline-warning" role="status">
+            <div className="inline-warning">
               <div
                 className="execution-config-read"
                 role="region"
                 aria-label="模型切换限制完整说明"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {disabledReason}
               </div>
             </div>
           )}
         </div>
-        <footer className="modal-footer">
+        <ActionBar className="modal-footer">
           <button type="button" className="secondary" disabled={busy} onClick={close}>
             取消
           </button>
@@ -250,7 +251,7 @@ export function ModelSwitchModal({
           >
             应用模型
           </button>
-        </footer>
+        </ActionBar>
       </form>
     </Modal>
   );

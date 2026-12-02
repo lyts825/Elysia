@@ -3,6 +3,7 @@
  * 编辑是否要求独立审计模型的策略并管理确认过程，向父组件报告未完成确认；具体连接和执行权限由上层校验。
  * EN: Controls explicit same-model review exceptions. Edits the independent-audit-model policy and manages its acknowledgement, reporting pending confirmation while parents validate actual connections and execution authority.
  */
+import { ActionBar } from './ActionBar';
 import { useId, useState } from 'react';
 import { Modal } from './Modal';
 import './workflow-policy-confirmation.css';
@@ -86,7 +87,7 @@ export function ReviewModelPolicy({
               确认会更新当前表单的选择；仍需完成任务创建或约定保存，才会提交此要求。
             </p>
           </div>
-          <footer className="modal-footer">
+          <ActionBar className="modal-footer">
             <button
               type="button"
               className="secondary"
@@ -107,7 +108,7 @@ export function ReviewModelPolicy({
             >
               确认开启同模型审计
             </button>
-          </footer>
+          </ActionBar>
         </Modal>
       )}
     </section>

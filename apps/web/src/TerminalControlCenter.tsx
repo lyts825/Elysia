@@ -6,6 +6,7 @@
  * 本模块组织应用、连接、项目偏好、模板及数据维护区域，分别跟踪读取状态、版本基线和脏草稿；操作门闩统一忙碌反馈，配置与安装等实际变更通过 API 完成。
  * EN: Coordinates apps, connections, project preferences, templates, and maintenance with separate read states, revision baselines, and dirty drafts. A submission latch centralizes busy feedback while APIs perform configuration/installation changes.
  */
+import { ActionBar } from './ActionBar';
 import { Activity, useEffect, useId, useRef, useState } from 'react';
 import {
   SurfaceTerminalSettings,
@@ -1679,12 +1680,12 @@ export function TerminalControlCenter({
           )}
       </div>
       {tab !== 'templates' && (
-        <footer className="modal-footer">
+        <ActionBar className="modal-footer">
           <span className="field-help">CLI 在 Docker 中运行</span>
           <button className="secondary" disabled={busy} onClick={requestClose}>
             完成
           </button>
-        </footer>
+        </ActionBar>
       )}
     </Modal>
   );

@@ -3,6 +3,7 @@
  * 从紧凑占用入口延伸到完整快照和新窗口策略编辑，保留未知指标；读取与修改需依赖当前代理和设置基线。
  * EN: Displays context-window usage, budgets, and detailed measurements. Connects compact usage indicators to full snapshots and new-window policy editing while retaining unknown metrics; reads and changes depend on the current agent and configuration baseline.
  */
+import { ActionBar } from './ActionBar';
 import { useState, type CSSProperties } from 'react';
 import type { ContextPolicy, ContextProjection, ProviderConfig } from '../../../packages/contracts/src/index';
 import { minimumContextWindowTokens } from '../../../packages/contracts/src/index';
@@ -275,7 +276,7 @@ export function ContextWindowModal({
           )}
           <TaskWorkingState runId={runId} taskId={projection.taskId} cache={cache} />
         </div>
-        <footer className="modal-footer">
+        <ActionBar className="modal-footer">
           <button type="button" className="secondary" disabled={busy} onClick={close}>
             关闭
           </button>
@@ -287,7 +288,7 @@ export function ContextWindowModal({
           <button type="submit" className="primary" disabled={disabled || !changed || !valid}>
             {busy ? '正在保存…' : '保存分配'}
           </button>
-        </footer>
+        </ActionBar>
       </form>
     </Modal>
   );
@@ -338,14 +339,14 @@ export function NewContextWindowModal({
           />
           <p className="field-help">用于新会话的总代理。窗口容量与累计调用预算独立。</p>
         </div>
-        <footer className="modal-footer">
+        <ActionBar className="modal-footer">
           <button type="button" className="secondary" disabled={busy} onClick={close}>
             取消
           </button>
           <button type="submit" className="primary" disabled={busy || !provider || !valid}>
             保存分配
           </button>
-        </footer>
+        </ActionBar>
       </form>
     </Modal>
   );

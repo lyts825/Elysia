@@ -3,6 +3,7 @@
  * 展示运行级待确认请求并收集明确选择，操作绑定当前问题与运行修订；有效性和最终提交结果由服务端确认。
  * EN: Presents execution configuration for confirmation. Presents run-level confirmation requests and collects explicit choices bound to the current question/run revision; the server confirms validity and final outcome.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import type { NativeProjectDefaults } from '../../../packages/contracts/src/workflow';
 import type { RunSetupDraft } from './RunSetupModal';
 import { requirementLines } from './TaskRequirements';
@@ -55,7 +56,7 @@ export function RunConfirmation({
           <dt>项目与目标</dt>
           <dd>
             {projectName && (
-              <p className="run-setup-reading" role="region" aria-label="所属项目完整名称" tabIndex={0}>
+              <p className="run-setup-reading" role="region" aria-label="所属项目完整名称" ref={observeReadingOverflow}>
                 {projectName}
               </p>
             )}
@@ -63,7 +64,7 @@ export function RunConfirmation({
               className="workflow-prose run-setup-reading"
               role="region"
               aria-label="本次执行目标"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {objective}
             </p>
@@ -76,7 +77,7 @@ export function RunConfirmation({
               className="run-review-fields run-setup-reading"
               role="region"
               aria-label="本次模型完整配置"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               <div>
                 <dt>连接名称</dt>
@@ -123,7 +124,7 @@ export function RunConfirmation({
               className="run-review-fields run-setup-reading"
               role="region"
               aria-label="本次权限配置"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               <div>
                 <dt>读取</dt>
@@ -172,7 +173,7 @@ export function RunConfirmation({
             className="workflow-prose run-setup-reading"
             role="region"
             aria-label="本次完整写入范围"
-            tabIndex={0}
+            ref={observeReadingOverflow}
           >
             {writePaths.join('\n') || '未指定'}
           </p>
@@ -185,7 +186,7 @@ export function RunConfirmation({
             className="workflow-prose run-setup-reading"
             role="region"
             aria-label="本次重点资料完整内容"
-            tabIndex={0}
+            ref={observeReadingOverflow}
           >
             {value.inputs}
           </p>
@@ -197,7 +198,7 @@ export function RunConfirmation({
           className="workflow-prose run-setup-reading"
           role="region"
           aria-label="本次授权网页完整范围"
-          tabIndex={0}
+          ref={observeReadingOverflow}
         >
           {authorizedUrls.length ? value.urls : '未授权网页'}
         </p>

@@ -3,6 +3,7 @@
  * 组织交付快照、差异、证据、评审和用户复核入口，并协调预览焦点；写入权限与版本一致性仍由各专用流程校验。
  * EN: Displays delivery validation and review controls. Composes delivery snapshots, differences, evidence, reviews, and user feedback with preview-focus coordination; dedicated flows still validate write authority and revision consistency.
  */
+import { ActionBar } from './ActionBar';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { DeliveryReview as Delivery, SourceArtifact } from '../../../packages/contracts/src/workflow';
 import type { Artifact, Operation } from '../../../packages/contracts/src/index';
@@ -366,7 +367,7 @@ export function DeliveryReview({
           )}
           <ReviewHistory runId={runId} version={value?.runRevision ?? 0} />
         </div>
-        <footer className="modal-footer">
+        <ActionBar className="modal-footer">
           <button className="secondary" onClick={close} disabled={reviewBusy}>
             关闭
           </button>
@@ -375,7 +376,7 @@ export function DeliveryReview({
               提出修改
             </button>
           )}
-        </footer>
+        </ActionBar>
       </Modal>
     </ArtifactRevisionProvider>
   );

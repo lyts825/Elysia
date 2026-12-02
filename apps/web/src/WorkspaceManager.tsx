@@ -5,6 +5,8 @@
  * 管理空间、项目及会话的改名、归属、归档和删除，使用已读修订提交。输入保留在本地，服务端冲突触发重新核对；永久删除项目还包含保存包集合确认。
  * EN: Manage names, ownership, archives, and deletion using loaded revisions. Keep input locally and require renewed review on conflicts; project deletion also verifies the saved-package set.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { ActionBar } from './ActionBar';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Project, ProjectSpace, RunListItem, RecordPage } from '../../../packages/contracts/src/index';
 import { ApiError } from './api';
@@ -26,7 +28,7 @@ function ManagementOrigin({ label, values }: { label: string; values: [string, s
   return (
     <details className="workspace-manager-origin">
       <summary>完整归属与版本</summary>
-      <dl className="workspace-manager-reading" role="region" tabIndex={0} aria-label={label}>
+      <dl className="workspace-manager-reading" role="region" ref={observeReadingOverflow} aria-label={label}>
         {values.map(([name, value]) => (
           <div key={name}>
             <dt>{name}</dt>
@@ -622,7 +624,7 @@ export function WorkspaceManager({
                           <p
                             className="workspace-manager-target workspace-manager-reading"
                             role="region"
-                            tabIndex={0}
+                            ref={observeReadingOverflow}
                             aria-label={`${s.name}完整合并目标空间`}
                           >
                             合并目标：
@@ -718,7 +720,7 @@ export function WorkspaceManager({
                     )}
                     {listPage && listNavigate && (
                       <nav className="session-pagination" aria-label="管理对话分页">
-                        <span role="status">
+                        <span>
                           {listBusy
                             ? '读取会话…'
                             : `本页 ${filteredRuns.length} / 共 ${listPage.total} 个会话`}
@@ -751,11 +753,11 @@ export function WorkspaceManager({
           </>
         )}
       </div>
-      <footer className="modal-footer">
+      <ActionBar className="modal-footer">
         <button className="primary" disabled={busy} onClick={close}>
           完成
         </button>
-      </footer>
+      </ActionBar>
     </Modal>
   );
 }

@@ -3,8 +3,10 @@
  * 统一入口内弹窗的焦点捕获、Escape/Tab处理、滚动锁定及错误提示作用域；仅最上层弹窗响应键盘。
  * EN: Provides shared modal layout and error context. Centralizes surface-local modal focus, Escape/Tab handling, scroll locking, and error-feedback scope, allowing only the top modal to handle keys.
  */
+import { ErrorBlock } from './ErrorBlock';
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useSurfaceRoot } from './SurfaceClientContext';
-import { createContext, useContext, useLayoutEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useId, useRef, type ReactNode } from 'react';
 import { Icon } from './Icon';
 import { usePresenceMotion } from './Motion';
 
@@ -42,21 +44,6 @@ export function Modal({
   const busyRef = useRef(busy);
   const titleId = useId();
   const descriptionId = useId();
-  const descriptionRef = useRef<HTMLParagraphElement>(null);
-  const [descriptionOverflow, setDescriptionOverflow] = useState(false);
-  /**
-   * 说明溢出时才加入键盘阅读顺序；窗口缩放或文本变化后重新测量，不改变当前焦点。
-   * EN: Add overflowing descriptions to keyboard navigation, remeasuring after resize/text changes without moving focus.
-   */
-  useLayoutEffect(() => {
-    const node = descriptionRef.current;
-    if (!node) return;
-    const measure = () => setDescriptionOverflow(node.scrollHeight > node.clientHeight + 1);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [subtitle, present]);
   const error = useContext(ModalErrorContext);
   closeRef.current = close;
   busyRef.current = busy;
@@ -96,7 +83,7 @@ export function Modal({
         ...dialog.querySelectorAll<HTMLElement>(
           'button, input, select, textarea, a[href], summary, [tabindex="0"]',
         ),
-      ].filter((node) => !node.matches(':disabled, [hidden]') && node.getClientRects().length);
+      ].filter((node) => node.tabIndex >= 0 && !node.matches(':disabled, [hidden]') && !node.closest('[inert]') && node.getClientRects().length);
       const first = elements[0],
         last = elements.at(-1);
       if (!first) {
@@ -146,13 +133,11 @@ export function Modal({
             <h2 id={titleId}>{title}</h2>
             {subtitle && (
               <p
-                ref={descriptionRef}
+                ref={observeReadingOverflow}
                 className="modal-description"
                 id={descriptionId}
                 title={subtitle}
-                tabIndex={descriptionOverflow ? 0 : undefined}
-                role={descriptionOverflow ? 'region' : undefined}
-                aria-label={descriptionOverflow ? '窗口完整说明' : undefined}
+                role="region" aria-label="窗口完整说明"
               >
                 {subtitle}
               </p>
@@ -170,9 +155,7 @@ export function Modal({
           </button>
         </header>
         {error && (
-          <div className="modal-operation-error" role="alert" aria-label="操作失败详情" tabIndex={0}>
-            {error}
-          </div>
+          <ErrorBlock title="操作失败" detail={error} announcement="alert" />
         )}
         {children}
       </section>

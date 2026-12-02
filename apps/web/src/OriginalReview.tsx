@@ -3,6 +3,7 @@
  * 读取并呈现来源复核的完整记录，来源删除时保留本任务携带的备注快照；不把历史结论视为当前交付结论。
  * EN: Displays the source review attached to notes. Reads and presents the complete source review, retaining the task-carried note snapshot if its source is deleted, without treating historical conclusions as current delivery decisions.
  */
+import { ActionBar } from './ActionBar';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DeliveryReviewHistoryDetail, ReviewSourceNote } from '../../../packages/contracts/src/workflow';
@@ -124,11 +125,11 @@ export function OriginalReview({
             </>
           )}
         </div>
-        <footer className="modal-footer">
+        <ActionBar className="modal-footer">
           <button type="button" className="secondary" onClick={close}>
             关闭
           </button>
-        </footer>
+        </ActionBar>
       </Modal>
     </ModalErrorContext.Provider>,
     surfaceRoot?.current || document.body,

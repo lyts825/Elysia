@@ -3,6 +3,7 @@
  * 读取当前入口和项目的已保存配置与检查记录，按问题提供修复导航；刷新需通过Schema和归属检查，不直接执行新的模型探测。
  * EN: Displays application readiness and guided actions. Reads saved configuration/check records for a surface/project and offers repair navigation; refreshed data must pass schema/ownership checks without directly launching a model probe.
  */
+import { ActionBar } from './ActionBar';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { StatusBadge } from './StatusBadge';
 import { Notice } from './Notice';
@@ -266,11 +267,11 @@ function ReadinessContent({ projectId, close, repair }: ReadinessPanelProps) {
           </>
         )}
       </div>
-      <footer className="modal-footer">
+      <ActionBar className="modal-footer">
         <button type="button" className="secondary" onClick={close}>
           关闭
         </button>
-      </footer>
+      </ActionBar>
     </Modal>
   );
 }

@@ -5,6 +5,7 @@
  * 装配双入口界面、导航、请求协调器、草稿同步与实时事件流。异步结果以请求序号、实体和导航代次核对归属；具体领域面板与缓存实现分别委托给独立模块。
  * EN: Assemble dual surfaces, navigation, request coordination, draft synchronization, and event streams. Check async ownership by request, entity, and navigation epoch, delegating domain panels and cache mechanics to modules.
  */
+import { ActionBar } from './ActionBar';
 import { SegmentedTabs } from './SegmentedTabs';
 import { Pagination } from './Pagination';
 import { StatusBadge, statusTone, runStatusLabels } from './StatusBadge';
@@ -5268,7 +5269,7 @@ function App({
                       </dl>
                       <p className="field-help">新任务保留旧记录，并重新确认需求、模型、权限和预算。</p>
                     </div>
-                    <footer className="modal-footer">
+                    <ActionBar className="modal-footer">
                       <button className="secondary" disabled={busy} onClick={() => setModal('')}>
                         返回
                       </button>
@@ -5292,7 +5293,7 @@ function App({
                       <button className="primary" disabled={busy} onClick={startFromRun}>
                         {isChat ? '新建独立对话' : '新建任务'}
                       </button>
-                    </footer>
+                    </ActionBar>
                   </Modal>
                 )}
                 {modal.startsWith('decision:') && detail && decisionOperation && (
@@ -5834,7 +5835,7 @@ function ProjectModal({
             </label>
           )}
         </div>
-        <footer className="modal-footer">
+        <ActionBar className="modal-footer">
           <button type="button" className="secondary" disabled={busy} onClick={closeProject}>
             取消
           </button>
@@ -5842,7 +5843,7 @@ function ProjectModal({
             {existing ? '打开已有项目' : '打开文件夹作为项目'}
             <Icon name="arrow" size={15} />
           </button>
-        </footer>
+        </ActionBar>
       </form>
     </Modal>
   );
@@ -5944,14 +5945,14 @@ function DecisionModal({
           </label>
           {parseError && <p role="alert">{parseError}</p>}
         </div>
-        <footer className="modal-footer">
+        <ActionBar className="modal-footer">
           <button type="button" className="secondary" disabled={busy} onClick={close}>
             返回
           </button>
           <button className="primary" disabled={busy || !!disabledReason}>
             提交决定
           </button>
-        </footer>
+        </ActionBar>
       </form>
     </Modal>
   );

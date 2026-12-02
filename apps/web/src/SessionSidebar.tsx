@@ -5,6 +5,7 @@
  * 集中呈现分页会话与项目分组，协调右键菜单、快捷键和带版本的管理操作。完整目标按需读取，列表摘要、未加载计数及旧终端只读状态各有明确处理。
  * EN: Present paged runs and project groups with context menus, shortcuts, and revision-checked actions. Load full objectives on demand and explicitly handle summaries, unknown counts, and read-only legacy terminals.
  */
+import { ActionBar } from './ActionBar';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { StatusBadge, statusTone, runStatusLabels } from './StatusBadge';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -1027,7 +1028,7 @@ export function SessionSidebar({
                   </>
                 )}
               </div>
-              <footer className="modal-footer">
+              <ActionBar className="modal-footer">
                 <button type="button" className="secondary" disabled={busy} onClick={closeDialog}>
                   {dialog.action === 'delete' ? '保留' : '取消'}
                 </button>
@@ -1037,7 +1038,7 @@ export function SessionSidebar({
                 >
                   {busy ? '正在保存…' : dialog.action === 'delete' ? '确认永久删除' : '保存'}
                 </button>
-              </footer>
+              </ActionBar>
             </form>
           </Modal>,
           surfaceRoot?.current || document.body,

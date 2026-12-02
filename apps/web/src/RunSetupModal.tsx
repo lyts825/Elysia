@@ -3,6 +3,9 @@
  * 收集原生或终端运行配置并复用模型、权限、上下文和执行策略校验，形成启动参数；运行创建和错误回执由外层处理。
  * EN: Provides run-creation setup UI. Collects native/terminal run configuration with shared model, permission, context, and execution-policy validation to form launch parameters; outer flows create runs and handle receipts.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { Field } from './Field';
+import { ActionBar } from './ActionBar';
 import { ExecutionPolicySetup, executionPolicyIssue } from './ExecutionPolicySetup';
 import type {
   ToolReviewPolicy,
@@ -331,7 +334,7 @@ export function RunModal({
               {!chat && projectName && (
                 <>
                   <p className="field-help">所属项目</p>
-                  <p className="run-setup-reading" role="region" aria-label="所属项目完整名称" tabIndex={0}>
+                  <p className="run-setup-reading" role="region" aria-label="所属项目完整名称" ref={observeReadingOverflow}>
                     {projectName}
                   </p>
                 </>
@@ -341,7 +344,7 @@ export function RunModal({
                 className="run-setup-reading workflow-prose"
                 role="region"
                 aria-label="本次执行目标"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {objective}
               </p>
@@ -553,16 +556,13 @@ export function RunModal({
             )}
             {!chat && !terminal && (
               <>
-                <label>
-                  补充资料路径（可选，每行一项）
-                  <textarea
+                <Field label="补充资料路径（可选，每行一项）">{field => (<textarea {...field}
                     value={inputs}
                     disabled={busy}
                     onChange={(e) => setInputs(e.target.value)}
                     placeholder="已可读取整个项目目录；可在此指定重点文件"
                     rows={2}
-                  />
-                </label>
+                  />)}</Field>
                 <details className="permission-card">
                   <summary>
                     执行范围 · 项目内读取{write ? ' · 任务目录写入' : ''}
@@ -616,26 +616,20 @@ export function RunModal({
             )}
             {!terminal && (
               <div className="form-columns">
-                <label>
-                  模型请求上限
-                  <input
+                <Field label="模型请求上限">{field => (<input {...field}
                     type="number"
                     min={1}
                     value={maxRequests}
                     disabled={busy}
                     onChange={(e) => setMaxRequests(Number(e.target.value))}
-                  />
-                </label>
-                <label>
-                  Token 上限
-                  <input
+                  />)}</Field>
+                <Field label="Token 上限">{field => (<input {...field}
                     type="number"
                     min={1000}
                     value={maxTokens}
                     disabled={busy}
                     onChange={(e) => setMaxTokens(Number(e.target.value))}
-                  />
-                </label>
+                  />)}</Field>
                 {maxCost !== null && (
                   <label>
                     费用预算
@@ -682,7 +676,7 @@ export function RunModal({
             </button>
           )}
         </div>
-        <footer className="modal-footer">
+        <ActionBar className="modal-footer">
           <button type="button" className="secondary" disabled={busy || defaultsBusy} onClick={close}>
             返回
           </button>
@@ -711,7 +705,7 @@ export function RunModal({
                     : '开始执行'}
             <Icon name="arrow" size={15} />
           </button>
-        </footer>
+        </ActionBar>
       </form>
     </Modal>
   );
