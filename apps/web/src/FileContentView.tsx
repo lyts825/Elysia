@@ -3,6 +3,7 @@
  * 统一处理源码、编码、行定位和阅读区域展示，保留原始文本；分页请求和版本选择由调用方提供。
  * EN: Displays file content and encoding-related options. Shares source, encoding, line-location, and reading-region presentation while retaining original text; callers supply paginated content and revision selection.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MarkdownDocument } from './MarkdownDocument';
 import type { FilePreviewContent } from './useFilePage';
@@ -114,7 +115,7 @@ export function FileContentView({
         </summary>
         <dl
           className="file-content-info-reading"
-          tabIndex={0}
+          ref={observeReadingOverflow}
           role="region"
           aria-label="当前文件完整路径与读取信息"
         >

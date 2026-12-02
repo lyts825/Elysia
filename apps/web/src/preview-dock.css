@@ -75,6 +75,7 @@
   background: var(--border);
   transition: background var(--motion-fast);
 }
+.preview-divider:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .preview-divider:hover::after,
 .preview-divider:focus-visible::after,
 [data-preview-resizing] > .preview-divider::after {

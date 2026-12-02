@@ -3,6 +3,7 @@
  * 管理对话与预览分栏的尺寸、拖动、键盘调整及退出焦点，持久化比例；不负责读取具体预览文件。
  * EN: Provides the preview docking region. Manages conversation/preview split size, dragging, keyboard resizing, exit focus, and persisted ratio without reading preview files.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { Activity, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Artifact } from '../../../packages/contracts/src/index';
 import { ArtifactFilePreview, type TerminalLogContext } from './ArtifactFilePreview';
@@ -406,7 +407,7 @@ export function PreviewDock({
                       ))}
                     </select>
                   </div>
-                  <p className="preview-dock-selection-scope" role="status">
+                  <p className="preview-dock-selection-scope">
                     {artifactIndex >= 0
                       ? `当前列表第 ${artifactIndex + 1} / ${artifacts.length} 项`
                       : `当前任务的历史产物 · 不在当前 ${artifacts.length} 项列表中`}
@@ -417,7 +418,7 @@ export function PreviewDock({
                       className="preview-dock-identity-fields"
                       role="region"
                       aria-label="所选产物完整元数据"
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       <div>
                         <dt>名称</dt>
@@ -476,7 +477,7 @@ export function PreviewDock({
                       : '产物将在这里交付'}
                   </h3>
                   {wantedArtifactId && checkpointKey && (
-                    <p className="preview-dock-target" role="region" aria-label="所选产物标识" tabIndex={0}>
+                    <p className="preview-dock-target" role="region" aria-label="所选产物标识" ref={observeReadingOverflow}>
                       所选产物：{wantedArtifactId}
                     </p>
                   )}

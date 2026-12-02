@@ -3,6 +3,8 @@
  * 按服务端字节页信息展示前后页、跳转及重试控制，动作通过回调交回读取层；不自行拼接跨版本正文。
  * EN: Provides file pagination controls and byte-size formatting. Displays previous/next, jump, and retry controls from server byte-page metadata, delegating actions to readers without joining content across revisions.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { Pagination } from './Pagination';
 import { useEffect, useId, useState } from 'react';
 import type { TextFilePage } from '../../../packages/contracts/src/files';
 import { Icon } from './Icon';
@@ -61,15 +63,15 @@ export function FilePageControls({
       ? Math.max(0, page.totalBytes - Math.max(4, page.endOffset - page.offset))
       : Math.min(Math.max(0, page.totalBytes - 4), Math.floor((page.totalBytes * target) / 100));
   return (
-    <div className="file-page-controls" aria-label="文件分页">
-      <span
+    <div className="file-page-controls">
+      <Pagination label="文件分页" busy={loading} summary={<span
         className="file-page-range"
         title={`字节 ${page.offset.toLocaleString()}–${page.endOffset.toLocaleString()} / ${page.totalBytes.toLocaleString()}`}
       >
         <span className="file-page-range-label">当前片段</span>
         {formatFileBytes(page.offset)}–{formatFileBytes(page.endOffset)}
         <span> / {formatFileBytes(page.totalBytes)}</span>
-      </span>
+      </span>}>
       <div className="file-page-actions">
         {restart && page.offset > 0 && (
           <button type="button" disabled={loading} onClick={restart} title="回到文件开头">
@@ -119,6 +121,7 @@ export function FilePageControls({
           定位
         </button>
       </div>
+      </Pagination>
       <p className="file-page-position-help" id={positionHelpId} data-invalid={!valid}>
         {valid
           ? '按文件字节位置读取；100% 查看末尾一页。'
@@ -128,7 +131,7 @@ export function FilePageControls({
         <summary>精确字节与定位说明</summary>
         <div
           className="file-page-detail-reading"
-          tabIndex={0}
+          ref={observeReadingOverflow}
           role="region"
           aria-label="当前文件片段精确字节与定位说明"
         >

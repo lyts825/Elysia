@@ -3,6 +3,7 @@
  * 以运行、复核和交付指纹隔离差异分页，串联元数据、文件预览及修订入口；实际交付记录和读取权限由服务端提供。
  * EN: Displays changes to delivered artifacts and the related actions. Scopes difference pagination by run, review, and delivery fingerprint and connects metadata, file preview, and revision controls; the server supplies delivery records and read authority.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useRef, useState } from 'react';
 import type {
   DeliveryArtifactChangePage,
@@ -52,7 +53,7 @@ function Metadata({ label, value }: { label: string; value: DeliveryArtifactMeta
             className="workflow-prose artifact-change-reading"
             role="region"
             aria-label={`${label}产物完整名称`}
-            tabIndex={0}
+            ref={observeReadingOverflow}
           >
             {value.name}
           </p>
@@ -82,7 +83,7 @@ function Metadata({ label, value }: { label: string; value: DeliveryArtifactMeta
               className="artifact-change-reading artifact-identifiers"
               role="region"
               aria-label={`${label}完整产物标识`}
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               产物 {value.id}
               <br />
@@ -188,7 +189,7 @@ function ArtifactChangePages({ runId, reviewId, fingerprint, reload, reading = f
           {!fingerprint && (
             <p className="field-help">当前交付不可读，暂时无法列出产物变化。原复核内容仍保留。</p>
           )}
-          {reading && <p role="status">正在重新读取复核…</p>}
+          {reading && <p>正在重新读取复核…</p>}
           {loading && (
             <DeliveryReadProgress
               label="产物变化"
@@ -207,7 +208,7 @@ function ArtifactChangePages({ runId, reviewId, fingerprint, reload, reading = f
                 className="artifact-change-reading"
                 role="region"
                 aria-label="产物变化读取问题全文"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {error}
               </p>
@@ -225,7 +226,7 @@ function ArtifactChangePages({ runId, reviewId, fingerprint, reload, reading = f
           {value && !value.page && <DeliveryChanges value={value.changeSummary} />}
           {value?.page && (
             <>
-              <p role="status">
+              <p>
                 {conflict ? '先前已读' : '已读取'} {value.items.length ? value.page.offset + 1 : 0}–
                 {value.items.length ? value.page.offset + value.items.length : 0} / 共 {value.page.total}{' '}
                 项产物变化
@@ -238,7 +239,7 @@ function ArtifactChangePages({ runId, reviewId, fingerprint, reload, reading = f
                     className="artifact-change-reading artifact-change-name"
                     role="region"
                     aria-label="变化产物完整名称"
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     {item.after?.name ?? item.before?.name ?? item.artifactId}
                   </p>

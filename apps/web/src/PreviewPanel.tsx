@@ -3,6 +3,10 @@
  * 按任务目录和文件版本组织HTML、Markdown、源码与差异视图，支持分页定位、检查点和有界自动重试；正文仅在完整读取身份匹配时显示。
  * EN: Displays workspace files and related previews. Organizes HTML, Markdown, source, and diff views by task directory/file revision with paged location, checkpoints, and bounded automatic retry; content displays only for a matching complete read identity.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { SegmentedTabs } from './SegmentedTabs';
+import { Notice } from './Notice';
+import { ReadingRegion } from './ReadingRegion';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from './api';
 import { useSurfaceClient, useSurfaceRoot } from './SurfaceClientContext';
@@ -17,7 +21,7 @@ import { Icon } from './Icon';
 import { textFileEncodings, type TextFileEncoding } from '../../../packages/contracts/src/files';
 import { MarkdownDocument } from './MarkdownDocument';
 import { FilePageControls, formatFileBytes } from './FilePageControls';
-import { MotionContent, MotionTabs, usePresenceMotion } from './Motion';
+import { MotionContent, usePresenceMotion } from './Motion';
 import './preview.css';
 import { SourceText } from './FileContentView';
 import {
@@ -857,32 +861,16 @@ export function PreviewPanel({
           </div>
         </dl>
       </details>
-      <MotionTabs className="preview-tabs" label="预览视图" value={view}>
-        {[
-          ['page', '文档'],
-          ['source', '源码'],
-          ['diff', '变更'],
-          ['activity', '动态'],
-        ].map(([key, label]) => (
-          <button
-            key={key}
-            onClick={() => {
-              cancelLocation();
-              if (key === 'diff' && position.offset > 0) moveTo(0, []);
-              setView(key);
-            }}
-            aria-pressed={view === key}
-            className={view === key ? 'active' : ''}
-          >
-            <Icon
-              name={{ page: 'panel', diff: 'code', source: 'file', activity: 'tree' }[key] || 'file'}
-              size={14}
-            />
-            {label}
-            {key === 'diff' && <small>{current?.files.filter((f) => f.change).length || 0}</small>}
-          </button>
-        ))}
-      </MotionTabs>
+      <SegmentedTabs className="preview-tabs" label="预览视图" value={view}
+        items={([['page','文档'], ['source','源码'], ['diff','变更'], ['activity','动态']] as const).map(([id,label]) => ({
+          id, label: <><Icon name={{page:'panel',source:'file',diff:'code',activity:'tree'}[id]} size={14} />{label}
+            {id === 'diff' && <small>{current ? current.files.filter(f => f.change).length : '未知'}</small>}</>
+        }))}
+        onChange={key => {
+          cancelLocation();
+          if (key === 'diff' && position.offset > 0) moveTo(0, []);
+          setView(key);
+        }} />
       <div className="preview-tools">
         <label>
           <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
@@ -897,7 +885,7 @@ export function PreviewPanel({
       </div>
       {snapshotError && (
         <div role="alert" className="preview-error">
-          <span role="region" aria-label="工作区同步失败详情" tabIndex={0}>
+          <span role="region" aria-label="工作区同步失败详情" ref={observeReadingOverflow}>
             工作区同步失败：{snapshotError}
           </span>
           <button className="quiet-button" onClick={refreshPreview}>
@@ -907,7 +895,7 @@ export function PreviewPanel({
       )}
       {fileError && (
         <div role="alert" className="preview-error">
-          <span role="region" aria-label="预览文件读取失败详情" tabIndex={0}>
+          <span role="region" aria-label="预览文件读取失败详情" ref={observeReadingOverflow}>
             文件读取失败：{fileError}
             <small>
               {fileRetryPending && auto
@@ -925,7 +913,7 @@ export function PreviewPanel({
         </div>
       )}
       {locating && (
-        <p className="preview-format-note" role="status">
+        <p className="preview-format-note">
           正在定位链接…
         </p>
       )}
@@ -946,9 +934,10 @@ export function PreviewPanel({
         </p>
       )}
       {view === 'page' && selectedFile?.kind === 'html' && resourceIssueCount > 0 && (
-        <div role="status" className="preview-error preview-resource-warning">
-          <span role="region" aria-label="页面资源加载问题详情" tabIndex={0}>
-            页面资源加载不完整，部分内容可能无法显示或交互。
+        <Notice tone="warning" collapsible title="页面资源加载不完整，部分内容可能无法显示或交互。" actions={<button className="quiet-button" disabled={loading} onClick={refreshPreview}>
+            刷新页面
+          </button>}>
+          <ReadingRegion label="页面资源加载问题详情">
             {resourceIssues.map((issue, index) => (
               <small key={issue.path || index}>
                 {issue.path || '受限资源路径'}：{resourceReasons[issue.reason]}
@@ -958,11 +947,8 @@ export function PreviewPanel({
               <small>另有 {resourceIssueCount - resourceIssues.length} 项资源未加载。</small>
             )}
             <small>修复本地文件后可刷新页面；开启自动更新时会检查文件变化。</small>
-          </span>
-          <button className="quiet-button" disabled={loading} onClick={refreshPreview}>
-            刷新页面
-          </button>
-        </div>
+          </ReadingRegion>
+        </Notice>
       )}
       {view === 'activity' ? (
         <MotionContent className="preview-activity" motionKey={`${taskId}:activity:${wide}`}>
@@ -1080,7 +1066,7 @@ export function PreviewPanel({
             </div>
           </div>
           {filter.trim() && !visible.length && (
-            <div className="preview-filter-empty" role="status">
+            <div className="preview-filter-empty">
               <span>没有匹配的文件。{selected ? '当前文件预览仍保留。' : ''}</span>
               <button
                 className="text-button"
@@ -1183,12 +1169,12 @@ export function PreviewPanel({
               currentUnlistedEntry?.error ? (
                 <PreviewEmpty title="无法读取所选文件" text={currentUnlistedEntry.error} />
               ) : (
-                <div className="preview-loading" role="status">
+                <div className="preview-loading">
                   正在核对文件…
                 </div>
               )
             ) : loading && !selectedFile ? (
-              <div className="preview-loading" role="status">
+              <div className="preview-loading">
                 正在读取文件…
               </div>
             ) : selectedFile ? (

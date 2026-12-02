@@ -3,6 +3,7 @@
  * 把冻结产物或终端日志来源交给统一文件阅读视图，管理读取与定位；不从文件名推断其他版本正文。
  * EN: Previews artifact file content and optionally exposes terminal log context. Routes frozen artifacts or terminal-log sources through the shared file reader with loading and location state; it does not infer another revision from a filename.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import { FilePageControls, formatFileBytes } from './FilePageControls';
 import { FileContentView, fileEncodingOptions } from './FileContentView';
@@ -219,7 +220,7 @@ export function ArtifactFilePreview({
         <div className="artifact-preview-issue" role="alert">
           <p
             className="artifact-preview-reading"
-            tabIndex={0}
+            ref={observeReadingOverflow}
             role="region"
             aria-label="日志检索能力读取问题全文"
           >
@@ -270,7 +271,7 @@ export function ArtifactFilePreview({
             <p
               className="artifact-preview-issue artifact-preview-reading"
               role="alert"
-              tabIndex={0}
+              ref={observeReadingOverflow}
               aria-label="日志搜索失败全文"
             >
               {searchError}
@@ -283,7 +284,7 @@ export function ArtifactFilePreview({
                 <p
                   id={`${searchIdentity}-read-query`}
                   className="artifact-preview-reading"
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                   role="region"
                   aria-label="已读日志搜索完整关键词"
                 >
@@ -303,7 +304,7 @@ export function ArtifactFilePreview({
                   : `已扫描至 ${formatFileBytes(searchPage.scannedUntil)}（${searchPage.scannedUntil.toLocaleString()} 字节）`}
               </p>
               {!!searchPage.matches.length && (
-                <ol aria-label="日志搜索结果" tabIndex={0}>
+                <ol aria-label="日志搜索结果" ref={observeReadingOverflow}>
                   {searchPage.matches.map((match, index) => (
                     <li key={match.offset}>
                       <div className="artifact-preview-match-heading">
@@ -333,7 +334,7 @@ export function ArtifactFilePreview({
                       <p
                         className="artifact-preview-reading"
                         id={`${searchIdentity}-match-${index}`}
-                        tabIndex={0}
+                        ref={observeReadingOverflow}
                         role="region"
                         aria-label={`第 ${index + 1} 处日志匹配全文`}
                       >
@@ -374,7 +375,7 @@ export function ArtifactFilePreview({
         </p>
       )}
       {loading && (
-        <p className="file-loading" role="status">
+        <p className="file-loading">
           正在核对并读取产物…
         </p>
       )}
@@ -383,7 +384,7 @@ export function ArtifactFilePreview({
         <div className="artifact-preview-issue" role="alert">
           <p
             className="artifact-preview-reading"
-            tabIndex={0}
+            ref={observeReadingOverflow}
             role="region"
             aria-label="产物文件读取失败全文"
           >
