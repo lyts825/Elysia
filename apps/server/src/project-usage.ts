@@ -15,6 +15,7 @@ import type {
 import { hash, id, type Store } from '../../../packages/storage/src/index.js';
 import { projectionReads } from '../../../packages/storage/src/projection-reads.js';
 import { ProjectUsageCache, usageSnapshotPage, type UsageSnapshot } from './project-usage-cache.js';
+import { runProjectId, runProjectKnown } from './project-ownership.js';
 
 type Ledger = {
   id: string;
@@ -49,20 +50,12 @@ const ledgerSchema = z.object({
  * 生成兼容新旧投影的项目归属 SQL，损坏 JSON 返回 NULL；别名由内部查询固定提供。
  * EN: Builds project-ownership SQL across new/legacy projections with NULL for invalid JSON; aliases are internal only.
  */
-const scope = (alias = 'r') =>
-  `CASE WHEN json_valid(${alias}.data) THEN COALESCE(json_extract(${alias}.data,'$.readModel.projectId'),json_extract(${alias}.data,'$.projectId')) END`;
+const scope = (alias = 'r') => runProjectId(alias + '.data');
 /**
  * 生成归属可证明性的 SQL，区分明确无项目与损坏/缺失 UUID，防止 unknown 被排除为无关记录。
  * EN: Builds SQL distinguishing explicit no-project from damaged/missing UUID ownership so unknown rows are not excluded as unrelated.
  */
-const scopeKnown = (alias = 'r') => `CASE WHEN json_valid(${alias}.data) THEN
-  CASE WHEN ${scope(alias)} IS NULL THEN
-    json_type(${alias}.data,'$.readModel.projectId') IS 'null' OR json_type(${alias}.data,'$.projectId') IS 'null'
-  ELSE typeof(${scope(alias)})='text' AND length(${scope(alias)})=36
-    AND substr(${scope(alias)},9,1)='-' AND substr(${scope(alias)},14,1)='-'
-    AND substr(${scope(alias)},19,1)='-' AND substr(${scope(alias)},24,1)='-'
-    AND length(replace(${scope(alias)},'-',''))=32
-    AND lower(replace(${scope(alias)},'-','')) NOT GLOB '*[^0-9a-f]*' END ELSE 0 END`;
+const scopeKnown = (alias = 'r') => runProjectKnown(alias + '.data');
 /**
  * 将后续批次让到事件循环下一轮，使统计期间取消和其他请求有机会运行。
  * EN: Yields subsequent batches to the next event-loop turn for cancellation and other requests.

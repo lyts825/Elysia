@@ -17,9 +17,12 @@ import type {
   DeliveryReviewSummary,
 } from '../../../packages/contracts/src/workflow.js';
 import { deliveryReviewReads, type DeliveryReviewReads } from './delivery-summary.js';
+import { runProjectId, runProjectKnown } from './project-ownership.js';
 import {
   projectionIssue,
   projectionReads,
+  projectionTables,
+  type ProjectionTable,
   type ProjectionReads,
 } from '../../../packages/storage/src/projection-reads.js';
 
@@ -54,12 +57,22 @@ const categories = [
 ] as const;
 const reviewStatuses = ['unreviewed', 'accepted', 'changes_requested', 'stale'] as const;
 const stamp = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+// 显式无项目保留 NULL，归属未知使用空键，使二者可以分别按索引读取。
+// EN: Keep unassigned runs under NULL and unknown membership under an independently searchable empty key.
+const projectKey = `CASE WHEN ${runProjectKnown('data')} THEN ${runProjectId('data')} ELSE '' END`;
+const projectRuns = `(SELECT id,${projectKey} ownership FROM runs WHERE ${projectKey} IN (?,'')) scoped`;
 /**
  * 生成兼容新旧投影的状态 SQL，别名来自内部固定表引用。
  * EN: Builds status SQL supporting current/legacy projections using internal fixed aliases.
  */
 const state = (alias: string) =>
   `COALESCE(json_extract(${alias ? alias + '.' : ''}data,'$.readModel.status'),json_extract(${alias ? alias + '.' : ''}data,'$.status'))`;
+function missingTaskCenterProjection(table: ProjectionTable, alias: string) {
+  const data = alias ? alias + '.data' : 'data';
+  return table === 'runs' || table === 'tasks'
+    ? `json_type(${data},'$.readModel') IS NOT 'object' OR json_extract(${data},'$.readModelVersion') IS NOT 1`
+    : `${state(alias)} IS NULL`;
+}
 /**
  * 生成任务等待原因 SQL，优先读取小投影并兼容旧字段。
  * EN: Builds wait-reason SQL preferring compact projections with legacy fallback.
@@ -81,12 +94,16 @@ const attentionWaitReason = `(SELECT COALESCE(${waitReason('t')},'') FROM tasks 
  * EN: Counts and pages share current categories, recovery faults and current delivery summaries.
  * Voluntary holds and automatic waits alone are excluded; read faults remain and delivery.read refreshes summaries first.
  */
-const attention = `(category IN ('verification','failed','unavailable')
+const reviewMatch = (predicate: string, projectScoped: boolean) =>
+  projectScoped
+    ? `EXISTS(SELECT 1 FROM delivery_review_summary_v1 d WHERE d.run_id=task_center_changes_v1.run_id AND ${predicate})`
+    : `run_id IN (SELECT run_id FROM delivery_review_summary_v1 WHERE ${predicate})`;
+const attention = (projectScoped: boolean) => `(category IN ('verification','failed','unavailable')
   OR (category='waiting' AND (COALESCE(reason,'') NOT IN ('children','rate_limit','background_job') OR ${attentionWaitReason} IS NOT NULL))
   OR EXISTS(SELECT 1 FROM execution_holds_v1 h WHERE h.run_id=task_center_changes_v1.run_id AND h.reason='recovery_unreadable')
-  OR run_id IN (SELECT run_id FROM delivery_review_summary_v1 WHERE issue_code IS NOT NULL)
+  OR ${reviewMatch('issue_code IS NOT NULL', projectScoped)}
   OR (kind='task' AND status='DONE' AND category='done'
-    AND run_id IN (SELECT run_id FROM delivery_review_summary_v1 WHERE review_status IN ('unreviewed','changes_requested','stale'))))`;
+    AND ${reviewMatch("review_status IN ('unreviewed','changes_requested','stale')", projectScoped)}))`;
 
 /**
  * 采用小型持久当前状态投影；仅在显式访问时预热历史正文。 读取任务中心投影和交付复核摘要，支持筛选、分页及增量查询。
@@ -135,6 +152,8 @@ export class TaskCenterReads {
         notification_status TEXT,notification_revision INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS task_center_current ON task_center_changes_v1(deleted,archived,category,position);
+      CREATE INDEX IF NOT EXISTS task_center_project_current ON task_center_changes_v1(project_id,deleted,archived,position);
+      CREATE INDEX IF NOT EXISTS task_center_project_runs ON runs(${projectKey},id);
       CREATE INDEX IF NOT EXISTS task_center_tombstones ON task_center_changes_v1(deleted,seq);
       INSERT OR IGNORE INTO storage_meta(key,value) VALUES('task-center-floor:v1','0');
       INSERT OR IGNORE INTO storage_meta(key,value) VALUES('task-center-warm:v1','1');
@@ -164,18 +183,17 @@ export class TaskCenterReads {
       this.store.db.exec(
         `CREATE INDEX IF NOT EXISTS task_center_${table}_state ON ${table}(run_id,${state('')});`,
       );
-    for (const table of ['runs', 'tasks', 'requests', 'tool_operations'] as const) {
+    for (const table of projectionTables) {
       const key = table === 'runs' ? 'NEW.id' : 'NEW.run_id';
       const oldKey = table === 'runs' ? 'OLD.id' : 'OLD.run_id';
       const changed =
         table === 'runs'
           ? 'NEW.revision IS NOT OLD.revision OR NEW.data IS NOT OLD.data'
           : `${state('NEW')} IS NOT ${state('OLD')}${table === 'tasks' ? ` OR ${waitReason('NEW')} IS NOT ${waitReason('OLD')}` : ''}`;
-      const oldProjection =
-        table === 'runs' || table === 'tasks'
-          ? "json_type(NEW.data,'$.readModel') IS NOT 'object' OR json_extract(NEW.data,'$.readModelVersion') IS NOT 1"
-          : `${state('NEW')} IS NULL`;
+      const oldProjection = missingTaskCenterProjection(table, 'NEW');
       this.store.db.exec(`
+        CREATE INDEX IF NOT EXISTS task_center_${table}_legacy_scope ON ${table}(${table === 'runs' ? 'id' : 'run_id'})
+          WHERE content IS NOT NULL AND (${missingTaskCenterProjection(table, '')});
         CREATE TRIGGER IF NOT EXISTS task_center_${table}_insert AFTER INSERT ON ${table}
         BEGIN ${this.refreshSql(key)} END;
         CREATE TRIGGER IF NOT EXISTS task_center_${table}_update AFTER UPDATE ON ${table} WHEN ${changed}
@@ -325,11 +343,8 @@ export class TaskCenterReads {
      */
     this.store.db.prepare("UPDATE storage_meta SET value='1' WHERE key='task-center-warm:v1'").run();
     for (;;) {
-      for (const table of ['runs', 'tasks', 'requests', 'tool_operations'] as const) {
-        const where =
-          table === 'runs' || table === 'tasks'
-            ? "json_type(data,'$.readModel') IS NOT 'object' OR json_extract(data,'$.readModelVersion') IS NOT 1"
-            : `${state(table)} IS NULL`;
+      for (const table of projectionTables) {
+        const where = missingTaskCenterProjection(table, table);
         for (;;) {
           const rows = this.store.db
             .prepare(
@@ -361,11 +376,8 @@ export class TaskCenterReads {
        * 旧版写入者可能在后续批次让出执行权时修改前面的表。 原子标记构建完成之前，必须再检查所有投影。
        * EN: A legacy writer can change an earlier table while a later batch yields. Check all projections once more before atomically marking this build complete.
        */
-      const pending = (['runs', 'tasks', 'requests', 'tool_operations'] as const).some((table) => {
-        const where =
-          table === 'runs' || table === 'tasks'
-            ? "json_type(data,'$.readModel') IS NOT 'object' OR json_extract(data,'$.readModelVersion') IS NOT 1"
-            : `${state(table)} IS NULL`;
+      const pending = projectionTables.some((table) => {
+        const where = missingTaskCenterProjection(table, table);
         return this.store.db
           .prepare(
             `SELECT 1 FROM ${table} WHERE content IS NOT NULL AND (${where}) AND ${this.projections.available(table)} LIMIT 1`,
@@ -457,6 +469,91 @@ export class TaskCenterReads {
     );
   }
   /**
+   * 从项目归属索引逐批修复候选；最后一次检查与返回页面共用事务，涵盖批次间的项目变更。
+   * EN: Repair candidates from the project membership index. The final check and page share a transaction.
+   */
+  private async readProject<T>(
+    projectId: string,
+    retryProjections: boolean,
+    retryReviews: boolean,
+    read: () => T,
+  ) {
+    if (retryProjections || retryReviews) {
+      this.store.tx(() => {
+        if (retryProjections)
+          this.store.db
+            .prepare(
+              `UPDATE projection_read_issues_v1 SET retry_requested=1
+            WHERE (table_name,record_id) IN (SELECT p.table_name,p.record_id FROM ${projectRuns}
+              CROSS JOIN projection_read_issues_v1 p ON p.run_id=scoped.id)`,
+            )
+            .run(projectId);
+        if (retryReviews)
+          this.store.db
+            .prepare(
+              `UPDATE delivery_review_summary_v1 SET dirty=1 WHERE run_id IN
+            (SELECT d.run_id FROM ${projectRuns} CROSS JOIN delivery_review_summary_v1 d
+              ON d.run_id=scoped.id WHERE d.issue_code IS NOT NULL)`,
+            )
+            .run(projectId);
+      });
+    }
+    for (;;) {
+      const result = this.store.tx(() => {
+        const issues = this.store.db
+          .prepare(
+            `SELECT p.table_name,p.record_id FROM ${projectRuns}
+          CROSS JOIN projection_read_issues_v1 p ON p.run_id=scoped.id WHERE retry_requested=1 LIMIT 32`,
+          )
+          .all(projectId) as { table_name: ProjectionTable; record_id: string }[];
+        if (issues.length) {
+          for (const issue of issues) this.projections.read(issue.table_name, issue.record_id, true, true);
+          return { ready: false as const };
+        }
+        for (const table of projectionTables) {
+          const missing = missingTaskCenterProjection(table, table);
+          const rows = this.store.db
+            .prepare(
+              `SELECT ${table}.id FROM ${projectRuns} CROSS JOIN ${table}
+            ON ${table}.${table === 'runs' ? 'id' : 'run_id'}=scoped.id
+            WHERE content IS NOT NULL AND (${missing}) AND ${this.projections.available(table)} LIMIT 32`,
+            )
+            .all(projectId) as { id: string }[];
+          if (rows.length) {
+            for (const row of rows) this.projections.read(table, row.id, true);
+            return { ready: false as const };
+          }
+        }
+        const missing = this.store.db
+          .prepare(
+            `SELECT scoped.id FROM ${projectRuns}
+          LEFT JOIN task_center_changes_v1 c ON c.run_id=scoped.id AND c.deleted=0
+          WHERE c.run_id IS NULL OR (
+            COALESCE((SELECT value FROM storage_meta WHERE key='task-center-holds:v1'),'')<>'complete'
+            AND EXISTS(SELECT 1 FROM execution_holds_v1 h WHERE h.run_id=scoped.id)
+            AND c.category IS NOT (SELECT category FROM task_center_source_v1 WHERE run_id=scoped.id)
+          ) LIMIT 32`,
+          )
+          .all(projectId) as { id: string }[];
+        if (missing.length) {
+          for (const row of missing) this.store.db.prepare(this.refreshSql('?')).run(row.id);
+          return { ready: false as const };
+        }
+        const dirty = this.store.db
+          .prepare(
+            `SELECT d.run_id FROM ${projectRuns}
+          CROSS JOIN delivery_review_summary_v1 d ON d.run_id=scoped.id WHERE d.dirty=1 LIMIT 32`,
+          )
+          .all(projectId) as { run_id: string }[];
+        if (!dirty.length) return { ready: true as const, value: read() };
+        for (const row of dirty) this.delivery.refreshSafely(row.run_id);
+        return { ready: false as const };
+      });
+      if (result.ready) return result.value;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  }
+  /**
    * 在预热/可选重试后按过滤条件分页，复核读取与列表组装共享一致性边界。 coverage 单独计入归属不明的损坏记录，不因它们无法匹配标题/项目就把结果声称完整。
    * EN: Pages after warm/optional retry with review reads and assembly sharing a consistency boundary. Coverage includes damaged records with unknown ownership instead of claiming completeness when title/project matching is impossible.
    */
@@ -471,10 +568,7 @@ export class TaskCenterReads {
     retryReviews?: 'true' | 'false';
     retryProjections?: 'true' | 'false';
   }): Promise<TaskCenterPage> {
-    if (query.retryProjections === 'true') await this.projections.retry();
-    await this.warm();
-    if (query.retryReviews === 'true') this.delivery.retryFailures();
-    return this.delivery.read(() => {
+    const readPage = () => {
       let position: number | undefined;
       if (query.before) {
         const row = this.store.db.prepare('SELECT rowid position FROM runs WHERE id=?').get(query.before) as
@@ -505,19 +599,17 @@ export class TaskCenterReads {
       const unknownRun =
         "EXISTS(SELECT 1 FROM projection_read_issues_v1 p WHERE p.table_name='runs' AND p.record_id=task_center_changes_v1.run_id)";
       const unknownKind = "kind IS NULL OR kind NOT IN ('task','chat')";
-      const unknownProject =
-        "project_id IS NOT NULL AND NOT (typeof(project_id)='text' AND length(project_id)=36 AND substr(project_id,9,1)='-' AND substr(project_id,14,1)='-' AND substr(project_id,19,1)='-' AND substr(project_id,24,1)='-' AND length(replace(project_id,'-',''))=32 AND lower(replace(project_id,'-','')) NOT GLOB '*[^0-9a-f]*')";
-      const uncertainProject = query.kind && query.projectId ? ` OR (${unknownProject})` : '';
+      const uncertainProject = query.projectId ? " OR scoped.ownership=''" : '';
       const projectionUnavailable = Number(
         (
           this.store.db
             .prepare(
-              `SELECT COUNT(*) n FROM task_center_changes_v1 WHERE deleted=0 AND archived=0 AND ${
-                query.kind
-                  ? `(category='unavailable' OR (${unknownKind})${uncertainProject})`
-                  : "category='unavailable'"
-              }
-          ${query.projectId ? ` AND (project_id=? OR (project_id IS NULL AND ${unknownRun})${uncertainProject})` : ''}
+              `SELECT COUNT(*) n FROM ${query.projectId ? `${projectRuns} CROSS JOIN task_center_changes_v1 ON run_id=scoped.id` : 'task_center_changes_v1'}
+               WHERE deleted=0 AND archived=0 AND ${
+                 query.kind
+                   ? `(category='unavailable' OR (${unknownKind})${uncertainProject})`
+                   : `(category='unavailable'${uncertainProject})`
+               }
           ${query.query?.trim() ? ` AND (instr(lower(COALESCE(title,'')),?)>0 OR ${unknownRun})` : ''}
           ${query.kind ? ` AND (kind=? OR ${unknownRun} OR (${unknownKind}))` : ''}`,
             )
@@ -533,15 +625,15 @@ export class TaskCenterReads {
           this.store.db
             .prepare(
               `SELECT COUNT(*) n FROM task_center_changes_v1 WHERE ${clauses.join(' AND ')}
-        AND run_id IN (SELECT run_id FROM delivery_review_summary_v1 WHERE issue_code IS NOT NULL)`,
+        AND ${reviewMatch('issue_code IS NOT NULL', !!query.projectId)}`,
             )
             .get(...params) as { n: number }
         ).n,
       );
-      if (query.filter === 'attention') clauses.push(attention);
+      if (query.filter === 'attention') clauses.push(attention(!!query.projectId));
       if (query.reviewFilter) {
         clauses.push("category<>'unavailable'");
-        clauses.push('run_id IN (SELECT run_id FROM delivery_review_summary_v1 WHERE review_status=?)');
+        clauses.push(reviewMatch('review_status=?', !!query.projectId));
         params.push(query.reviewFilter);
       }
       /**
@@ -593,7 +685,18 @@ export class TaskCenterReads {
           nextBefore: hasMore ? selected.at(-1)!.run_id : null,
         },
       };
-    });
+    };
+    if (query.projectId)
+      return this.readProject(
+        query.projectId,
+        query.retryProjections === 'true',
+        query.retryReviews === 'true',
+        readPage,
+      );
+    if (query.retryProjections === 'true') await this.projections.retry();
+    await this.warm();
+    if (query.retryReviews === 'true') this.delivery.retryFailures();
+    return this.delivery.read(readPage);
   }
   /**
    * 仅依据当前状态核验一项排队通知，不展开其运行正文。

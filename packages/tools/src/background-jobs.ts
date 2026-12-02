@@ -14,7 +14,6 @@ import {
   BackgroundCommand,
   BackgroundResult,
   type BackgroundJob,
-  unsettledBackgroundJob,
 } from '../../contracts/src/background-jobs.js';
 import { BackgroundJobsStore } from '../../storage/src/background-jobs.js';
 import { id, now, stable, type Store } from '../../storage/src/index.js';
@@ -23,6 +22,7 @@ import type { Kernel } from '../../kernel/src/index.js';
 type ActiveJob = {
   taskId: string;
   runId: string;
+  executionOperationId: string;
   account: string;
   controller: AbortController;
   done: Promise<void>;
@@ -72,31 +72,31 @@ export class BackgroundJobs {
     return job;
   }
   hasUnsettled(runId: string, taskId?: string) {
-    return this.records.find({ runId, taskId, unsettled: true }).length > 0;
+    return !this.records.scan({ runId, taskId, unsettled: true }).next().done;
   }
   /** 只检查尚未收束的作业；管理操作不必解压全部历史命令输出。 */
   hasUnconfirmedProcess(runId: string) {
-    return this.records
-      .find({ runId, unsettled: true })
-      .some((job) => !job.stopConfirmed && !this.active.has(job.id));
+    for (const { id, job } of this.records.scan({ runId, unsettled: true })) {
+      if (!job || (!job.stopConfirmed && !this.active.has(id))) return true;
+    }
+    return false;
   }
   isActiveOperation(operation: Operation) {
     return (
       operation.name === 'job_execution' &&
       operation.status === 'INTENT' &&
-      [...this.active.keys()].some((key) => this.records.get(key)?.executionOperationId === operation.id)
+      [...this.active.values()].some((entry) => entry.executionOperationId === operation.id)
     );
   }
   /** 活动进程继续占用代理名额；未确认停止的恢复作业也不能释放名额。 */
   occupancy() {
-    return this.records
-      .find({ unsettled: true })
-      .filter((job) => this.active.has(job.id) || !job.stopConfirmed)
-      .map((job) => ({
-        taskId: job.taskId,
-        runId: job.runId,
-        account: job.account,
-      }));
+    const occupied: { taskId: string; runId: string; account: string | null }[] = [];
+    for (const { id, taskId, runId, job } of this.records.scan({ unsettled: true })) {
+      const active = this.active.get(id);
+      if (!job?.stopConfirmed || active)
+        occupied.push({ taskId, runId, account: active?.account ?? job?.account ?? null });
+    }
+    return occupied;
   }
   private assertStart(task: Task) {
     const store = this.kernel.store,
@@ -120,8 +120,9 @@ export class BackgroundJobs {
       '后台命令需要当前原生任务执行阶段的命令授权',
     );
     invariant(!this.hasUnsettled(run.id), 'BACKGROUND_JOB_ACTIVE', '同一运行已有活动或待核验后台作业');
+    const jobs = this.occupancy();
     const occupied = [
-      ...new Map([...this.occupancy(), ...this.modelWork()].map((entry) => [entry.taskId, entry])).values(),
+      ...new Map([...jobs, ...this.modelWork()].map((entry) => [entry.taskId, entry])).values(),
     ].filter((entry) => entry.taskId !== task.id);
     const agent = store.require<Agent>('agents', task.agentId);
     invariant(
@@ -129,12 +130,13 @@ export class BackgroundJobs {
         (run.limits.scheduling === 'async' ||
           occupied.filter((entry) => entry.runId === run.id).length < run.limits.concurrency) &&
         (run.limits.scheduling === 'async' ||
-          occupied.filter((entry) => entry.account === agent.providerBinding.account).length <
-            agent.providerBinding.concurrency) &&
+          occupied.filter(
+            (entry) => entry.account === null || entry.account === agent.providerBinding.account,
+          ).length < agent.providerBinding.concurrency) &&
         (run.limits.scheduling === 'async'
-          ? this.occupancy().length < 4 &&
-            this.occupancy().filter((entry) => entry.runId === run.id).length < run.limits.toolConcurrency
-          : this.occupancy().length < run.limits.toolConcurrency),
+          ? jobs.length < 4 &&
+            jobs.filter((entry) => entry.runId === run.id).length < run.limits.toolConcurrency
+          : jobs.length < run.limits.toolConcurrency),
       'JOB_CAPACITY',
       '后台命令达到全局、运行、账号或工具并发上限',
     );
@@ -196,6 +198,7 @@ export class BackgroundJobs {
     const entry: ActiveJob = {
       taskId: task.id,
       runId: task.runId,
+      executionOperationId: operation.id,
       account: job.account,
       controller,
       done: Promise.resolve(),
@@ -295,10 +298,21 @@ export class BackgroundJobs {
   }
   /** 单作业取消只中止自己的信号，等待后端 close/cleanup；失败不假定停止。 */
   async cancel(runId: string, jobId: string) {
-    const job = this.read(runId, jobId),
-      entry = this.active.get(jobId);
+    const entry = this.active.get(jobId);
+    let job: BackgroundJob;
+    try {
+      job = this.read(runId, jobId);
+    } catch (error) {
+      if (entry?.runId === runId && error instanceof AppError && error.code === 'JOB_CORRUPT')
+        await this.stopOwned(entry);
+      throw error;
+    }
     if (!entry) return job;
     this.records.put({ ...job, cancelRequestedAt: job.cancelRequestedAt ?? now() });
+    await this.stopOwned(entry);
+    return this.read(runId, jobId);
+  }
+  private async stopOwned(entry: ActiveJob) {
     entry.controller.abort();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -314,7 +328,6 @@ export class BackgroundJobs {
     } finally {
       clearTimeout(timer);
     }
-    return this.read(runId, jobId);
   }
   async cancelForTasks(taskIds?: Set<string>) {
     const results = await Promise.allSettled(
@@ -360,8 +373,13 @@ export class BackgroundJobs {
   }
   recover() {
     const store = this.kernel.store;
-    for (const job of this.records.find({ unsettled: true })) {
-      if (this.active.has(job.id)) continue;
+    for (const { job } of this.records.scan({ unsettled: true })) {
+      if (
+        !job ||
+        this.active.has(job.id) ||
+        store.getExecutionHold(job.runId)?.reason === 'recovery_unreadable'
+      )
+        continue;
       store.tx(() => {
         const operation = store.require<Operation>('tool_operations', job.executionOperationId);
         if (operation.status === 'INTENT')
@@ -383,11 +401,17 @@ export class BackgroundJobs {
   async pump() {
     const store = this.kernel.store;
     for (const [key, entry] of [...this.active]) {
+      const hold = store.getExecutionHold(entry.runId);
+      if (hold?.reason === 'recovery_unreadable') {
+        // 只依赖内存所有权中止，运行和任务正文也可能已经不可读。
+        entry.controller.abort();
+        continue;
+      }
       const run = store.require<Run>('runs', entry.runId),
         task = store.require<Task>('tasks', entry.taskId);
       const exhausted = !!run.startedAt && Date.now() - run.startedAt >= run.limits.maxMinutes * 60000;
       if (
-        store.getExecutionHold(run.id) ||
+        hold ||
         run.archived ||
         ['DONE', 'CANCELLED', 'FAILED'].includes(run.status) ||
         ['DONE', 'CANCELLED', 'FAILED'].includes(task.status) ||
@@ -395,11 +419,21 @@ export class BackgroundJobs {
         (run.projectId && store.require<Project>('projects', run.projectId).archived) ||
         (task.status === 'WAITING' && !['background_job', 'user', 'children'].includes(task.waitReason ?? ''))
       ) {
-        await this.cancel(entry.runId, key);
+        try {
+          await this.cancel(entry.runId, key);
+        } catch (error) {
+          if (!(error instanceof AppError && error.code === 'JOB_CORRUPT')) throw error;
+        }
       }
     }
-    for (const job of this.records.find({ unsettled: true })) {
-      if (job.status !== 'UNCERTAIN' || this.active.has(job.id)) continue;
+    for (const { job } of this.records.scan({ unsettled: true })) {
+      if (
+        !job ||
+        job.status !== 'UNCERTAIN' ||
+        this.active.has(job.id) ||
+        store.getExecutionHold(job.runId)?.reason === 'recovery_unreadable'
+      )
+        continue;
       const operation = store.require<Operation>('tool_operations', job.executionOperationId);
       const stopped =
         job.stopConfirmed ||
@@ -415,8 +449,13 @@ export class BackgroundJobs {
         });
       } else if (stopped && !job.stopConfirmed) this.records.put({ ...job, stopConfirmed: true });
     }
-    for (const job of this.records.find({ pendingDelivery: true })) {
-      if (this.isTaskActive(job.taskId)) continue;
+    for (const { job } of this.records.scan({ pendingDelivery: true })) {
+      if (
+        !job ||
+        this.isTaskActive(job.taskId) ||
+        store.getExecutionHold(job.runId)?.reason === 'recovery_unreadable'
+      )
+        continue;
       store.tx(() => {
         const current = this.read(job.runId, job.id);
         if (current.deliveredAt) return;

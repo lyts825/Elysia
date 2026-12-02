@@ -944,30 +944,13 @@ export class ToolGateway {
         );
         return finish(result);
       });
-    this.store.tx(begin);
-    try {
-      // 文件、网络和进程动作在事务外运行，避免等待 I/O 时占住 SQLite 写锁。
-      // EN: Run file, network, and process actions outside SQLite transactions to avoid holding the write
-      // lock while awaiting I/O.
-      signal.throwIfAborted();
-      const pending = contribution.execute(invocation, args);
-      const result = pending instanceof Promise ? await pending : pending;
-      return this.store.tx(() => finish(result));
-    } catch (error) {
+    const recordFailure = (error: unknown, uncertain: boolean): never => {
       const e = error instanceof Error ? error : new Error(String(error));
       this.store.tx(() => {
         const op = this.store.require<Operation>('tool_operations', operation.id);
-        const uncertainty =
-          contribution.policy.mutating &&
-          ((name === 'mcp_call' && e instanceof AppError && e.code === 'MCP_CALL_UNCERTAIN') ||
-            (name !== 'mcp_call' && signal.aborted) ||
-            (e instanceof AppError && ['INTEGRATION_CONFLICT', 'COMMAND_CLEANUP'].includes(e.code)));
-        // 取消或清理失败不等于副作用未发生；UNCERTAIN 必须保留给核验流程处理。
-        // EN: Cancellation or failed cleanup does not prove that no side effect occurred. Keep UNCERTAIN for
-        // the verification flow.
         this.store.put('tool_operations', {
           ...op,
-          status: uncertainty ? 'UNCERTAIN' : 'FAILED',
+          status: uncertain ? 'UNCERTAIN' : 'FAILED',
           result: {
             error: e.message,
             code: e instanceof AppError ? e.code : 'TOOL_ERROR',
@@ -978,12 +961,40 @@ export class ToolGateway {
         this.kernel.event(
           task.runId,
           'tool.completed',
-          { operationId: op.id, name, error: e.message, uncertain: uncertainty },
+          { operationId: op.id, name, error: e.message, uncertain },
           task.id,
         );
-        if (uncertainty) this.kernel.wait(this.store.require('tasks', task.id), 'verification');
+        if (uncertain) this.kernel.wait(this.store.require('tasks', task.id), 'verification');
       });
       throw error;
+    };
+    this.store.tx(begin);
+    let result: unknown;
+    try {
+      signal.throwIfAborted();
+      const pending = contribution.execute(invocation, args);
+      result = pending instanceof Promise ? await pending : pending;
+    } catch (error) {
+      const uncertain =
+        contribution.policy.mutating &&
+        ((name === 'mcp_call' && error instanceof AppError && error.code === 'MCP_CALL_UNCERTAIN') ||
+          (name !== 'mcp_call' && signal.aborted) ||
+          (error instanceof AppError && ['INTEGRATION_CONFLICT', 'COMMAND_CLEANUP'].includes(error.code)));
+      return recordFailure(error, uncertain);
+    }
+    try {
+      return this.store.tx(() => finish(result));
+    } catch (error) {
+      // 提交后的清理也可能报错。已提交的回执仍可重放，其余写操作保留证据供恢复核验。
+      // EN: Post-commit cleanup can fail. Replay a durable receipt or preserve the mutation for verification.
+      const saved = this.store.require<Operation>('tool_operations', operation.id);
+      if (saved.status === 'DONE') return { operationId: saved.id, result: saved.result };
+      if (!contribution.policy.mutating) return recordFailure(error, false);
+      const reason = error instanceof Error ? error.message : String(error);
+      return recordFailure(
+        new AppError('OPERATION_UNCERTAIN', '工具动作已返回，完成回执保存失败：' + reason),
+        true,
+      );
     }
   }
   /**

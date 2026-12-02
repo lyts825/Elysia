@@ -14,7 +14,7 @@ import { serializeDeliveryArtifactMetadata } from '../../../packages/storage/src
  * EN: Reads delivery-artifact metadata for a run through the delivery-read cache.
  */
 export function deliveryArtifactRows(store: Store, runId: string) {
-  return cachedDeliveryRead(store, `artifacts:${runId}`, () => store.artifactDeliveryMetadata(runId));
+  return cachedDeliveryRead(store, runId, 'artifacts', () => store.artifactDeliveryMetadata(runId));
 }
 
 /**

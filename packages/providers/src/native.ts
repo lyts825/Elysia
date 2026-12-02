@@ -19,6 +19,8 @@ import { officialDeepSeek, retiredDeepSeekModelIssue } from './deepseek.js';
 export { officialDeepSeek, deepSeekModelReplacement, retiredDeepSeekModelIssue } from './deepseek.js';
 import { ProviderError, type ProviderAdapter, type ProviderEvent } from '../../contracts/src/model.js';
 export { ProviderError, type ProviderAdapter, type ProviderEvent } from '../../contracts/src/model.js';
+
+const DEEPSEEK_USAGE_TAIL_MS = 2000;
 /**
  * 非有限数值不参与费用与用量运算，统一保留为未知。
  *
@@ -150,7 +152,9 @@ export async function* sseData(body: ReadableStream<Uint8Array>, signal: AbortSi
     }
   } finally {
     signal.removeEventListener('abort', cancel);
-    await reader.cancel().catch(() => {});
+    // 远端确认取消可能延迟，发出取消后即可释放本地读取锁。
+    // EN: Release the reader without waiting for a remote cancellation acknowledgment.
+    void reader.cancel().catch(() => {});
     reader.releaseLock();
   }
 }
@@ -461,8 +465,12 @@ export class NativeProvider implements ProviderAdapter {
      * EN: DeepSeek accumulates arguments by stream index; OpenAI obtains final native calls from completion events.
      */
     const calls = new Map<number, any>();
+    const tailDeadline = new AbortController();
+    const readSignal = p.kind === 'deepseek' ? AbortSignal.any([signal, tailDeadline.signal]) : signal;
+    let incomplete: ProviderError | undefined;
+    let tailTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      for await (const event of sseData(response.body, signal)) {
+      for await (const event of sseData(response.body, readSignal)) {
         if (p.kind === 'deepseek' ? event.usage : event.response?.usage)
           rawUsage = p.kind === 'deepseek' ? event.usage : event.response.usage;
         if (event.error || ['error', 'response.failed', 'response.incomplete'].includes(event.type))
@@ -486,12 +494,22 @@ export class NativeProvider implements ProviderAdapter {
             yield { type: 'delta', text: event.delta };
           }
           if (event.type === 'response.completed') {
+            if (
+              !Array.isArray(event.response?.output) ||
+              event.response.output.some((item: any) => typeof item?.type !== 'string') ||
+              (event.response.status !== undefined && event.response.status !== 'completed')
+            )
+              throw new ProviderError('INVALID_COMPLETION', '模型返回了无效的完成事件', 400);
             completed = true;
-            native = event.response.output ?? [];
+            native = event.response.output;
             rawUsage = event.response.usage;
+            break;
           }
         } else {
-          if (event.usage) rawUsage = event.usage;
+          if (incomplete) {
+            if (event.usage && failureUsage(p.kind, event.usage, p, ttft)) break;
+            continue;
+          }
           const choice = event.choices?.[0];
           if (!choice) continue;
           if (
@@ -531,8 +549,15 @@ export class NativeProvider implements ProviderAdapter {
            *
            * EN: Only explicit normal finish reasons may produce completed; length limits, filtering, and unknown reasons cannot masquerade as completion.
            */
-          if (choice.finish_reason === 'length' || choice.finish_reason === 'content_filter')
-            throw new ProviderError('PROVIDER_INCOMPLETE', '模型输出被截断或过滤', 400);
+          if (choice.finish_reason === 'length' || choice.finish_reason === 'content_filter') {
+            incomplete = new ProviderError('PROVIDER_INCOMPLETE', '模型输出被截断或过滤', 400);
+            rawUsage = event.usage ?? null;
+            if (failureUsage(p.kind, rawUsage, p, ttft)) break;
+            // 截断后的独立用量帧只用于结算，超时仍按原截断处理。
+            // EN: A trailing receipt can settle the truncation; a timeout preserves the original failure.
+            tailTimer = setTimeout(() => tailDeadline.abort(incomplete), DEEPSEEK_USAGE_TAIL_MS);
+            continue;
+          }
           if (choice.finish_reason === 'insufficient_system_resource' || choice.finish_reason === 'aborted')
             throw new ProviderError('STREAM_INTERRUPTED', 'DeepSeek 推理被服务端中断，请重试', 503);
           if (choice.finish_reason === 'stop' || choice.finish_reason === 'tool_calls') completed = true;
@@ -543,13 +568,20 @@ export class NativeProvider implements ProviderAdapter {
           }
         }
       }
+      if (incomplete) throw incomplete;
       if (!completed) throw new ProviderError('STREAM_INTERRUPTED', '流结束但没有完成事件，保留中断记录', 0);
     } catch (cause) {
-      if (callerSignal.aborted) throw cause;
+      callerSignal.throwIfAborted();
       const error =
         cause instanceof ProviderError
           ? cause
           : new ProviderError('PROVIDER_NETWORK', '模型流读取失败或超时，保留中断记录', 0);
+      if (incomplete && error !== incomplete) {
+        // 报告尾帧的真实故障，保留先前截断原因及其禁止重试的语义。
+        // EN: Report the receipt stream failure and retain the truncation's cause and retry policy.
+        error.retryable = false;
+        error.cause = incomplete;
+      }
       /**
        * 即使尚未收到可见文字，成功的 HTTP 流也可能已计费。
        *
@@ -558,6 +590,8 @@ export class NativeProvider implements ProviderAdapter {
       error.responseStarted = true;
       error.usage = failureUsage(p.kind, rawUsage, p, ttft);
       throw error;
+    } finally {
+      clearTimeout(tailTimer);
     }
     /**
      * 工具参数暂保留原始字符串；这里只核验调用身份和字段类型，JSON schema 由工具网关检查。
@@ -570,7 +604,10 @@ export class NativeProvider implements ProviderAdapter {
             .filter((x) => x.type === 'function_call')
             .map((x) => ({
               id: x.call_id,
-              name: p.authMode === 'chatgpt' ? x.name?.replace(/^elysia\./, '') : x.name,
+              name:
+                p.authMode === 'chatgpt' && typeof x.name === 'string'
+                  ? x.name.replace(/^elysia\./, '')
+                  : x.name,
               arguments: x.arguments,
             }))
         : [...calls.entries()].sort(([a], [b]) => a - b).map(([, c]) => c);

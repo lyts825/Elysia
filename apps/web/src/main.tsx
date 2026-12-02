@@ -1180,7 +1180,7 @@ function App({
            * EN: Publish successful lists before later endpoint errors, retaining verified records.
            */
           const publishListing = (listing: Listing) => {
-            if (!current()) return;
+            if (!current()) return [];
             const window = runListWindow.current;
             const retain =
               window.filter === filter &&
@@ -1190,9 +1190,12 @@ function App({
               retain ? window.rows.filter((row) => !unavailable.has(row.id)) : [],
               listing.runs,
               listing.included,
+              position.archived,
             );
             runListWindow.current = { filter, before: listing.page.before || '', rows };
-            const runs = [...new Map([...rows, ...listing.included].map((run) => [run.id, run])).values()];
+            const explicitIds = new Set([selected, ...pinned]);
+            const extra = listing.included.filter((run) => explicitIds.has(run.id));
+            const runs = [...new Map([...rows, ...extra].map((run) => [run.id, run])).values()];
             setRunListPage(listing.page);
             setRunListReadCoverage(listing.readCoverage);
             setProjectCounts(listing.projectCounts);
@@ -1203,6 +1206,7 @@ function App({
               startupMeasured.current.lists = true;
               markStartupStage('lists-ready', { surface: localSurface, status: 'ok' });
             }
+            return runs;
           };
           const [projectResult, listingResult, spaceResult] = await Promise.allSettled([
             /**
@@ -1217,10 +1221,7 @@ function App({
               }
               return value;
             }),
-            readListing().then((value) => {
-              publishListing(value);
-              return value;
-            }),
+            readListing().then(publishListing),
             api<ProjectSpace[]>('/spaces', undefined, undefined, signal).then((value) => {
               if (current()) {
                 listData.current.spaces = value;
@@ -1242,11 +1243,9 @@ function App({
             setReadIssues((old) => ({ ...old, lists: readIssueFor(failure.reason, request) }));
           else clearReadIssue('lists', request);
           if (listingResult.status === 'rejected') return false;
-          const listing = listingResult.value;
+          const r = listingResult.value;
           const p = listData.current.projects,
             s = listData.current.spaces;
-          const rows = runListWindow.current.rows;
-          const r = [...new Map([...rows, ...listing.included].map((run) => [run.id, run])).values()];
           listedEntities.current = {
             projects: new Set(p.map((project) => project.id)),
             runs: new Set(r.map((run) => run.id)),

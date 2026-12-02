@@ -10,6 +10,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { AppError, Status, type Entity } from '../../contracts/src/index.js';
 import type { ExecutionHold } from '../../contracts/src/run-reads.js';
 import type { Store } from './index.js';
+import { inspectBackgroundJob } from './background-jobs.js';
 
 export type RecoveryTable = 'runs' | 'tasks' | 'agents' | 'attempts' | 'requests' | 'tool_operations';
 const states: Record<RecoveryTable, readonly string[]> = {
@@ -323,11 +324,23 @@ export class ExecutionRecovery {
   assertReadable(runId: string) {
     const issues = this.store.db
       .prepare('SELECT table_name,record_id FROM execution_recovery_issues_v1 WHERE run_id=?')
-      .all(runId) as { table_name: RecoveryTable; record_id: string }[];
+      .all(runId) as { table_name: RecoveryTable | 'background_jobs_v1'; record_id: string }[];
     // 正文修改会清除旧诊断，但仍需核对所属关系。仅复核运行与未完成执行记录，不全面扫描已结束历史。
     // EN: Editing a body clears its old diagnostic but still requires an ownership check. Recheck the
     // run and unresolved execution records, not all terminal history.
     const checks = new Map(issues.map((item) => [`${item.table_name}:${item.record_id}`, item]));
+    // 早期版本遇到坏作业时只写暂停。仅为这种无记录编号的暂停复核该运行的作业。
+    if (
+      !issues.some((issue) => issue.table_name === 'background_jobs_v1') &&
+      this.get(runId)?.reason === 'recovery_unreadable' &&
+      this.store.db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='background_jobs_v1'")
+        .get()
+    ) {
+      const jobs = this.store.db.prepare('SELECT id FROM background_jobs_v1 WHERE run_id=?').all(runId);
+      for (const { id } of jobs as { id: string }[])
+        checks.set(`background_jobs_v1:${id}`, { table_name: 'background_jobs_v1', record_id: id });
+    }
     checks.set(`runs:${runId}`, { table_name: 'runs', record_id: runId });
     const pending: Partial<Record<RecoveryTable, readonly string[]>> = {
       tasks: ['READY', 'RUNNING', 'VERIFYING', 'WAITING'],
@@ -339,7 +352,11 @@ export class ExecutionRecovery {
       for (const recordId of this.candidates(table, statuses, runId))
         checks.set(`${table}:${recordId}`, { table_name: table, record_id: recordId });
     for (const item of checks.values()) {
-      if (this.apply(item.table_name, item.record_id, () => {}, true))
+      const readable =
+        item.table_name === 'background_jobs_v1'
+          ? inspectBackgroundJob(this.store, item.record_id)?.runId === runId
+          : this.apply(item.table_name, item.record_id, () => {}, true);
+      if (readable)
         this.store.db
           .prepare('DELETE FROM execution_recovery_issues_v1 WHERE table_name=? AND record_id=?')
           .run(item.table_name, item.record_id);

@@ -524,7 +524,7 @@ export class DockerAgentService {
   private runtimeLast = '';
   private active = new Map<
     string,
-    { task: Task; operation: Operation; stopping?: Promise<void>; creating?: boolean; created?: boolean }
+    { task: Task; operation: Operation; stopping?: Promise<void>; creating?: boolean }
   >();
   private owner: string;
   private environment: (names: string[]) => Record<string, string>;
@@ -597,7 +597,10 @@ export class DockerAgentService {
       .reservations.some(
         (entry) =>
           (!runId && entry.kind !== 'task') ||
-          (entry.held && (!runId || this.store.get<Task>('tasks', entry.id)?.runId === runId)),
+          (entry.held &&
+            (!runId ||
+              (entry.kind === 'task' &&
+                this.store.get<Operation>('tool_operations', entry.id)?.runId === runId))),
       );
   }
   /**
@@ -614,33 +617,21 @@ export class DockerAgentService {
     const resources = this.resources.snapshot();
     resources.reservations = resources.reservations.map((entry) => {
       if (!entry.held || entry.kind !== 'task') return entry;
-      const task = this.store.get<Task>('tasks', entry.id);
+      const operation = this.store.get<Operation>('tool_operations', entry.id);
+      if (operation?.name !== 'terminal_agent') return entry;
+      const task = this.store.get<Task>('tasks', operation.taskId);
       if (!task) return entry;
       const run = this.store.get<Run>('runs', task.runId);
       if (!run) return entry;
-      const uncertain = this.store
-        .stateCandidates<Operation>('tool_operations', ['INTENT', 'UNCERTAIN'], { runId: run.id })
-        .filter((op) => op.taskId === task.id && op.name === 'terminal_agent')
-        .at(-1);
-      const operationId =
-        this.active.get(task.id)?.operation.id ?? tasks.find((item) => item.taskId === task.id)?.operationId;
-      const known = operationId ? this.store.get<Operation>('tool_operations', operationId) : undefined;
-      const operation =
-        uncertain ??
-        (known?.runId === run.id && known.taskId === task.id && known.name === 'terminal_agent'
-          ? known
-          : undefined);
       return {
         ...entry,
         owner: {
           runId: run.id,
           taskId: task.id,
-          ...(operation ? { operationId: operation.id } : {}),
+          operationId: operation.id,
           runTitle: run.title || run.objective.slice(0, 240),
           taskTitle: task.spec.title,
-          reason: operation
-            ? '终端停止状态尚未确认；请核验原操作后释放资源'
-            : '终端停止状态尚未确认；请打开原对话核验',
+          reason: '终端停止状态尚未确认；请核验原操作后释放资源',
         },
       };
     });
@@ -1172,80 +1163,114 @@ export class DockerAgentService {
    * inspect 归属标签后停止并移除本次容器。停止失败时保留资源占用， 只有确认容器不存在或已移除后才允许释放；创建中的迟到响应由调用方再次检查。
    * EN: Inspects ownership labels before stopping and removing the container. Stop failures retain resource ownership until absence or removal is confirmed; callers recheck late create responses.
    */
-  private async stopOwned(task: Task, operation: Operation) {
+  private async stopOwned(task: Task, operation: Operation, acceptAbsence = true) {
+    if (
+      operation.args.containerCreateRequested !== false &&
+      operation.args.containerCleanupConfirmed !== true
+    ) {
+      const removed = await this.removeOwnedContainer(task, operation);
+      invariant(removed || acceptAbsence, 'TERMINAL_STOP_FAILED', '容器创建结果尚未确认，请稍后核验');
+    }
+    const entry = this.active.get(task.id);
+    if (entry?.operation.id === operation.id && entry.creating) return;
+    await this.markStateStopped(task, operation, true);
+    this.resources.confirmStopped(operation.id);
+    this.resources.release(operation.id);
+  }
+
+  private async ownedContainerId(task: Task, operation: Operation) {
     const name = String(operation.args.containerName);
     invariant(
       /^elysia-agent-[a-f0-9-]{36}$/.test(name),
       'TERMINAL_CONTAINER_SCOPE',
       '终端容器名称无效，已停止操作',
     );
-    const inspected = await this.command(['inspect', '--format', '{{json .Config.Labels}}', name]);
+    const inspected = await this.command([
+      'container',
+      'inspect',
+      '--format',
+      '{{.Id}} {{json .Config.Labels}}',
+      name,
+    ]);
     if (inspected.exitCode !== 0) {
-      if (/No such (object|container)/i.test(inspected.stderr)) {
-        const entry = this.active.get(task.id);
-        if (!entry?.creating && (entry?.created || operation.args.containerCreated === true))
-          await this.markStateStopped(task, operation, true);
-        this.resources.confirmStopped(task.id);
-        if (!this.active.has(task.id)) this.resources.release(task.id);
-        return;
-      }
+      if (
+        inspected.exitCode === 1 &&
+        !inspected.timedOut &&
+        !inspected.truncated &&
+        new RegExp(`No such (?:object|container): ${name}$`, 'i').test(inspected.stderr.trim())
+      )
+        return undefined;
       throw new AppError('TERMINAL_STOP_FAILED', '无法核验容器是否停止，请检查 Docker 后再继续');
     }
-    let labels: Record<string, string>;
+    const match = /^([a-f0-9]{64}) (.+)$/.exec(inspected.stdout.trim());
+    invariant(
+      !inspected.timedOut && !inspected.truncated && match,
+      'TERMINAL_CONTAINER_SCOPE',
+      '无法核验 Agent 容器标识',
+    );
+    const [, containerId, labelJson] = match;
+    let labels: Record<string, string> | null;
     try {
-      labels = JSON.parse(inspected.stdout);
+      labels = JSON.parse(labelJson);
     } catch {
       throw new AppError('TERMINAL_CONTAINER_SCOPE', '无法核验 Agent 容器所属关系');
     }
     invariant(
-      Object.entries(this.labels(task, operation)).every(([key, value]) => labels[key] === value),
+      Object.entries(this.labels(task, operation)).every(([key, value]) => labels?.[key] === value),
       'TERMINAL_CONTAINER_SCOPE',
       '容器不属于本任务，已停止操作',
     );
-    const stopped = await this.command(['stop', '--timeout', '5', name], { timeoutMs: 10000 });
+    return containerId;
+  }
+
+  private async removeOwnedContainer(task: Task, operation: Operation) {
+    const containerId = await this.ownedContainerId(task, operation);
+    if (!containerId) return false;
+    const stopped = await this.command(['stop', '--timeout', '5', containerId], { timeoutMs: 10000 });
     invariant(
       stopped.exitCode === 0 && !stopped.timedOut,
       'TERMINAL_STOP_FAILED',
       'Agent 容器未确认停止，请检查 Docker 后再继续',
     );
-    const removed = await this.command(['rm', name]);
+    const removed = await this.command(['rm', containerId]);
     invariant(
-      removed.exitCode === 0,
+      removed.exitCode === 0 && !removed.timedOut,
       'TERMINAL_STOP_FAILED',
       '容器已停止，但尚未清理；请检查 Docker 后再继续',
     );
-    this.resources.confirmStopped(task.id);
-    const entry = this.active.get(task.id);
-    if (!entry?.creating && (entry?.created || operation.args.containerCreated === true))
-      await this.markStateStopped(task, operation, true);
-    if (!this.active.has(task.id)) this.resources.release(task.id);
+    return true;
   }
+  private async ownedStateMarker(task: Task, operation: Operation) {
+    const root = path.resolve(this.store.directory, 'terminal-state'),
+      folder = path.join(root, operation.id),
+      filename = path.join(folder, 'owner.json');
+    for (const item of [root, folder, filename])
+      invariant(
+        !(await fs.lstat(item)).isSymbolicLink() &&
+          contained(await fs.realpath(this.store.directory), await fs.realpath(item)),
+        'TERMINAL_STATE_SCOPE',
+        '终端标记路径无效',
+      );
+    const marker = TerminalStateOwnerSchema.parse(JSON.parse(await fs.readFile(filename, 'utf8')));
+    invariant(
+      marker.owner === this.owner &&
+        marker.runId === task.runId &&
+        marker.taskId === task.id &&
+        marker.operationId === operation.id,
+      'TERMINAL_STATE_SCOPE',
+      '终端标记不属于本次操作',
+    );
+    return { folder, filename, marker };
+  }
+
   /**
    * 原子更新同一操作的 owner.json；未知或缺失标记保守保留，不能据此授权维护删除。
    * EN: Atomically updates owner.json for the same operation. Missing or unknown markers are retained conservatively and do not authorize maintenance deletion.
    */
   private async markStateStopped(task: Task, operation: Operation, stopped: boolean) {
-    const root = path.resolve(this.store.directory, 'terminal-state'),
-      folder = path.join(root, operation.id),
-      filename = path.join(folder, 'owner.json');
     let temporary: string | undefined;
     try {
-      for (const item of [root, folder, filename])
-        invariant(
-          !(await fs.lstat(item)).isSymbolicLink() &&
-            contained(await fs.realpath(this.store.directory), await fs.realpath(item)),
-          'TERMINAL_STATE_SCOPE',
-          '终端标记路径无效',
-        );
-      const marker = TerminalStateOwnerSchema.parse(JSON.parse(await fs.readFile(filename, 'utf8')));
-      invariant(
-        marker.owner === this.owner &&
-          marker.runId === task.runId &&
-          marker.taskId === task.id &&
-          marker.operationId === operation.id,
-        'TERMINAL_STATE_SCOPE',
-        '终端标记不属于本次操作',
-      );
+      const { folder, filename, marker } = await this.ownedStateMarker(task, operation);
       temporary = path.join(folder, `.owner-${id()}.tmp`);
       await fs.writeFile(temporary, stable({ ...marker, stopped }), { mode: 0o600, flag: 'wx' });
       await fs.rename(temporary, filename);
@@ -1310,6 +1335,40 @@ export class DockerAgentService {
       if (error.code !== 'ENOENT') throw error;
     }
   }
+  /** 旧版 FAILED 缺少创建阶段。只有受管目录标记与实际容器标签同时匹配，才把遗留容器交给恢复流程。
+   * EN: Reopen a legacy failure only when its owned state marker and a live inspection both identify the same operation. */
+  private async recoverLegacyFailure(key: string) {
+    let candidate: { task: Task; operation: Operation } | undefined;
+    this.store.recovery.apply<Operation>('tool_operations', key, (operation) => {
+      if (
+        operation.status !== 'FAILED' ||
+        operation.name !== 'terminal_agent' ||
+        operation.args.containerCreateRequested !== undefined ||
+        operation.args.containerCleanupConfirmed !== undefined
+      )
+        return;
+      const task = this.store.recovery.read<Task>('tasks', operation.taskId);
+      if (task.runId === operation.runId) candidate = { task, operation };
+    });
+    if (!candidate) return;
+    const { task, operation } = candidate;
+    try {
+      const { marker } = await this.ownedStateMarker(task, operation);
+      if (marker.stopped !== false || !(await this.ownedContainerId(task, operation))) return;
+    } catch {
+      return;
+    }
+    this.store.recovery.apply<Operation>('tool_operations', key, (current) => {
+      if (current.status === 'FAILED' && current.revision === operation.revision)
+        this.store.put('tool_operations', {
+          ...current,
+          status: 'UNCERTAIN',
+          args: { ...current.args, containerCreateRequested: true, containerCleanupConfirmed: false },
+          error: '已发现归属于本操作的遗留容器，请核验后继续',
+        });
+    });
+  }
+
   /**
    * 启动时清理已知操作的临时环境文件，并将未完成终端操作收敛到人工核验状态。 先持有资源再尝试停止具备正确标签的容器；Docker 不可用也保留 UNCERTAIN，绝不自动重跑副作用。 仅修复可证明归属的记录与展示阶段，未知目录保留；凭据清理失败单独发事件供处理。
    * EN: On startup, removes temporary environment files for known operations and moves unfinished terminal operations to manual verification. Reserves resources before stopping correctly labelled containers; Docker unavailability still leaves UNCERTAIN and never reruns side effects. Repairs only provable owners and display phases, retaining unknown directories and separately reporting credential-cleanup failures.
@@ -1331,17 +1390,22 @@ export class DockerAgentService {
       const row = this.store.db
         .prepare(
           `SELECT id,run_id runId,json_extract(data,'$.readModel.name') name,
-        json_extract(data,'$.readModel.taskId') taskId FROM tool_operations WHERE id=?`,
+        json_extract(data,'$.readModel.taskId') taskId,
+        COALESCE(json_extract(data,'$.status'),json_extract(data,'$.readModel.status')) status FROM tool_operations WHERE id=?`,
         )
-        .get(key) as { id: string; runId: string; name: string | null; taskId: string | null } | undefined;
+        .get(key) as
+        | { id: string; runId: string; name: string | null; taskId: string | null; status: string | null }
+        | undefined;
       if (!row) continue;
       if (!row.name)
         this.store.recovery.apply<Operation>('tool_operations', key, (operation) => {
           row.name = operation.name;
           row.taskId = operation.taskId;
+          row.status = operation.status;
           this.store.refreshReadProjection('tool_operations', operation);
         });
       if (row.name !== 'terminal_agent') continue;
+      if (row.status === 'FAILED') await this.recoverLegacyFailure(key);
       try {
         await this.clearEnvironmentFile(row);
       } catch (error: any) {
@@ -1366,14 +1430,18 @@ export class DockerAgentService {
         run = ownerRun;
       });
       if (!operation || !task || !run) continue;
-      this.resources.hold(
-        task.id,
-        undefined,
-        'task',
-        run.execution?.kind === 'docker-agent' ? run.execution.profile.resourcePreset : undefined,
-      );
+      let cleaned =
+        operation.args.containerCreateRequested === false ||
+        operation.args.containerCleanupConfirmed === true;
+      if (!cleaned)
+        this.resources.holdTaskOperation(
+          task.id,
+          operation.id,
+          run.execution?.kind === 'docker-agent' ? run.execution.profile.resourcePreset : undefined,
+        );
       try {
         await this.stopOwned(task, operation);
+        cleaned = true;
       } catch {
         /**
          * Docker不可用时仍保留不确定状态。
@@ -1388,16 +1456,27 @@ export class DockerAgentService {
           !['INTENT', 'UNCERTAIN'].includes(currentOperation.status)
         )
           return;
+        const neverRequested = currentOperation.args.containerCreateRequested === false;
         this.store.put('tool_operations', {
           ...currentOperation,
-          status: 'UNCERTAIN',
-          error: '服务曾中断；终端副作用需要核验，不会自动重跑',
+          args: { ...currentOperation.args, containerCleanupConfirmed: cleaned },
+          status: neverRequested ? 'FAILED' : 'UNCERTAIN',
+          error: neverRequested
+            ? '服务在发送容器创建请求前中断'
+            : '服务曾中断；终端副作用需要核验，不会自动重跑',
         });
         const current = this.store.recovery.read<Task>('tasks', recoveredTask.id);
         this.store.recovery.read('agents', current.agentId);
-        if (!['DONE', 'CANCELLED'].includes(current.status))
-          this.kernel.updateTask(current, 'WAITING', { waitReason: 'terminal_verification', waitingFor: [] });
-        this.runtimePhase(current, 'verification', currentOperation.id);
+        const needsVerification =
+          !neverRequested || this.store.hasUncertainOperation(current.runId, current.id);
+        if (!['DONE', 'CANCELLED'].includes(current.status)) {
+          const reason = needsVerification ? 'terminal_verification' : 'terminal_unavailable';
+          this.kernel.updateTask(current, 'WAITING', { waitReason: reason, waitingFor: [] });
+          const owner = this.store.recovery.read<Run>('runs', current.runId);
+          if (owner.rootTaskId === current.id && (owner.status !== 'WAITING' || owner.reason !== reason))
+            this.kernel.updateRun(owner, { status: 'WAITING', reason });
+        }
+        this.runtimePhase(current, needsVerification ? 'verification' : 'unavailable', currentOperation.id);
       });
     }
     const rows = this.store.db
@@ -1922,6 +2001,7 @@ export class DockerAgentService {
    */
   async run(task: Task, signal: AbortSignal) {
     invariant(!this.closed, 'TERMINAL_CLOSED', '终端服务正在退出，请稍后重试');
+    if (this.resources.taskHeld(task.id)) return;
     const alreadyReserved = this.resources.has(task.id);
     if (!alreadyReserved) {
       await this.refreshResourceCapacity(signal);
@@ -2102,6 +2182,7 @@ export class DockerAgentService {
       args: {
         profileId: profile.id,
         contractVersion: task.contractVersion,
+        containerCreateRequested: false,
         containerName: `elysia-agent-${id()}`,
         imageId: check.imageId,
         ...(pending?.inboxIds?.length ? { inboxIds: pending.inboxIds } : {}),
@@ -2122,7 +2203,6 @@ export class DockerAgentService {
       operation,
       stopping: undefined as Promise<void> | undefined,
       creating: false,
-      created: false,
     };
     const state = path.join(this.store.directory, 'terminal-state', operation.id);
     const homeOperationId = pending?.mode === 'resume' ? session!.homeOperationId : operation.id;
@@ -2188,6 +2268,7 @@ export class DockerAgentService {
     };
     signal.addEventListener('abort', abort, { once: true });
     let started = false;
+    let createReplyPending = false;
     let ownedState = false;
     let terminalResult: TerminalResult | undefined;
     try {
@@ -2288,11 +2369,20 @@ export class DockerAgentService {
       args.push(check.imageId!, ...(configuration?.command ?? profile.command));
       invariant(!this.closed, 'TERMINAL_CLOSED', '终端服务正在退出，请稍后重试');
       this.runtimePhase(task, 'starting', operation.id);
-      entry.creating = true;
       await this.markStateStopped(task, operation, false);
+      signal.throwIfAborted();
+      invariant(!this.closed && !entry.stopping, 'TERMINAL_CLOSED', '终端操作已停止');
+      operation.args.containerCreateRequested = true;
+      this.store.put('tool_operations', {
+        ...this.store.require<Operation>('tool_operations', operation.id),
+        args: operation.args,
+      });
+      entry.creating = true;
       let created: DockerCommandResult;
       try {
+        createReplyPending = true;
         created = await this.command(args, { signal });
+        createReplyPending = created.timedOut || created.exitCode === null || signal.aborted;
       } finally {
         entry.creating = false;
       }
@@ -2309,18 +2399,13 @@ export class DockerAgentService {
         'TERMINAL_CREATE_FAILED',
         '无法创建 Agent 容器，请检查镜像、挂载权限与 Docker 状态',
       );
-      entry.created = true;
       operation.args.containerCreated = true;
       this.store.put('tool_operations', {
         ...this.store.require<Operation>('tool_operations', operation.id),
         args: operation.args,
       });
-      if (signal.aborted || this.closed) {
-        entry.stopping = this.stopOwned(task, operation);
-        await entry.stopping;
-        signal.throwIfAborted();
-        invariant(!this.closed, 'TERMINAL_CLOSED', '终端服务正在退出，请稍后重试');
-      }
+      signal.throwIfAborted();
+      invariant(!this.closed && !entry.stopping, 'TERMINAL_INTERRUPTED', '容器创建期间终端操作已停止');
       const prompt = this.store.tx(() => {
         /**
          * stdin只生成一次快照，之后到达的消息保持PENDING，等待显式续接。 一次续接只消费其准备命令明确选择的消息。
@@ -2467,6 +2552,7 @@ export class DockerAgentService {
       this.store.tx(() => {
         this.store.put('tool_operations', {
           ...this.store.require<Operation>('tool_operations', operation.id),
+          args: { ...operation.args, containerCleanupConfirmed: true },
           status: 'DONE',
           result: terminalResult,
         });
@@ -2490,12 +2576,12 @@ export class DockerAgentService {
       this.runtimePhase(task, 'finalizing', operation.id);
       let stopped = false;
       try {
-        await entry.stopping;
+        await entry.stopping?.catch(() => {});
         /**
          * 在create期间发出停止，不能证明迟到的create响应没有留下容器。
          * EN: A stop made during create cannot prove that a late create response left no container.
          */
-        await this.stopOwned(task, operation);
+        await this.stopOwned(task, operation, !createReplyPending);
         stopped = true;
       } catch {
         /**
@@ -2503,7 +2589,10 @@ export class DockerAgentService {
          * EN: Do not turn a failed stop into a successful task.
          */
       }
-      if (!stopped || (signal.aborted && !entry.created)) this.resources.hold(task.id);
+      if (!stopped) {
+        this.resources.holdTaskOperation(task.id, operation.id, frozenProfile.resourcePreset);
+        this.resources.release(task.id);
+      }
       if (!terminalResult) {
         const artifact = this.gateway.artifact(
           task,
@@ -2521,7 +2610,8 @@ export class DockerAgentService {
           truncated: projection.truncated,
         };
       }
-      const uncertain = started || signal.aborted;
+      const uncertain =
+        started || !stopped || (signal.aborted && operation.args.containerCreateRequested === true);
       /**
        * 已开始执行或被外部中止时无法仅凭错误判断副作用；启动前可靠失败才允许 FAILED。
        * EN: An error alone cannot establish side effects after execution starts or external abort; only reliable pre-start failure may become FAILED.
@@ -2553,6 +2643,7 @@ export class DockerAgentService {
         const message = error instanceof AppError ? error.message : 'Agent 终端连接中断，请核验工作区';
         this.store.put('tool_operations', {
           ...this.store.require<Operation>('tool_operations', operation.id),
+          args: { ...operation.args, containerCleanupConfirmed: stopped },
           status: uncertain ? 'UNCERTAIN' : 'FAILED',
           result: terminalResult,
           error: message,
@@ -2795,6 +2886,12 @@ export class DockerAgentService {
      * EN: Never unblock an uncertain attempt while its agent can still modify files.
      */
     await this.stopOwned(task, operation);
+    const cleaned = this.store.require<Operation>('tool_operations', operation.id);
+    if (cleaned.status === 'UNCERTAIN' && cleaned.args.containerCleanupConfirmed !== true)
+      this.store.put('tool_operations', {
+        ...cleaned,
+        args: { ...cleaned.args, containerCleanupConfirmed: true },
+      });
     const previous = operation.result as Partial<TerminalResult> | undefined;
     let result = previous as TerminalResult | undefined;
     if (outcome === 'confirmed') {
@@ -2890,10 +2987,23 @@ export class DockerAgentService {
           status: outcome === 'confirmed' ? 'DONE' : 'FAILED',
           result: verified,
         });
-        this.kernel.updateTask(currentTask, 'WAITING', { result: { terminal: verified } });
+        const latestId = this.store.db
+          .prepare(
+            `SELECT t.id FROM tool_operations t JOIN async_operations_v1 o ON o.operation_id=t.id
+           WHERE t.run_id=? AND o.task_id=? AND o.name='terminal_agent' ORDER BY t.rowid DESC LIMIT 1`,
+          )
+          .get(run.id, task.id) as { id: string };
+        const latest = this.store.require<Operation>('tool_operations', latestId.id);
+        const awaitingVerification =
+          this.store.scheduling.operationIds(task.id, { name: 'terminal_agent', pending: true }).length > 0;
+        this.kernel.updateTask(currentTask, 'WAITING', { result: { terminal: latest.result } });
         this.kernel.wait(
           this.store.require<Task>('tasks', task.id),
-          outcome === 'confirmed' ? 'terminal_review' : 'paused',
+          awaitingVerification
+            ? 'terminal_verification'
+            : latest.status === 'DONE'
+              ? 'terminal_review'
+              : 'paused',
         );
         this.kernel.event(
           run.id,

@@ -26,6 +26,7 @@ export class TerminalResourcePool {
   private capacity = { sessions: 2, cpus: 4, memoryMiB: 4096 };
   private reservations = new Map<string, Reservation>();
   private held = new Set<string>();
+  private heldTaskOperations = new Map<string, string>();
   private heldReasons = new Map<string, string>();
   private sponsors = new Map<string, string>();
   private waiters: {
@@ -136,15 +137,26 @@ export class TerminalResourcePool {
    */
   canAcquireTask(id: string, preset?: TerminalResourcePreset) {
     return (
-      this.has(id) ||
-      (this.fits(id, 'task', preset) && !this.waiters.some((entry) => entry.kind === 'installation'))
+      !this.taskHeld(id) &&
+      (this.has(id) ||
+        (this.fits(id, 'task', preset) && !this.waiters.some((entry) => entry.kind === 'installation')))
     );
+  }
+
+  taskHeld(taskId: string) {
+    return this.held.has(taskId) || [...this.heldTaskOperations.values()].includes(taskId);
+  }
+
+  holdTaskOperation(taskId: string, operationId: string, preset?: TerminalResourcePreset) {
+    this.hold(operationId, '终端容器尚未确认清理', 'task', preset);
+    this.heldTaskOperations.set(operationId, taskId);
   }
   /**
    * 同 ID 重复预约幂等；检查 CPU、内存、会话数及安装优先级后同步登记。
    * EN: Repeated reservation of the same ID is idempotent; synchronously records it after checking CPU, memory, session count, and installation priority.
    */
   tryAcquire(id: string, kind: Kind = 'task', preset?: TerminalResourcePreset) {
+    if (kind === 'task' && this.taskHeld(id)) return false;
     if (this.reservations.has(id)) return true;
     /**
      * 用户请求的安装取得下一个可用槽位，不被新到任务长期挤占。
@@ -175,6 +187,7 @@ export class TerminalResourcePool {
    * EN: Clears only the unconfirmed-stop hold; release performs actual deletion after the caller obtains stop evidence.
    */
   confirmStopped(id: string) {
+    this.heldTaskOperations.delete(id);
     this.held.delete(id);
     this.heldReasons.delete(id);
   }

@@ -28,6 +28,8 @@ type Job = {
 type Worker = {
   runId: string;
   epoch: string;
+  total: number;
+  scanned: number;
   controller: AbortController;
   jobs: Set<Job>;
   work?: Promise<void>;
@@ -187,14 +189,31 @@ export class DeliveryArtifactWarmReads {
       const terminal = [...this.jobs.values()].find((job) => job.view.status !== 'warming');
       if (terminal) this.jobs.delete(terminal.view.jobId);
     }
-    if (this.jobs.size >= 64 || (this.dirty(runId) && !this.workers.has(runId) && this.workers.size >= 2))
-      throw new AppError('DELIVERY_WARM_BUSY', '正在准备其他交付读取，请稍后重试', true, null, 429);
+    let worker = this.workers.get(runId);
+    if (worker?.controller.signal.aborted) {
+      this.retire(worker);
+      worker = undefined;
+    }
+    const busy = () =>
+      new AppError('DELIVERY_WARM_BUSY', '正在准备其他交付读取，请稍后重试', true, null, 429);
+    if (this.jobs.size >= 64) throw busy();
+    const snapshot = worker
+      ? { total: worker.total, epoch: worker.epoch, pending: true }
+      : this.store.tx(() => {
+          const pending = this.dirty(runId);
+          if (pending && this.workers.size >= 2) throw busy();
+          return {
+            total: Number(
+              this.store.db.prepare('SELECT COUNT(*) n FROM artifacts WHERE run_id=?').get(runId)!.n,
+            ),
+            epoch: this.epoch(runId),
+            pending,
+          };
+        });
     let resolve!: () => void;
-    const total = Number(
-      this.store.db.prepare('SELECT COUNT(*) n FROM artifacts WHERE run_id=?').get(runId)!.n,
-    );
+    const total = snapshot.total;
     const job: Job = {
-      view: { jobId, runId, status: 'warming', scanned: 0, total, backfilled: 0 },
+      view: { jobId, runId, status: 'warming', scanned: worker?.scanned ?? 0, total, backfilled: 0 },
       session,
       updated: Date.now(),
       done: new Promise<void>((r) => (resolve = r)),
@@ -205,14 +224,20 @@ export class DeliveryArtifactWarmReads {
       resolve: () => resolve(),
     };
     this.jobs.set(jobId, job);
-    if (!this.dirty(runId)) {
+    if (!snapshot.pending) {
       job.view.scanned = total;
       this.finish(job, 'completed');
       return job;
     }
-    let worker = this.workers.get(runId);
-    if (!worker || worker.controller.signal.aborted) {
-      worker = { runId, epoch: this.epoch(runId), controller: new AbortController(), jobs: new Set() };
+    if (!worker) {
+      worker = {
+        runId,
+        epoch: snapshot.epoch,
+        total,
+        scanned: 0,
+        controller: new AbortController(),
+        jobs: new Set(),
+      };
       this.workers.set(runId, worker);
     }
     worker.jobs.add(job);
@@ -252,13 +277,20 @@ export class DeliveryArtifactWarmReads {
     const timer = setTimeout(() => worker.controller.abort(), 300_000);
     timer.unref();
     let limit = 32;
+    const checkEpoch = () => {
+      if (this.epoch(worker.runId) !== worker.epoch)
+        throw new AppError('DELIVERY_CHANGED', '交付内容在回填期间已变化，请重新读取', true, null, 409);
+    };
     try {
       for (;;) {
         worker.controller.signal.throwIfAborted();
-        if (this.epoch(worker.runId) !== worker.epoch)
-          throw new AppError('DELIVERY_CHANGED', '交付内容在回填期间已变化，请重新读取', true, null, 409);
         const batchStarted = performance.now();
-        const result = this.store.artifactDeliveryWarmBatch(worker.runId, limit);
+        const { result, complete } = this.store.tx(() => {
+          checkEpoch();
+          const result = this.store.artifactDeliveryWarmBatch(worker.runId, limit, worker.total);
+          checkEpoch();
+          return { result, complete: !this.dirty(worker.runId) };
+        });
         const batchMs = performance.now() - batchStarted;
         /**
          * 低耗时批次减少短事务数量；大批次耗时增长时退回较小批次。
@@ -266,17 +298,13 @@ export class DeliveryArtifactWarmReads {
          */
         if (limit === 32 && batchMs < 5) limit = 64;
         else if (limit === 64 && batchMs > 10) limit = 32;
+        worker.scanned = result.total - result.remaining;
         for (const job of worker.jobs)
           Object.assign(job.view, {
             total: result.total,
-            scanned: result.total - result.remaining,
+            scanned: worker.scanned,
             backfilled: job.view.backfilled + result.backfilled,
           });
-        const complete = this.store.tx(() => {
-          if (this.epoch(worker.runId) !== worker.epoch)
-            throw new AppError('DELIVERY_CHANGED', '交付内容在回填期间已变化，请重新读取', true, null, 409);
-          return !this.dirty(worker.runId);
-        });
         if (complete) {
           this.retire(worker);
           for (const job of [...worker.jobs]) this.finish(job, 'completed');

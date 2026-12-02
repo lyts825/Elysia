@@ -14,11 +14,12 @@ import {
   type Message,
   type Task,
 } from '../../../packages/contracts/src/index.js';
-import type {
-  RecordPage,
-  RunUsageSummary,
-  RunListItem,
-  RunDetailCoverage,
+import {
+  RUN_LIST_RETAINED_LIMIT,
+  type RecordPage,
+  type RunUsageSummary,
+  type RunListItem,
+  type RunDetailCoverage,
 } from '../../../packages/contracts/src/run-reads.js';
 import type { MessageSearchPage } from '../../../packages/contracts/src/task-center.js';
 import {
@@ -560,7 +561,7 @@ export class RunReads {
             included: [
               query.includeRunId,
               ...(query.pinned ?? []).slice(0, 40),
-              ...(query.retained ?? []).slice(0, 300),
+              ...(query.retained ?? []).slice(0, RUN_LIST_RETAINED_LIMIT),
             ].filter((value): value is string => Boolean(value)),
           },
           signal,
@@ -580,7 +581,7 @@ export class RunReads {
       [
         query.includeRunId,
         ...(query.pinned ?? []).slice(0, 40),
-        ...(query.retained ?? []).slice(0, 300),
+        ...(query.retained ?? []).slice(0, RUN_LIST_RETAINED_LIMIT),
       ].filter(Boolean),
     );
     /**

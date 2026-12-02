@@ -42,6 +42,19 @@ export class RunApplicationService {
   private hasActive(runId: string, taskId?: string) {
     return this.executor.hasActiveWork(runId, taskId);
   }
+  /** 先在命令事务内保存持久暂停；较早的有效视图也可停止本机执行。 */
+  prepareCurrentStop(runId: string, body: RunAction) {
+    const store = this.kernel.store;
+    const run = store.require<Run>('runs', runId);
+    this.assertMutable(run.id, run.projectId);
+    invariant(!body.taskId, 'STOP_RUN_SCOPE', '停止当前执行作用于本机当前任务，不能指定其他代理');
+    invariant(
+      body.expectedRevision >= 0 && body.expectedRevision <= run.revision,
+      'REVISION_CONFLICT',
+      '任务版本已变化，请重新读取',
+    );
+    store.recovery.hold(run.id, 'user_stop');
+  }
   /**
    * 在调用方命令事务内校验版本、归档和活动边界并修改领域状态。 显式恢复把持久停止解除与状态动作一同提交；结束运行的恢复只解除 hold，不重新执行任务。 模型切换只能发生在该代理没有活动请求时，避免旧模型响应写入新会话。
    * EN: Validates revision, archival and activity boundaries within the caller's command transaction. Explicit resume releases a persistent hold atomically with the action; finished runs only release the hold. Model changes require no active request so old responses cannot enter the new session.

@@ -5,6 +5,9 @@
  * EN: Defines run-detail reads, coverage, and paged projections.
  * Separates lightweight state from body coverage; read errors neither change execution state nor imply absence.
  */
+/** 单次列表刷新可重新核验的历史行数。 EN: Maximum retained rows per run-list refresh. */
+export const RUN_LIST_RETAINED_LIMIT = 300;
+
 export type ProjectionReadIssue = {
   code: 'READ_MODEL_UNAVAILABLE';
   message: string;

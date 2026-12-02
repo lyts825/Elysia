@@ -4,6 +4,7 @@
  * EN: Creates the server and composes routes and dependencies. Composes auth/routes/kernel/executor per directory/surface with native/terminal and resource-lifecycle boundaries; callers own actual listening.
  */
 import { RunApplicationService } from './run-application.js';
+import { RunStopCommands } from './run-stop-commands.js';
 import Fastify, { type FastifyRequest, type FastifyReply, type FastifyInstance } from 'fastify';
 import staticFiles from '@fastify/static';
 import { z } from 'zod';
@@ -70,7 +71,7 @@ import { registerTerminalLogSearchRoutes } from './terminal-log-search.js';
 import { TerminalControlService, registerTerminalControl, terminalAppCatalog } from './terminal-control.js';
 import { registerCliManagement } from './cli-management.js';
 import { RunReads, registerRunRecordRoutes } from './run-reads.js';
-import type { RunStopCurrentResult } from '../../../packages/contracts/src/run-reads.js';
+import { RUN_LIST_RETAINED_LIMIT } from '../../../packages/contracts/src/run-reads.js';
 import { registerTaskCenter } from './task-center.js';
 import { registerContextPreview } from './context-preview.js';
 import { registerLocalAgentRoutes } from './local-agents.js';
@@ -966,6 +967,11 @@ export function createServer(
     return promise;
   });
   const runReads = new RunReads(store);
+  const assertExecutionReadable = (runId: string) => {
+    store.recovery.assertReadable(runId);
+    runReads.assertExecutionReadable(runId);
+  };
+  const stopCommands = new RunStopCommands(kernel, executor, runService, assertExecutionReadable);
   const executionReadOnlyReason = '部分执行记录暂时无法读取，当前仅供查看。修复后请重试读取。';
   /**
    * 在幂等业务事务前核验恢复和执行记录可读性，使坏记录隔离独立保留；通过后才执行命令。
@@ -976,8 +982,7 @@ export function createServer(
      * 在业务事务外预检，使隔离损坏记录的结果不会随被拒绝的命令回滚。
      * EN: Preflight outside the business transaction so quarantined failures survive a rejected command.
      */
-    store.recovery.assertReadable(runId);
-    runReads.assertExecutionReadable(runId);
+    assertExecutionReadable(runId);
     return command(body, route, work);
   };
   registerRunRecordRoutes(app, store);
@@ -1032,7 +1037,10 @@ export function createServer(
         includeRunId: z.string().uuid().optional(),
         archived: z.enum(['true', 'false']).optional(),
         pinned: z.string().max(1600).optional(),
-        retained: z.string().max(11100).optional(),
+        retained: z
+          .string()
+          .max(RUN_LIST_RETAINED_LIMIT * 37)
+          .optional(),
         summary: z.literal('deferred').optional(),
         retryProjections: z.enum(['true', 'false']).optional(),
       })
@@ -1044,7 +1052,7 @@ export function createServer(
     }
     const pinned = query.pinned ? z.array(z.string().uuid()).max(40).parse(query.pinned.split(',')) : [];
     const retained = query.retained
-      ? z.array(z.string().uuid()).max(300).parse(query.retained.split(','))
+      ? z.array(z.string().uuid()).max(RUN_LIST_RETAINED_LIMIT).parse(query.retained.split(','))
       : [];
     return runReads.list(
       {
@@ -1200,6 +1208,7 @@ export function createServer(
     );
     const result = executionCommand(run.id, body, request.url, () => {
       assertTerminalMutable(run.id);
+      stopCommands.assertCanContinue(run.id);
       invariant(!executorHasActive(executor, run.id), 'TERMINAL_ACTIVE', '请等待终端进程结束后继续');
       const result = commit();
       executor.releaseLocalStop(run.id);
@@ -1724,37 +1733,12 @@ export function createServer(
       'MODEL_SWITCH_CHOICE',
       '模型选择仅用于显式模型切换',
     );
-    if (store.db.prepare('SELECT id FROM commands WHERE id=?').get(body.commandId)) {
-      const result = command(body, request.url, () => {
+    if (!switching && ['pause', 'cancel', 'stop_current'].includes(body.action))
+      return stopCommands.execute(request.params.id, body, request.url);
+    if (store.db.prepare('SELECT id FROM commands WHERE id=?').get(body.commandId))
+      return command(body, request.url, () => {
         throw new AppError('COMMAND_MISSING', '命令结果不存在');
       });
-      if (body.action !== 'stop_current') return result;
-      const localExecutionStopped = executor.isLocallyStopped(request.params.id);
-      return {
-        ...(result as RunStopCurrentResult),
-        replayed: true,
-        localExecutionStopped,
-        message: localExecutionStopped
-          ? '这是原停止命令的历史结果；当前仍存在执行抑制，持久状态请以当前任务提示为准。本次重放未重复停止。'
-          : '这是原停止命令的历史结果；当前没有执行抑制。本次重放未再次停止执行，如需停止请发起新的停止操作。',
-      } satisfies RunStopCurrentResult;
-    }
-    if (body.action === 'stop_current') {
-      /**
-       * 停止优先于严格版本匹配：允许用户根据较早但真实的视图及时阻止当前副作用。
-       * EN: Stop takes precedence over strict revision matching so an older genuine view can still halt current effects promptly.
-       */
-      const run = store.require<Run>('runs', request.params.id);
-      management.assertMutable(run.id, run.projectId);
-      invariant(!body.taskId, 'STOP_RUN_SCOPE', '停止当前执行作用于本机当前任务，不能指定其他代理');
-      invariant(
-        body.expectedRevision >= 0 && body.expectedRevision <= run.revision,
-        'REVISION_CONFLICT',
-        '任务版本已变化，请重新读取',
-      );
-      const stopped = await executor.stopCurrent(run.id);
-      return command(body, request.url, () => stopped);
-    }
     runReads.assertExecutionReadable(request.params.id);
     let binding: ProviderConfig | undefined;
     if (switching) {
@@ -1776,6 +1760,8 @@ export function createServer(
     }
     let releasedFinishedHold = false;
     const result = executionCommand(request.params.id, body, request.url, () => {
+      if (['start', 'resume', 'resume_task'].includes(body.action) || body.switchMode === 'resume')
+        stopCommands.assertCanContinue(request.params.id, body.taskId);
       const applied = runService.apply(request.params.id, body, binding);
       releasedFinishedHold = applied.releasedFinishedHold;
       return applied.result;

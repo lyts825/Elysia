@@ -40,7 +40,7 @@ export interface SchedulerServices {
   step(task: Task, signal: AbortSignal): Promise<void>;
   cancelProcesses(taskIds?: Set<string>): Promise<void>;
   disposeTools(): Promise<void>;
-  backgroundWork?(): { taskId: string; runId: string; account: string }[];
+  backgroundWork?(): { taskId: string; runId: string; account: string | null }[];
   maintainBackgroundWork?(): Promise<void>;
 }
 export interface RunControl {
@@ -212,8 +212,8 @@ export class ExecutionScheduler implements RunControl {
       const bytes = residents.reduce((sum, [key]) => sum + estimate(key), 0) + estimate(task.id);
       if (bytes > 512 * 1024 * 1024) return 'resident-memory';
     } else if (
-      occupied.filter((entry) => entry.account === agent.providerBinding.account).length >=
-      agent.providerBinding.concurrency
+      occupied.filter((entry) => entry.account === null || entry.account === agent.providerBinding.account)
+        .length >= agent.providerBinding.concurrency
     )
       return 'account-concurrency';
     return admission?.reason(task, run) ?? 'ready';

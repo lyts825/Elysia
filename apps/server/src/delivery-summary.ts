@@ -168,10 +168,10 @@ export class DeliveryReviewReads {
       .run(...(runId ? [runId] : []));
   }
   /**
-   * 单条坏记录只回滚自身刷新并保存不可读标记；数据库错误仍中止整次读取。
-   * EN: A bad row rolls back only its refresh and saves an unreadable marker; database errors still abort the complete read.
+   * 在调用方的批次事务中刷新已选中的脏记录。单条坏记录只回滚自身并保存不可读标记。
+   * EN: Refresh a selected dirty row in the caller's batch transaction. A bad row rolls back independently and saves an unreadable marker.
    */
-  private refreshSafely(runId: string) {
+  refreshSafely(runId: string) {
     this.store.db.exec('SAVEPOINT delivery_review_item');
     try {
       this.refresh(runId);

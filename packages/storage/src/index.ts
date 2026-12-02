@@ -309,6 +309,7 @@ export class Store {
   db: DatabaseSync;
   directory: string;
   private depth = 0;
+  private objectCollectionQueued = false;
   private streamCleanupQueued = false;
   private searchWork = new SearchWork();
   private statements: StatementCache;
@@ -341,6 +342,7 @@ export class Store {
     );
     try {
       this.migrate();
+      this.db.exec('CREATE TEMP TABLE pending_object_collection(queued INTEGER PRIMARY KEY CHECK(queued=1))');
       this.artifactDeliveryReads = new ArtifactDeliveryMetadataReads(
         this.db,
         (key) => this.require('artifacts', key),
@@ -618,6 +620,13 @@ export class Store {
     let result: T, cleanStreams: boolean;
     try {
       result = fn();
+      // 删除操作共享一次回收，此时命令回执等最后写入的引用根也已就绪。
+      // EN: Collect once after all deletes and final reference roots, including command receipts, are visible.
+      if (
+        this.objectCollectionQueued &&
+        this.statements.prepare('DELETE FROM temp.pending_object_collection').run().changes
+      )
+        this.collectObjects();
       this.db.exec('COMMIT');
       cleanStreams = this.streamCleanupQueued;
     } catch (error) {
@@ -625,6 +634,7 @@ export class Store {
       throw error;
     } finally {
       this.depth--;
+      this.objectCollectionQueued = false;
       this.streamCleanupQueued = false;
     }
     if (cleanStreams) this.finishStreamCleanup();
@@ -770,8 +780,8 @@ export class Store {
    * EN: Repair one batch of delivery-artifact metadata in a short transaction and return scanned,
    * backfilled, and remaining counts.
    */
-  artifactDeliveryWarmBatch(runId: string, limit = 32) {
-    return this.tx(() => this.artifactDeliveryReads.warmBatch(runId, limit));
+  artifactDeliveryWarmBatch(runId: string, limit = 32, total?: number) {
+    return this.tx(() => this.artifactDeliveryReads.warmBatch(runId, limit, total));
   }
   /**
    * 按提供的过滤项取交集读取请求账本，since 为严格晚于的开始时间。
@@ -2040,7 +2050,7 @@ export class Store {
           this.db.prepare('DELETE FROM storage_meta WHERE key=?').run(prefix + key);
       }
       this.deleteCommands(new Set([key]));
-      this.collectObjects();
+      this.queueObjectCollection();
     });
   }
   /**
@@ -2123,8 +2133,14 @@ export class Store {
         }
       }
       this.db.prepare('DELETE FROM runs WHERE id=?').run(runId);
-      this.collectObjects();
+      this.queueObjectCollection();
     });
+  }
+  private queueObjectCollection() {
+    // 保存点回滚会撤销此行。标志让没有删除操作的事务跳过查询。
+    // EN: A savepoint rollback undoes this row. The flag skips the query for transactions without deletes.
+    this.statements.prepare('INSERT OR IGNORE INTO temp.pending_object_collection VALUES(1)').run();
+    this.objectCollectionQueued = true;
   }
   /**
    * 投影仅用于缩小候选范围，删除前仍检查命令正文或运行引用。

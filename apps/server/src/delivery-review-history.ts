@@ -152,7 +152,7 @@ export function captureDeliveryBaseline(
   };
   return artifacts
     ? capture()
-    : cachedDeliveryRead(store, `baseline:${run.id}:${root.id}:${root.revision}`, capture);
+    : cachedDeliveryRead(store, run.id, `baseline:${root.id}:${root.revision}`, capture);
 }
 /**
  * 将用户复核及其基线写入历史，保留记录来源。
@@ -353,7 +353,7 @@ export function deliveryArtifactChanges(
    * 缓存键同时绑定不可变复核和当前指纹；未知基线返回 page=null，不伪造零差异集合。
    * EN: Cache keys bind both immutable review and current fingerprint; unknown baselines return page=null rather than a fabricated zero-difference set.
    */
-  const comparison = cachedDeliveryRead(store, `changes:${run.id}:${reviewId}:${current.fingerprint}`, () => {
+  const comparison = cachedDeliveryRead(store, run.id, `changes:${reviewId}:${current.fingerprint}`, () => {
     const { before, summary } = reviewComparison(store, run.id, reviewId, current);
     const items: DeliveryArtifactChange[] = [];
     if (!before || summary.status === 'unknown') return { summary, items, known: false };

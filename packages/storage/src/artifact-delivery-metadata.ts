@@ -104,6 +104,7 @@ function valid(value: DeliveryArtifactMetadata, id: string) {
  */
 export class ArtifactDeliveryMetadataReads {
   private save: StatementSync;
+  private clearDirty: StatementSync;
   /**
    * 建立投影与脏队列触发器。readBody 读取权威产物，refresh 用于正文语义已变化的投影修复；
    * 旧库首次建立队列时只登记缺失或版本/语义不匹配的行，不立即解压全部产物。
@@ -148,6 +149,19 @@ export class ArtifactDeliveryMetadataReads {
         id TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,run_id TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS artifact_delivery_metadata_dirty_run ON artifact_delivery_metadata_dirty_v1(run_id);
+      CREATE TABLE IF NOT EXISTS artifact_delivery_dirty_counts_v1(
+        run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, remaining INTEGER NOT NULL
+      );
+      CREATE TRIGGER IF NOT EXISTS artifact_delivery_count_insert AFTER INSERT ON artifact_delivery_metadata_dirty_v1
+      BEGIN UPDATE artifact_delivery_dirty_counts_v1 SET remaining=remaining+1 WHERE run_id=NEW.run_id; END;
+      CREATE TRIGGER IF NOT EXISTS artifact_delivery_count_delete AFTER DELETE ON artifact_delivery_metadata_dirty_v1
+      BEGIN UPDATE artifact_delivery_dirty_counts_v1 SET remaining=remaining-1 WHERE run_id=OLD.run_id; END;
+      CREATE TRIGGER IF NOT EXISTS artifact_delivery_count_move AFTER UPDATE OF run_id ON artifact_delivery_metadata_dirty_v1
+      WHEN OLD.run_id IS NOT NEW.run_id
+      BEGIN
+        UPDATE artifact_delivery_dirty_counts_v1 SET remaining=remaining-1 WHERE run_id=OLD.run_id;
+        UPDATE artifact_delivery_dirty_counts_v1 SET remaining=remaining+1 WHERE run_id=NEW.run_id;
+      END;
       DROP TRIGGER IF EXISTS artifact_delivery_dirty_insert;
       DROP TRIGGER IF EXISTS artifact_delivery_dirty_update;
       DROP TRIGGER IF EXISTS artifact_delivery_projection_dirty_insert;
@@ -173,6 +187,7 @@ export class ArtifactDeliveryMetadataReads {
     this.save = db.prepare(`INSERT INTO artifact_delivery_metadata_v1(id,revision,semantic_hash,metadata_json)
       VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,
         semantic_hash=excluded.semantic_hash,metadata_json=excluded.metadata_json`);
+    this.clearDirty = db.prepare('DELETE FROM artifact_delivery_metadata_dirty_v1 WHERE id=?');
   }
 
   /**
@@ -183,8 +198,7 @@ export class ArtifactDeliveryMetadataReads {
   write(artifact: Artifact) {
     const metadata = serializeDeliveryArtifactMetadata(artifact);
     this.save.run(artifact.id, artifact.revision, hash(metadata), metadata);
-    if (valid(artifact, artifact.id))
-      this.db.prepare('DELETE FROM artifact_delivery_metadata_dirty_v1 WHERE id=?').run(artifact.id);
+    if (valid(artifact, artifact.id)) this.clearDirty.run(artifact.id);
   }
 
   /**
@@ -218,7 +232,7 @@ export class ArtifactDeliveryMetadataReads {
    * EN: The caller holds a short transaction. Process at most 64 entries per batch and preserve
    * repair-queue entries when bodies cannot be read.
    */
-  warmBatch(runId: string, limit = 32): ArtifactDeliveryWarmBatchResult {
+  warmBatch(runId: string, limit = 32, total?: number): ArtifactDeliveryWarmBatchResult {
     if (!Number.isInteger(limit) || limit < 1 || limit > 64)
       throw new Error('Invalid metadata warm batch limit');
     const rows = this.db
@@ -235,17 +249,28 @@ export class ArtifactDeliveryMetadataReads {
     for (const row of rows) {
       const result = this.readRow(row);
       if (!row.metadata_json || serializeDeliveryArtifactMetadata(result) !== row.metadata_json) backfilled++;
-      this.db.prepare('DELETE FROM artifact_delivery_metadata_dirty_v1 WHERE id=?').run(row.id);
+      this.clearDirty.run(row.id);
     }
+    // 首次按运行建立计数。随后只累计队列实际发生的增删，包括其他连接的修复与回滚。
+    // EN: Seed on first use. Queue triggers track actual row changes, including repairs on other connections.
+    const remaining =
+      this.db.prepare('SELECT remaining FROM artifact_delivery_dirty_counts_v1 WHERE run_id=?').get(runId) ??
+      this.db
+        .prepare(
+          `
+        INSERT INTO artifact_delivery_dirty_counts_v1(run_id,remaining)
+        SELECT ?,COUNT(*) FROM artifact_delivery_metadata_dirty_v1 WHERE run_id=? HAVING COUNT(*)>0
+        RETURNING remaining`,
+        )
+        .get(runId, runId);
+    if (remaining?.remaining === 0)
+      this.db.prepare('DELETE FROM artifact_delivery_dirty_counts_v1 WHERE run_id=?').run(runId);
     return {
       scanned: rows.length,
       backfilled,
-      remaining: Number(
-        this.db
-          .prepare('SELECT COUNT(*) n FROM artifact_delivery_metadata_dirty_v1 WHERE run_id=?')
-          .get(runId)!.n,
-      ),
-      total: Number(this.db.prepare('SELECT COUNT(*) n FROM artifacts WHERE run_id=?').get(runId)!.n),
+      remaining: Number(remaining?.remaining ?? 0),
+      total:
+        total ?? Number(this.db.prepare('SELECT COUNT(*) n FROM artifacts WHERE run_id=?').get(runId)!.n),
     };
   }
 
