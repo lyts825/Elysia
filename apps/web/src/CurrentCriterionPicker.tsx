@@ -3,6 +3,7 @@
  * 从同一交付快照分页选择验收标准，展示完整原文与版本依据；仅返回选择，不修改验收标准本身。
  * EN: Selects the current delivery acceptance criterion. Selects criteria through pages of one delivery snapshot with full text and version evidence; it returns a choice without editing the criteria.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useState } from 'react';
 import type { DeliveryCriterion, DeliveryReview } from '../../../packages/contracts/src/workflow';
 import { useSurfaceClient } from './SurfaceClientContext';
@@ -76,7 +77,7 @@ export function CurrentCriterionPicker({
   return (
     <fieldset className="criterion-picker current-criterion-picker" disabled={disabled || busy}>
       <legend>手动选择当前验收项</legend>
-      <p className="current-criterion-selection" role="status">
+      <p className="current-criterion-selection">
         当前草稿选择：
         {selected === undefined
           ? '尚未选择'
@@ -107,7 +108,7 @@ export function CurrentCriterionPicker({
             className="workflow-prose review-link-reading"
             role="region"
             aria-label={`当前第 ${item.index + 1} 项标准全文`}
-            tabIndex={0}
+            ref={observeReadingOverflow}
           >
             {item.text}
           </p>
@@ -145,11 +146,11 @@ export function CurrentCriterionPicker({
           </button>
         </div>
       </nav>
-      {busy && <p role="status">正在读取验收项…</p>}
+      {busy && <p>正在读取验收项…</p>}
       {error && (
         <div role="alert" className="workflow-read-error">
           <p className="current-criterion-retained">当前仍显示上次已读标准，单项选择暂不可用。</p>
-          <p className="review-link-reading" role="region" aria-label="当前标准读取问题全文" tabIndex={0}>
+          <p className="review-link-reading" role="region" aria-label="当前标准读取问题全文" ref={observeReadingOverflow}>
             {error}
           </p>
           <button type="button" className="secondary" onClick={() => setRetry((n) => n + 1)}>

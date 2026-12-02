@@ -3,6 +3,7 @@
  * 让用户把缺少可验证原标准的旧备注手工关联到当前标准或总备注，先展示合并结果再应用；不按旧序号自动关联。
  * EN: Displays review notes without current criterion links. Lets users manually link legacy notes lacking a verifiable standard to current criteria or general notes, previewing merged text before applying rather than linking by old index.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { DeliveryCriterion, DeliveryReview } from '../../../packages/contracts/src/workflow';
 import type { ReviewDraft } from './ReviewDraft';
@@ -94,7 +95,7 @@ export function UnlinkedReviewNotes({
             className="workflow-prose review-link-reading"
             role="region"
             aria-label={`旧备注 ${index + 1} 原标准全文`}
-            tabIndex={0}
+            ref={observeReadingOverflow}
           >
             {note.unknownStandard ? '旧标准内容未记录' : note.text}
           </p>
@@ -106,7 +107,7 @@ export function UnlinkedReviewNotes({
             className="workflow-prose review-link-reading"
             role="region"
             aria-label={`旧备注 ${index + 1} 原文全文`}
-            tabIndex={0}
+            ref={observeReadingOverflow}
           >
             {note.note}
           </p>
@@ -116,7 +117,7 @@ export function UnlinkedReviewNotes({
               className="unlinked-review-identity"
               role="region"
               aria-label={`旧备注 ${index + 1} 来源指纹全文`}
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {note.fingerprint
                 ? `来源指纹：${note.fingerprint}`
@@ -167,7 +168,7 @@ export function UnlinkedReviewNotes({
               className="unlinked-review-identity"
               role="region"
               aria-label="旧备注关联的当前交付版本全文"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               <div>
                 <dt>根任务版本</dt>
@@ -199,7 +200,7 @@ export function UnlinkedReviewNotes({
                 className="workflow-prose review-link-reading"
                 role="region"
                 aria-label="旧备注合并预览全文"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {merged}
               </p>

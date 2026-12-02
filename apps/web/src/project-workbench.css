@@ -15,6 +15,7 @@
   color: var(--text);
   container-type: inline-size;
 }
+.workbench-goal { max-width: var(--conversation-width); overflow-wrap: anywhere; color: var(--secondary); }
 .project-workbench-heading,
 .project-section-heading {
   display: flex;

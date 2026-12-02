@@ -3,6 +3,7 @@
  * 编辑项目技能选择及记忆，分别维护目录、权威修订和本地原稿；提交回执只清理仍匹配请求的输入，未知写入结果保留核对依据。
  * EN: Manages project memories and capabilities. Edits project capability selections and memories while separating catalog, authoritative revision, and local source; acknowledgements clear only matching input and unknown writes retain reconciliation evidence.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import { z } from 'zod';
 import type {
@@ -530,13 +531,13 @@ function IntelligenceEditor({
           取消读取{kind === 'capabilities' ? '能力' : '记忆'}
         </button>
       )}
-      {state.status !== 'ready' && retained && <span role="status">显示上次结果，当前状态尚未确认。</span>}
+      {state.status !== 'ready' && retained && <span>显示上次结果，当前状态尚未确认。</span>}
       {state.message && (
         <p
           className="field-error intelligence-reading"
           role="alert"
           aria-label={kind === 'capabilities' ? '能力读取错误全文' : '记忆读取错误全文'}
-          tabIndex={0}
+          ref={observeReadingOverflow}
         >
           {state.message}
         </p>
@@ -552,7 +553,7 @@ function IntelligenceEditor({
           选择项目可用的能力，保存经过确认的长期资料。每个任务保留创建时的配置；这里的修改不会替换旧任务依据。
         </p>
       </header>
-      {archived && <p role="status">项目已归档，可查看资料，暂不修改。</p>}
+      {archived && <p>项目已归档，可查看资料，暂不修改。</p>}
       {(draftError || parseError) && (
         <div className="intelligence-issue" role="alert">
           <p>{draftError || parseError}</p>
@@ -599,19 +600,19 @@ function IntelligenceEditor({
           )}
         </div>
       )}
-      {!loaded && !draftError && <p role="status">正在读取本机草稿…</p>}
+      {!loaded && !draftError && <p>正在读取本机草稿…</p>}
       {actionError && (
         <p
           className="field-error intelligence-reading"
           role="alert"
           aria-label="项目资料保存错误全文"
-          tabIndex={0}
+          ref={observeReadingOverflow}
         >
           {actionError}
         </p>
       )}
       {notice && (
-        <p className="intelligence-reading" role="status" aria-label="项目资料操作反馈全文" tabIndex={0}>
+        <p className="intelligence-reading" role="status" aria-label="项目资料操作反馈全文" ref={observeReadingOverflow}>
           {notice}
         </p>
       )}
@@ -682,7 +683,7 @@ function IntelligenceEditor({
                 内置 Skills · 显示{' '}
                 {view.catalog.builtinSkills.filter((item) => matched(item.name, item.description)).length} 项
               </legend>
-              <div className="intelligence-options" role="region" aria-label="内置 Skills 列表" tabIndex={0}>
+              <div className="intelligence-options" role="region" aria-label="内置 Skills 列表" ref={observeReadingOverflow}>
                 {view.catalog.builtinSkills
                   .filter((item) => matched(item.name, item.description))
                   .map((item) => (
@@ -718,7 +719,7 @@ function IntelligenceEditor({
                   className="intelligence-options"
                   role="region"
                   aria-label={`${{ skill: '导入 Skills', memory: '导入记忆', mcp: 'MCP 服务' }[kind]}列表`}
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                 >
                   {view.catalog.localItems
                     .filter((item) => item.kind === kind && matched(item.name, item.description))
@@ -787,7 +788,7 @@ function IntelligenceEditor({
                   className="intelligence-reading"
                   role="region"
                   aria-label="当前能力配置全部选择"
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                 >
                   当前配置：{capabilityNames(view.config)}
                 </p>
@@ -795,7 +796,7 @@ function IntelligenceEditor({
                   className="intelligence-reading"
                   role="region"
                   aria-label="本机能力草稿全部选择"
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                 >
                   我的选择：{capabilityNames(selection)}
                 </p>
@@ -1180,13 +1181,13 @@ function MemoryContent({ context, text, source }: { context: string; text: strin
     <div className="intelligence-content">
       <div>
         <span className="intelligence-content-label">正文</span>
-        <p className="intelligence-text" role="region" aria-label={`${context}正文`} tabIndex={0}>
+        <p className="intelligence-text" role="region" aria-label={`${context}正文`} ref={observeReadingOverflow}>
           {text}
         </p>
       </div>
       <div>
         <span className="intelligence-content-label">来源与核对说明</span>
-        <p className="intelligence-text" role="region" aria-label={`${context}来源`} tabIndex={0}>
+        <p className="intelligence-text" role="region" aria-label={`${context}来源`} ref={observeReadingOverflow}>
           {source}
         </p>
       </div>

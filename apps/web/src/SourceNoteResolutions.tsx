@@ -3,6 +3,7 @@
  * 为带入备注记录逐项复验、证据和处理结论，保存绑定四层版本依据；交付变化后保留输入并核对真实保存结果。
  * EN: Records source-note resolutions and their state. Records per-note retests, evidence, and resolutions with four-layer revision evidence; delivery changes retain input and require reconciliation of actual save outcomes.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import type {
   DeliveryCriterion,
@@ -284,7 +285,7 @@ export function SourceNoteResolutions({
       <p className="field-help">
         逐条对照当前标准和证据，由你登记处理结果。执行完成或采纳交付不会自动解决原意见。
       </p>
-      {reading && <p role="status">正在读取来源意见复验…</p>}
+      {reading && <p>正在读取来源意见复验…</p>}
       {!reading && current && !current.writable && (
         <p className="source-resolution-notice">当前来源意见仅供阅读，暂不能保存复验。</p>
       )}
@@ -295,7 +296,7 @@ export function SourceNoteResolutions({
       )}
       {error && (
         <div className="field-error workflow-read-error" role="alert">
-          <p className="source-resolution-reading" role="region" aria-label="来源复验问题全文" tabIndex={0}>
+          <p className="source-resolution-reading" role="region" aria-label="来源复验问题全文" ref={observeReadingOverflow}>
             {error}
           </p>
           <button
@@ -354,7 +355,7 @@ export function SourceNoteResolutions({
               className="source-resolution-reading source-resolution-original"
               role="region"
               aria-label={`原意见 ${row.noteIndex + 1} 完整内容`}
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               <ReviewSourceNoteBody note={row.sourceNote} compact />
             </div>
@@ -369,7 +370,7 @@ export function SourceNoteResolutions({
                   className="workflow-prose source-resolution-reading"
                   role="region"
                   aria-label={`意见 ${row.noteIndex + 1} 已保存处理说明`}
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                 >
                   {saved.note || '未附处理说明'}
                 </p>
@@ -378,7 +379,7 @@ export function SourceNoteResolutions({
                   className="workflow-prose source-resolution-reading"
                   role="region"
                   aria-label={`意见 ${row.noteIndex + 1} 已保存关联标准`}
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                 >
                   {saved.criterionText ?? '整体意见'}
                 </p>
@@ -397,7 +398,7 @@ export function SourceNoteResolutions({
                       className="source-resolution-reading"
                       role="region"
                       aria-label={`意见 ${row.noteIndex + 1} 已保存证据 ${e.index + 1} 全文`}
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       <div>
                         <dt>说明</dt>
@@ -542,7 +543,7 @@ export function SourceNoteResolutions({
                       className="workflow-prose source-resolution-reading"
                       role="region"
                       aria-label={`意见 ${row.noteIndex + 1} 本次关联标准全文`}
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       {item.criterionText ?? '整体意见'}
                     </p>
@@ -611,7 +612,7 @@ export function SourceNoteResolutions({
                     className="workflow-prose source-resolution-reading"
                     role="region"
                     aria-label={`其他来源保留草稿 ${index + 1} 全文`}
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     {item.note || '未填写处理说明'}
                   </p>

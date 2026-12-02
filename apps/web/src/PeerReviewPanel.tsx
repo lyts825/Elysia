@@ -3,6 +3,7 @@
  * 展示冻结策略、候选和逐轮评分，区分评分通过与目标最终完成；不代替服务端评审调度或写入最终结论。
  * EN: Displays peer-review rounds for a run. Displays frozen policy, candidates, and per-round scores while distinguishing passing scores from final goal completion, without scheduling reviews or writing final decisions.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useId } from 'react';
 import type { Run } from '../../../packages/contracts/src/index';
 import type { PeerReviewRound } from '../../../packages/contracts/src/peer-review';
@@ -79,7 +80,7 @@ export function PeerReviewPanel({ run }: { run: Run }) {
               className="peer-review-reading"
               role="region"
               aria-label={`第 ${round.candidate.round} 轮状态说明`}
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {round.reason}
             </p>
@@ -90,7 +91,7 @@ export function PeerReviewPanel({ run }: { run: Run }) {
               className="peer-review-reading"
               role="region"
               aria-label={`第 ${round.candidate.round} 轮候选输出全文`}
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               <p className="workflow-prose">{round.candidate.summary}</p>
               {!!round.candidate.requirements?.length && (
@@ -124,7 +125,7 @@ export function PeerReviewPanel({ run }: { run: Run }) {
                 className="peer-review-reading"
                 role="region"
                 aria-label={`${score.reviewerModel} 第 ${round.candidate.round} 轮评分全文`}
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 <p className="workflow-prose">{score.summary}</p>
                 <p className="field-help">评分时间：{score.submittedAt}</p>

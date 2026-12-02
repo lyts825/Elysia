@@ -3,6 +3,7 @@
  * 为看板原稿提供JSON备份、TXT保全及恢复预览，协调保护副本、跨窗口变化与关键写入阶段；底层格式和锁由备份模块实现。
  * EN: Provides complete project-draft backup and recovery UI. Provides JSON backups, TXT preservation, and restore previews while coordinating protection copies, cross-window changes, and critical writes; the backup module implements format and locking rules.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { WorkbenchCache } from './WorkbenchCache';
 import { projectBoardKey } from './ProjectBoardDraft';
@@ -603,9 +604,9 @@ export function ProjectDraftBackup({
             JSON，再选择文件恢复。
           </p>
           {!scope && <p className="field-error">工作台数据范围尚未确认，备份和恢复暂不可用。</p>}
-          {reading && <p role="status">正在读取工作台备份…</p>}
+          {reading && <p>正在读取工作台备份…</p>}
           {restorePhase === 'waiting' && (
-            <div className="project-draft-restore-wait" role="status">
+            <div className="project-draft-restore-wait">
               <p>正在等待恢复操作，尚未开始替换草稿。</p>
               <button
                 type="button"
@@ -620,7 +621,7 @@ export function ProjectDraftBackup({
           )}
           {restorePhase === 'critical' && <p role="status">正在核对并恢复草稿，本阶段不支持取消。</p>}
           {deletePhase === 'waiting' && (
-            <div className="project-draft-restore-wait" role="status">
+            <div className="project-draft-restore-wait">
               <p>正在等待副本删除操作，尚未开始删除。</p>
               <button
                 type="button"
@@ -666,7 +667,7 @@ export function ProjectDraftBackup({
               </p>
               <details className="project-draft-backup-content">
                 <summary>查看全部草稿内容</summary>
-                <pre tabIndex={0} role="region" aria-label="备份完整草稿原文">
+                <pre ref={observeReadingOverflow} role="region" aria-label="备份完整草稿原文">
                   {preview.backup.file.draftRaw || '（空草稿）'}
                 </pre>
               </details>

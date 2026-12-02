@@ -3,6 +3,7 @@
  * 区分候选、待加入和已加入的反馈备注，依据来源键去重并限制容量；选择结果写入上层续接草稿，不立即发送。
  * EN: Selects review feedback for subsequent work. Separates candidate, pending, and added feedback notes with provenance-key deduplication and size limits; choices update the parent continuation draft without immediate submission.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useId } from 'react';
 import type { DeliveryReview, ReviewSourceNote } from '../../../packages/contracts/src/workflow';
 import { readLocalReviewDraft, reviewCandidates, type ReviewCandidate } from './ReviewDraft';
@@ -117,7 +118,7 @@ export function ReviewFeedbackSelection({
           className="handoff-reading"
           role="region"
           aria-label={`${item.title}原标准与备注全文`}
-          tabIndex={0}
+          ref={observeReadingOverflow}
         >
           <ReviewSourceNoteBody note={item.source} compact showHeading={false} />
         </div>
@@ -156,10 +157,10 @@ export function ReviewFeedbackSelection({
         </div>
       </dl>
       <p className="field-help">列出数量仅含本次已读来源与本机草稿，历史备注另行展开查看。</p>
-      {reading && <p role="status">正在核对来源交付版本…</p>}
+      {reading && <p>正在核对来源交付版本…</p>}
       {error && (
         <div role="alert" className="field-error workflow-read-error handoff-read-error">
-          <p className="handoff-reading" role="region" aria-label="备注读取错误全文" tabIndex={0}>
+          <p className="handoff-reading" role="region" aria-label="备注读取错误全文" ref={observeReadingOverflow}>
             {error} 选择及备注草稿仍保留。
           </p>
           <button type="button" className="secondary" onClick={retry} disabled={disabled || reading}>
@@ -194,7 +195,7 @@ export function ReviewFeedbackSelection({
                 className="handoff-reading"
                 role="region"
                 aria-label={`待加入备注 ${index + 1} 全文`}
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 <ReviewSourceNoteBody note={note} compact />
               </div>
@@ -243,7 +244,7 @@ export function ReviewFeedbackSelection({
         </button>
       </div>
       {!!state.added.length && (
-        <div className="handoff-added-list" role="region" aria-label="已加入备注完整列表" tabIndex={0}>
+        <div className="handoff-added-list" role="region" aria-label="已加入备注完整列表" ref={observeReadingOverflow}>
           <ReviewSourceNotes
             notes={state.added}
             disabled={disabled}

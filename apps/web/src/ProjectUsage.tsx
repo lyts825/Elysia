@@ -3,6 +3,7 @@
  * 按同一快照版本浏览请求明细和聚合用量，费用按币种分组并保留未知状态；不把浏览器汇总当作计费结算写入。
  * EN: Displays project request and usage accounting. Browses request detail and usage aggregates under one snapshot version, separating currencies and unknown costs without writing browser summaries as billing settlements.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ProjectUsageSummary, ProjectUsageTotals } from '../../../packages/contracts/src/project-usage';
 import { useSurfaceClient } from './SurfaceClientContext';
@@ -188,7 +189,7 @@ export function ProjectUsage({ projectId, openRun }: { projectId: string; openRu
       </p>
       {loading && (
         <div className="project-usage-read-state">
-          <p role="status">正在读取项目用量…</p>
+          <p>正在读取项目用量…</p>
           <button type="button" className="secondary" onClick={cancel}>
             取消本次读取
           </button>
@@ -203,7 +204,7 @@ export function ProjectUsage({ projectId, openRun }: { projectId: string; openRu
         <p
           className="field-error project-usage-reading"
           role="alert"
-          tabIndex={0}
+          ref={observeReadingOverflow}
           aria-label="项目用量读取失败全文"
         >
           {error}
@@ -221,7 +222,7 @@ export function ProjectUsage({ projectId, openRun }: { projectId: string; openRu
       {value && (
         <>
           {read.status !== 'ready' && (
-            <p className="field-help project-usage-previous" role="status">
+            <p className="field-help project-usage-previous">
               下方为上次读取结果，仍显示第 {position.trail.length + 1} 页；当前统计尚未重新确认。
             </p>
           )}
@@ -245,7 +246,7 @@ export function ProjectUsage({ projectId, openRun }: { projectId: string; openRu
             <summary>统计版本与项目标识</summary>
             <dl
               className="project-usage-identity project-usage-reading"
-              tabIndex={0}
+              ref={observeReadingOverflow}
               role="region"
               aria-label="项目用量完整统计版本与标识"
             >
@@ -287,7 +288,7 @@ export function ProjectUsage({ projectId, openRun }: { projectId: string; openRu
                 </div>
                 <dl
                   className="project-usage-identity project-usage-reading"
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                   role="region"
                   aria-label={`第 ${i + 1} 项连接完整名称与模型`}
                 >
@@ -325,7 +326,7 @@ export function ProjectUsage({ projectId, openRun }: { projectId: string; openRu
                 <h4
                   id={`${identity}-run-${i}`}
                   className="project-usage-reading"
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                   aria-label={`本页第 ${i + 1} 条任务完整名称`}
                 >
                   {run.title}

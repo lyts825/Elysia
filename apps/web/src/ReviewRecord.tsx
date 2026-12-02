@@ -3,6 +3,7 @@
  * 完整展示单次审计状态、标准结论、证据与原文入口，保留未知和不完整信息；不重算审计结果。
  * EN: Displays one historical delivery-review record. Displays one audit state, criterion conclusions, evidence, and raw-text controls while retaining unknown/incomplete information without recomputing the verdict.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import type { ReactNode } from 'react';
 import type { DeliveryReviewHistoryDetail } from '../../../packages/contracts/src/workflow';
 import { DeliveryChanges } from './DeliveryChanges';
@@ -39,7 +40,7 @@ export function ReviewRecord({
       <dl className="review-entry-summary" aria-label="历史复核记录摘要">
         <div>
           <dt>复核时间</dt>
-          <dd className="review-entry-time" tabIndex={0} aria-label="历史复核完整时间">
+          <dd className="review-entry-time" ref={observeReadingOverflow} aria-label="历史复核完整时间">
             {value.review.reviewedAt}
           </dd>
         </div>
@@ -75,7 +76,7 @@ export function ReviewRecord({
                 className="workflow-prose review-record-reading"
                 role="region"
                 aria-label="历史整体备注全文"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {value.review.note}
               </p>
@@ -96,7 +97,7 @@ export function ReviewRecord({
                       className="workflow-prose review-record-reading"
                       role="region"
                       aria-label={`原第 ${note.index + 1} 项标准全文`}
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       {note.criterionText ?? '旧标准内容未记录'}
                     </p>
@@ -105,7 +106,7 @@ export function ReviewRecord({
                       className="workflow-prose review-record-reading"
                       role="region"
                       aria-label={`原第 ${note.index + 1} 项意见全文`}
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       {note.note}
                     </p>
@@ -122,7 +123,7 @@ export function ReviewRecord({
           className="review-record-reading review-entry-origin-fields"
           role="region"
           aria-label="历史复核版本与来源全文"
-          tabIndex={0}
+          ref={observeReadingOverflow}
         >
           <div>
             <dt>复核记录标识</dt>

@@ -3,6 +3,7 @@
  * 从看板交付项及其运行结果推导可读下一步，按明确状态映射展示；不新增持久待办或改变交付判定。
  * EN: Builds project to-dos from delivery items. Derives readable next steps from board items and run results through explicit state mappings, without creating persisted todos or changing delivery decisions.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import type {
   ProjectDeliveryBoard,
   ProjectDeliveryItem,
@@ -171,10 +172,10 @@ export function ProjectTodos({
               <span>{item.required ? '必需' : '可选'}</span>
               <span className="project-readiness">{projectTodoLabels[todo.category]}</span>
             </div>
-            <div className="project-todo-reading" role="region" aria-label="待办交付项完整名称" tabIndex={0}>
+            <div className="project-todo-reading" role="region" aria-label="待办交付项完整名称" ref={observeReadingOverflow}>
               <h3 id={`${id}-title-${index}`}>{item.title}</h3>
             </div>
-            <div className="project-todo-reading" role="region" aria-label="待办原因全文" tabIndex={0}>
+            <div className="project-todo-reading" role="region" aria-label="待办原因全文" ref={observeReadingOverflow}>
               <p>{todo.reason}</p>
             </div>
           </div>

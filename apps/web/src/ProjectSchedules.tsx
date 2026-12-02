@@ -3,6 +3,7 @@
  * 把列表基线、来源模板预览与持久草稿分开管理，创建或更新携带精确版本；未知写入保留原命令，启用执行与删除均需对应确认。
  * EN: Manages scheduled project execution. Separates list baseline, source preview, and persisted draft with revision-bound create/update commands; unknown writes retain the exact command and execution/deletion require their respective acknowledgements.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import {
@@ -576,7 +577,7 @@ function ProjectSchedulePanel({ projectId, cache, archived = false, openRun }: P
           </button>
         </div>
       </header>
-      {archived && <p role="status">项目已归档；定时任务只读，到期检查会暂停调度。</p>}
+      {archived && <p>项目已归档；定时任务只读，到期检查会暂停调度。</p>}
       {(readError || actionError || draftError || parseError) && (
         <p className="field-error" role="alert">
           {readError || actionError || draftError || parseError}
@@ -877,7 +878,7 @@ function ProjectSchedulePanel({ projectId, cache, archived = false, openRun }: P
                 {shown.template.sourceTitle} · {shown.template.provider.label} /{' '}
                 {shown.template.provider.model}
               </p>
-              <p className="schedule-objective" role="region" aria-label="定时任务完整目标" tabIndex={0}>
+              <p className="schedule-objective" role="region" aria-label="定时任务完整目标" ref={observeReadingOverflow}>
                 {shown.template.objective}
               </p>
               <p>
@@ -901,7 +902,7 @@ function ProjectSchedulePanel({ projectId, cache, archived = false, openRun }: P
               </p>
               <details>
                 <summary>完整任务约定、执行限制与上下文策略</summary>
-                <pre tabIndex={0} role="region" aria-label="完整任务约定、执行限制与上下文策略">
+                <pre ref={observeReadingOverflow} role="region" aria-label="完整任务约定、执行限制与上下文策略">
                   {JSON.stringify(
                     {
                       contract: shown.template.contract,

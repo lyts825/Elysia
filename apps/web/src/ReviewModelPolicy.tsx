@@ -72,7 +72,7 @@ export function ReviewModelPolicy({
       {confirming && (
         <Modal title="确认允许同模型审计" close={close} className="review-policy-confirm-modal">
           <div className="form-body review-policy-confirmation">
-            <p className="review-policy-pending" id={`${helpId}-pending`} role="status">
+            <p className="review-policy-pending" id={`${helpId}-pending`}>
               {disabled ? '当前表单暂不可调整，可以返回核对。' : '本次开启选择尚未确认。'}
             </p>
             <section aria-label="同模型审计的影响" id={`${helpId}-impact`}>

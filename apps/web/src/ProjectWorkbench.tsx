@@ -40,7 +40,7 @@ import { projectPlanImportDraft, projectPlanImportPreflight } from './project-pl
 import { ProjectBoardItem, readinessLabels } from './ProjectBoardItem';
 import { ProjectRunList } from './ProjectRunList';
 import { ProjectManifests } from './ProjectManifests';
-import { ProjectTodos } from './ProjectTodos';
+import { ProjectTodos, projectTodo } from './ProjectTodos';
 import { ProjectLaunchDraft } from './ProjectLaunchDraft';
 import { ProjectUsage } from './ProjectUsage';
 import { ProjectIntelligence } from './ProjectIntelligence';
@@ -426,9 +426,18 @@ export function ProjectWorkbench({
         <div>
           <p className="project-eyebrow">项目交付工作台</p>
           <h1>{project.name}</h1>
-          <p>从项目目标到可追溯的交付清单。</p>
+          <p className="workbench-goal">{board ? board.goal || '尚未填写项目目标' : loading ? '正在读取项目目标…' : '项目目标尚未读取'}</p>
         </div>
         <div className="project-actions">
+          <button
+            type="button"
+            className="primary"
+            aria-expanded={!!draft?.freeOpen}
+            disabled={!draft}
+            onClick={() => change((value) => ({ ...value, freeOpen: !value.freeOpen }))}
+          >
+            {draft?.freeOpen ? '收起新建任务' : '新建任务'}
+          </button>
           <button
             type="button"
             className="secondary"
@@ -437,14 +446,7 @@ export function ProjectWorkbench({
           >
             {loading ? '正在读取…' : '刷新项目状态'}
           </button>
-          <button
-            type="button"
-            className="secondary"
-            disabled={!draft}
-            onClick={() => change((value) => ({ ...value, freeOpen: !value.freeOpen }))}
-          >
-            自由新建任务
-          </button>
+
           <button type="button" className="secondary" onClick={openTaskCenter}>
             任务中心
           </button>
@@ -469,6 +471,23 @@ export function ProjectWorkbench({
           </button>
         </div>
       </header>
+      {board && (<div className="project-counts">
+            <span>
+              <b>
+                {board.counts.requiredReady}/{board.counts.required}
+              </b>{' '}
+              必需项可交付
+            </span>
+            <span>
+              <b>
+                {board.counts.ready}/{board.counts.total}
+              </b>{' '}
+              全部交付项可交付
+            </span>
+            {board.counts.unavailable > 0 && <span>有 {board.counts.unavailable} 项读取情况未知</span>}
+          <span><b>{board.items.filter(item => !!projectTodo(item)).length}</b> 项已读交付待办</span>
+            {readError && <span>保留上次已读结果</span>}
+          </div>)}
       {intelligenceOpen && (
         <ProjectIntelligence
           key={`intelligence:${project.id}`}
@@ -564,27 +583,12 @@ export function ProjectWorkbench({
           )}
         </div>
       )}
-      {!draft && !parseError && <p role="status">正在读取此项目的工作台草稿…</p>}
+      {!draft && !parseError && <p>正在读取此项目的工作台草稿…</p>}
       {board && draft && (
         <>
           {board.archived && (
             <p className="field-help">项目已归档，可查看历史与草稿。恢复项目后才能修改交付计划。</p>
           )}
-          <div className="project-counts">
-            <span>
-              <b>
-                {board.counts.requiredReady}/{board.counts.required}
-              </b>{' '}
-              必需项可交付
-            </span>
-            <span>
-              <b>
-                {board.counts.ready}/{board.counts.total}
-              </b>{' '}
-              全部交付项
-            </span>
-            {board.counts.unavailable > 0 && <span>有 {board.counts.unavailable} 项读取情况未知</span>}
-          </div>
           <dl className="project-workbench-basis" aria-label="工作台已读计划与本机草稿依据">
             <div>
               <dt>已读计划</dt>
@@ -841,7 +845,7 @@ export function ProjectWorkbench({
                       <option value="ready">可交付</option>
                     </select>
                   </label>
-                  <p className="field-help project-item-range" role="status">
+                  <p className="field-help project-item-range">
                     当前筛选显示 {visibleItems.length} / {board.items.length} 个已读交付项。
                     {board.items.some((item) => item.id === draft!.selected) &&
                       !visibleItems.some((item) => item.id === draft!.selected) &&

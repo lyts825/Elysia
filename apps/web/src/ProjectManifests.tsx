@@ -3,6 +3,7 @@
  * 从当前产物候选生成冻结交付清单并浏览历史、详情与保存包入口；分页和选择均绑定项目、运行或清单版本，过期数据不可直接提交。
  * EN: Prepares and browses frozen project manifests. Builds frozen delivery manifests from current artifact candidates and browses history/details/archive controls; pages and selections are revision-bound and stale data cannot be submitted directly.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import type {
   ProjectDeliveryBoard,
@@ -140,7 +141,7 @@ function ArtifactSelection({
           <p className="field-help">只冻结名称、版本、哈希等元数据，不保存文件正文。</p>
           {loading && (
             <div className="project-actions">
-              <p role="status">正在读取元数据…</p>
+              <p>正在读取元数据…</p>
               <button type="button" className="secondary" onClick={cancel}>
                 取消本次元数据读取
               </button>
@@ -155,7 +156,7 @@ function ArtifactSelection({
                 className="manifest-reading"
                 role="region"
                 aria-label="产物元数据读取错误完整内容"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {error}
               </p>
@@ -182,7 +183,7 @@ function ArtifactSelection({
               className="manifest-artifact-options"
               role="region"
               aria-label="本页产物元数据候选"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {page?.artifacts.map((artifact, index) => (
                 <article className="manifest-artifact-option" key={artifact.id}>
@@ -214,7 +215,7 @@ function ArtifactSelection({
                     className="manifest-reading manifest-artifact-metadata"
                     role="region"
                     aria-label={`产物 ${index + 1} 完整名称与哈希`}
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     <p>{artifact.name}</p>
                     <small>哈希：{artifact.hash}</small>
@@ -560,9 +561,9 @@ export function ProjectManifests({
               列出当前可确定的阻塞条件；每个纳入项先处理当前首个条件，再重读后核对。产物元数据可不选，提交时仍会核验最新版本与所选元数据。
             </p>
             {board.archived && (
-              <p role="status">项目已归档，不能冻结新清单。请在「项目与归档」中恢复项目，再重读项目状态。</p>
+              <p>项目已归档，不能冻结新清单。请在「项目与归档」中恢复项目，再重读项目状态。</p>
             )}
-            {busy && !unavailable && <p role="status">正在处理项目操作，请等待完成后再核对冻结条件。</p>}
+            {busy && !unavailable && <p>正在处理项目操作，请等待完成后再核对冻结条件。</p>}
             {readiness.blockers.length > 0 ? (
               <>
                 <p role="status">
@@ -575,7 +576,7 @@ export function ProjectManifests({
                         className="manifest-reading"
                         role="region"
                         aria-label="冻结阻塞原因完整内容"
-                        tabIndex={0}
+                        ref={observeReadingOverflow}
                       >
                         {blocker.reason}
                       </p>
@@ -592,7 +593,7 @@ export function ProjectManifests({
                 </ul>
               </>
             ) : (
-              readiness.canFreeze && <p role="status">当前已知条件已满足，可以提交冻结核验。</p>
+              readiness.canFreeze && <p>当前已知条件已满足，可以提交冻结核验。</p>
             )}
           </section>
           <label className="manifest-title-field">
@@ -618,7 +619,7 @@ export function ProjectManifests({
             .filter((id) => !board.items.some((item) => item.id === id))
             .map((id) => (
               <div key={id} className="field-error manifest-removed-selection">
-                <p className="manifest-reading" role="region" aria-label="失效交付项完整标识" tabIndex={0}>
+                <p className="manifest-reading" role="region" aria-label="失效交付项完整标识" ref={observeReadingOverflow}>
                   原选交付项已不在当前计划中：{id}
                 </p>
                 <button
@@ -685,7 +686,7 @@ export function ProjectManifests({
                   className="manifest-reading manifest-item-title"
                   role="region"
                   aria-label={`交付项 ${index + 1} 完整名称`}
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                 >
                   {item.title}
                 </p>
@@ -699,7 +700,7 @@ export function ProjectManifests({
                       className="manifest-reading"
                       role="region"
                       aria-label={`交付项 ${index + 1} 当前候选完整名称`}
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       {item.current.title}
                     </p>
@@ -763,7 +764,7 @@ export function ProjectManifests({
         <h3>已冻结清单</h3>
         {loading && (
           <div className="project-actions">
-            <p role="status">正在读取历史…</p>
+            <p>正在读取历史…</p>
             <button type="button" className="secondary" onClick={cancelHistory}>
               取消本次清单历史读取
             </button>
@@ -778,7 +779,7 @@ export function ProjectManifests({
               className="manifest-reading"
               role="region"
               aria-label="冻结清单历史读取错误完整内容"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {error}
             </p>
@@ -802,7 +803,7 @@ export function ProjectManifests({
           </p>
         )}
         {!!page?.items.length && (
-          <div className="manifest-history-list" role="group" aria-label="本页已冻结清单" tabIndex={0}>
+          <div className="manifest-history-list" role="group" aria-label="本页已冻结清单" ref={observeReadingOverflow}>
             {page?.items.map((item) => (
               <button
                 type="button"
@@ -865,14 +866,14 @@ export function ProjectManifests({
           className="project-manifest-detail"
           aria-label="冻结清单详情"
         >
-          {detailLoading && <p role="status">正在读取冻结依据与当前记录状态…</p>}
+          {detailLoading && <p>正在读取冻结依据与当前记录状态…</p>}
           {detailError && (
             <div className="field-error" role="alert">
               <p
                 className="manifest-reading"
                 role="region"
                 aria-label="冻结清单详情读取错误完整内容"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {detailError}
                 {detail && ' 下方保留该清单上次读取的冻结依据，原任务与产物的当前状态尚未确认。'}
@@ -881,7 +882,7 @@ export function ProjectManifests({
           )}
           {downloadError && (
             <div className="field-error" role="alert">
-              <p className="manifest-reading" role="region" aria-label="清单下载错误完整内容" tabIndex={0}>
+              <p className="manifest-reading" role="region" aria-label="清单下载错误完整内容" ref={observeReadingOverflow}>
                 {downloadError}
               </p>
             </div>
@@ -896,7 +897,7 @@ export function ProjectManifests({
                 className="manifest-reading manifest-detail-title"
                 role="region"
                 aria-label="所选冻结清单完整名称"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {detail.manifest.title}
               </p>
@@ -909,7 +910,7 @@ export function ProjectManifests({
                 className="project-prose manifest-reading"
                 role="region"
                 aria-label="冻结的项目目标完整内容"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {detail.manifest.goal}
               </p>
@@ -949,7 +950,7 @@ export function ProjectManifests({
                       className="manifest-reading manifest-item-title"
                       role="region"
                       aria-label={`冻结交付项 ${index + 1} 完整名称`}
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       {entry.item.title}
                     </p>
@@ -958,7 +959,7 @@ export function ProjectManifests({
                       className="manifest-reading"
                       role="region"
                       aria-label={`冻结交付项 ${index + 1} 全部项目标准`}
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       {entry.item.acceptanceCriteria.map((text, i) => (
                         <li key={i}>{text}</li>
@@ -972,7 +973,7 @@ export function ProjectManifests({
                       className="manifest-reading"
                       role="region"
                       aria-label={`冻结交付项 ${index + 1} 任务完整名称`}
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       {entry.run.title}
                     </p>
@@ -980,7 +981,7 @@ export function ProjectManifests({
                       className="project-prose manifest-reading"
                       role="region"
                       aria-label={`冻结交付项 ${index + 1} 完整复核意见`}
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       {entry.review.note || '未填写复核意见。'}
                     </p>
@@ -1008,7 +1009,7 @@ export function ProjectManifests({
                           className="manifest-reading"
                           role="region"
                           aria-label="冻结产物完整名称与哈希"
-                          tabIndex={0}
+                          ref={observeReadingOverflow}
                         >
                           <strong>
                             {artifact.name} · v{artifact.version}
@@ -1037,7 +1038,7 @@ export function ProjectManifests({
                         className="manifest-reading"
                         role="region"
                         aria-label={`冻结交付项 ${index + 1} 全部冻结依据`}
-                        tabIndex={0}
+                        ref={observeReadingOverflow}
                       >
                         {JSON.stringify(
                           {

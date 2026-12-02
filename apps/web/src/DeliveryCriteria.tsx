@@ -3,6 +3,7 @@
  * 逐页展示验收项及其证据，把所有读取绑定到运行与根修订基线；版本变化保留已读内容并请求重新核对。
  * EN: Displays delivery acceptance criteria and their evidence. Paginates criteria and evidence against a shared run/root-revision baseline, retaining loaded content and requesting review when revisions change.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   DeliveryCriterion,
@@ -131,7 +132,7 @@ export function DeliveryCriteria({
         />
       ))}
       <div className="workflow-pagination" aria-label="验收项分页">
-        <span className="workflow-pagination-summary" role="status">
+        <span className="workflow-pagination-summary">
           {page.total
             ? `验收项 ${page.offset + 1}–${page.offset + value.criteria.length} / ${page.total}`
             : '没有登记的验收项'}
@@ -162,7 +163,7 @@ export function DeliveryCriteria({
           className="workflow-read-error delivery-criteria-reading"
           role="alert"
           aria-label="验收项读取错误全文"
-          tabIndex={0}
+          ref={observeReadingOverflow}
         >
           {reader.error} 请重试翻页，已读内容已保留。
         </p>
@@ -220,14 +221,14 @@ function CriterionEvidence({
         className="workflow-prose delivery-criteria-reading"
         role="region"
         aria-label={`第 ${criterion.index + 1} 项验收标准全文`}
-        tabIndex={0}
+        ref={observeReadingOverflow}
       >
         {criterion.text}
       </p>
       {criterion.evidenceTotal === 0 ? (
         <p className="field-help">此项尚无关联证据，请结合产物复核。</p>
       ) : (
-        <p className="field-help" role="status">
+        <p className="field-help">
           {value.evidence.length
             ? `证据 ${page.offset + 1}–${page.offset + value.evidence.length} / ${criterion.evidenceTotal}`
             : `已登记 ${criterion.evidenceTotal} 条证据，尚未载入。`}
@@ -239,7 +240,7 @@ function CriterionEvidence({
           className="delivery-criterion-evidence"
           role="region"
           aria-label={`第 ${criterion.index + 1} 项已读证据全文`}
-          tabIndex={0}
+          ref={observeReadingOverflow}
         >
           {value.evidence.map(evidence)}
         </div>
@@ -269,7 +270,7 @@ function CriterionEvidence({
           className="workflow-read-error delivery-criteria-reading"
           role="alert"
           aria-label={`第 ${criterion.index + 1} 项证据读取错误全文`}
-          tabIndex={0}
+          ref={observeReadingOverflow}
         >
           {reader.error} 请重试读取，已读内容已保留。
         </p>

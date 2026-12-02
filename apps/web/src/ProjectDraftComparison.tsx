@@ -3,6 +3,7 @@
  * 将三方合并结果按字段展示并收集冲突选择，保留原始、本地和当前值；实际合并算法和保存由专用模块处理。
  * EN: Displays baseline/current/local draft comparisons. Displays three-way merge differences by field and collects conflict choices while preserving original/local/current values; dedicated modules perform merging and saving.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { differenceText, type MergeChoice, type ProjectDraftDifference } from './ProjectDraftMerge';
 import './project-draft-comparison.css';
 
@@ -47,7 +48,7 @@ export function ProjectDraftComparison({
               <div
                 className="project-difference-content"
                 role="region"
-                tabIndex={0}
+                ref={observeReadingOverflow}
                 aria-label={`${row.label}：原始基线内容`}
               >
                 <p>{differenceText(row.original, row.unknownBaseline)}</p>
@@ -58,7 +59,7 @@ export function ProjectDraftComparison({
               <div
                 className="project-difference-content"
                 role="region"
-                tabIndex={0}
+                ref={observeReadingOverflow}
                 aria-label={`${row.label}：当前计划内容`}
               >
                 <p>{differenceText(row.current)}</p>
@@ -69,7 +70,7 @@ export function ProjectDraftComparison({
               <div
                 className="project-difference-content"
                 role="region"
-                tabIndex={0}
+                ref={observeReadingOverflow}
                 aria-label={`${row.label}：本人草稿内容`}
               >
                 <p>{differenceText(row.mine)}</p>

@@ -3,6 +3,7 @@
  * 维护交付项启动内容及其与当前看板的同步、比较和恢复，运行设置中的实际要求优先；启动请求由工作台提交。
  * EN: Edits launch drafts for project delivery items. Maintains deliverable launch content with board synchronization, comparison, and recovery, preferring effective requirements in run setup; the workbench submits launch requests.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useId, useState } from 'react';
 import type { ProjectDeliveryBoard } from '../../../packages/contracts/src/project-delivery';
 import { itemLaunchContent, type ProjectBoardDraft, type ProjectLaunchContent } from './ProjectBoardDraft';
@@ -106,7 +107,7 @@ export function ProjectLaunchDraft({
         className="project-launch-reading project-launch-title"
         role="region"
         id={`${headingId}-title`}
-        tabIndex={0}
+        ref={observeReadingOverflow}
         aria-label="创建草稿完整任务名称"
       >
         {draft.title}
@@ -138,7 +139,7 @@ export function ProjectLaunchDraft({
         <p
           className="field-error project-launch-reading"
           role="alert"
-          tabIndex={0}
+          ref={observeReadingOverflow}
           aria-label="创建配置读取错误全文"
         >
           {parseError}
@@ -148,7 +149,7 @@ export function ProjectLaunchDraft({
         <p
           className="field-error project-launch-reading"
           role="alert"
-          tabIndex={0}
+          ref={observeReadingOverflow}
           aria-label="创建草稿保存错误全文"
         >
           {applyError}
@@ -233,7 +234,7 @@ export function ProjectLaunchDraft({
               <p
                 className="project-prose project-launch-reading"
                 role="region"
-                tabIndex={0}
+                ref={observeReadingOverflow}
                 aria-label="本次保留的任务目标全文"
               >
                 {mine.objective || '（空）'}
@@ -246,7 +247,7 @@ export function ProjectLaunchDraft({
               <p
                 className="project-prose project-launch-reading"
                 role="region"
-                tabIndex={0}
+                ref={observeReadingOverflow}
                 aria-label="本次保留的交付物全文"
               >
                 {mine.deliverables || '（空）'}
@@ -259,7 +260,7 @@ export function ProjectLaunchDraft({
               <p
                 className="project-prose project-launch-reading"
                 role="region"
-                tabIndex={0}
+                ref={observeReadingOverflow}
                 aria-label="本次保留的验收标准全文"
               >
                 {mine.acceptanceCriteria || '（空）'}

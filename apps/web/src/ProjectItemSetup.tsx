@@ -3,6 +3,7 @@
  * 将交付项目标和运行设置组合为启动草稿，复用验证和缓存写入；不直接创建或更换该交付项的当前运行。
  * EN: Edits task creation derived from a delivery item. Combines a deliverable objective and run settings into a launch draft with shared validation/cache writes, without directly creating or replacing its current run.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useId, useRef, useState } from 'react';
 import type { ContextPolicy } from '../../../packages/contracts/src/index';
 import { RunModal } from './RunSetupModal';
@@ -102,7 +103,7 @@ export function ProjectItemSetup({
           <p
             className="field-error project-item-setup-reading"
             role="alert"
-            tabIndex={0}
+            ref={observeReadingOverflow}
             aria-label="交付项创建草稿读取错误全文"
           >
             {first.current.error || '没有可用的交付项创建草稿，请返回项目工作台。'}
@@ -137,7 +138,7 @@ export function ProjectItemSetup({
           <p
             className="project-item-setup-reading project-item-setup-title"
             role="region"
-            tabIndex={0}
+            ref={observeReadingOverflow}
             aria-label="来源交付项完整名称"
           >
             {launch.title}
@@ -155,7 +156,7 @@ export function ProjectItemSetup({
           <p className="field-help">
             核对目标、交付物、权限与预算后明确创建。允许调整本次执行要求；创建只关联为候选，不代表已符合项目标准。
           </p>
-          <p className="project-item-setup-state" id={`${objectiveHelpId}-state`} role="status">
+          <p className="project-item-setup-state" id={`${objectiveHelpId}-state`}>
             {busy
               ? '正在处理本次任务配置，请等待。'
               : error
@@ -197,7 +198,7 @@ export function ProjectItemSetup({
             <p
               className="field-error project-item-setup-reading"
               role="alert"
-              tabIndex={0}
+              ref={observeReadingOverflow}
               aria-label="交付项创建草稿保存错误全文"
             >
               {error}

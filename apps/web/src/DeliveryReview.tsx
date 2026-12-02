@@ -3,6 +3,7 @@
  * 组织交付快照、差异、证据、评审和用户复核入口，并协调预览焦点；写入权限与版本一致性仍由各专用流程校验。
  * EN: Displays delivery validation and review controls. Composes delivery snapshots, differences, evidence, reviews, and user feedback with preview-focus coordination; dedicated flows still validate write authority and revision consistency.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { ActionBar } from './ActionBar';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { DeliveryReview as Delivery, SourceArtifact } from '../../../packages/contracts/src/workflow';
@@ -140,7 +141,7 @@ export function DeliveryReview({
         <div className="form-body workflow-body delivery-overview">
           {error && (
             <div role="alert" className="delivery-overview-error">
-              <p className="field-error delivery-overview-reading" tabIndex={0} aria-label="交付读取失败详情">
+              <p className="field-error delivery-overview-reading" ref={observeReadingOverflow} aria-label="交付读取失败详情">
                 {error}
               </p>
               <button className="text-button" onClick={() => setRetry((v) => v + 1)}>
@@ -148,7 +149,7 @@ export function DeliveryReview({
               </button>
             </div>
           )}
-          {reading && value && <p role="status">正在重新读取，已读内容与备注保留…</p>}
+          {reading && value && <p>正在重新读取，已读内容与备注保留…</p>}
           {reading && (
             <DeliveryReadProgress
               progress={progress}
@@ -165,7 +166,7 @@ export function DeliveryReview({
           )}
           {value && (
             <>
-              <p className="field-help delivery-overview-reading" tabIndex={0} aria-label="交付核验范围说明">
+              <p className="field-help delivery-overview-reading" ref={observeReadingOverflow} aria-label="交付核验范围说明">
                 {value.limitation}
               </p>
               {value.summary && (
@@ -173,7 +174,7 @@ export function DeliveryReview({
                   <h3>交付摘要</h3>
                   <p
                     className="workflow-prose delivery-overview-reading"
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                     aria-label="交付摘要全文"
                   >
                     {value.summary}
@@ -277,7 +278,7 @@ export function DeliveryReview({
               </section>
               {preview && (
                 <section className="workflow-preview" aria-label="所选产物预览">
-                  <p className="delivery-overview-reading" tabIndex={0} aria-label="所选产物完整名称">
+                  <p className="delivery-overview-reading" ref={observeReadingOverflow} aria-label="所选产物完整名称">
                     {preview.name}
                   </p>
                   <div className="workflow-actions">
@@ -491,7 +492,7 @@ function CommandEvidence({ runId, operationId }: { runId: string; operationId: s
           <div className="delivery-overview-error" role="alert">
             <p
               className="field-error delivery-overview-reading"
-              tabIndex={0}
+              ref={observeReadingOverflow}
               aria-label="命令证据读取失败详情"
             >
               {error}
@@ -511,7 +512,7 @@ function CommandEvidence({ runId, operationId }: { runId: string; operationId: s
             focused
           />
         ) : (
-          <p role="status">正在读取命令记录…</p>
+          <p>正在读取命令记录…</p>
         ))}
     </div>
   );

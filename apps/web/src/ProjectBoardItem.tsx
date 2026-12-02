@@ -3,6 +3,7 @@
  * 围绕单个交付项展示状态、准备阻碍和可用动作，向父组件报告选择与启动意图；不自行计算运行的权威结论。
  * EN: Displays a project delivery item and readiness. Shows state, readiness blockers, and actions for one deliverable and reports selection/launch intent; authoritative run conclusions are supplied externally.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useState } from 'react';
 import type {
   ProjectDeliveryBoard,
@@ -115,7 +116,7 @@ export function ProjectBoardItem({
           className="project-prose project-item-reading"
           role="region"
           aria-label="交付项完整说明"
-          tabIndex={0}
+          ref={observeReadingOverflow}
         >
           {item.description}
         </p>
@@ -125,7 +126,7 @@ export function ProjectBoardItem({
           <h3>
             交付物 <span className="project-item-count">{item.deliverables.length} 项</span>
           </h3>
-          <div className="project-item-reading" role="region" aria-label="项目交付物全文" tabIndex={0}>
+          <div className="project-item-reading" role="region" aria-label="项目交付物全文" ref={observeReadingOverflow}>
             <ol>
               {item.deliverables.map((line, index) => (
                 <li key={index}>{line}</li>
@@ -137,7 +138,7 @@ export function ProjectBoardItem({
           <h3>
             项目验收标准 <span className="project-item-count">{item.acceptanceCriteria.length} 项</span>
           </h3>
-          <div className="project-item-reading" role="region" aria-label="项目验收标准全文" tabIndex={0}>
+          <div className="project-item-reading" role="region" aria-label="项目验收标准全文" ref={observeReadingOverflow}>
             <ol>
               {item.acceptanceCriteria.map((line, index) => (
                 <li key={index}>{line}</li>
@@ -244,7 +245,7 @@ export function ProjectBoardItem({
                 className="field-error project-read-error"
                 role="alert"
                 aria-label="当前候选读取问题"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {current.issue}
               </p>
@@ -318,7 +319,7 @@ export function ProjectBoardItem({
                   className="project-prose project-item-reading"
                   role="region"
                   aria-label="已保存的符合性说明全文"
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                 >
                   {item.confirmation.note}
                 </p>
@@ -328,9 +329,9 @@ export function ProjectBoardItem({
         )}
       </section>
       <h3>关联执行 · {item.attemptCount} 次</h3>
-      {loading && <p role="status">正在读取关联执行…</p>}
+      {loading && <p>正在读取关联执行…</p>}
       {error && (
-        <p className="field-error project-read-error" role="alert" aria-label="关联执行读取问题" tabIndex={0}>
+        <p className="field-error project-read-error" role="alert" aria-label="关联执行读取问题" ref={observeReadingOverflow}>
           {error}
         </p>
       )}
@@ -368,7 +369,7 @@ export function ProjectBoardItem({
                 className="field-error project-read-error"
                 role="alert"
                 aria-label={`本页尝试 ${index + 1} 读取问题全文`}
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {attempt.issue}
               </p>

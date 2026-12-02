@@ -3,6 +3,7 @@
  * 按项目目录展示运行及其执行、交付、复核状态，复用服务端状态标签；打开、归档和关联动作由父组件提供。
  * EN: Displays paged project tasks and status. Displays project runs with execution/delivery/review status from server records; parent callbacks provide opening, archiving, and association actions.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { TaskCenterPage } from '../../../packages/contracts/src/task-center';
 import { useSurfaceClient } from './SurfaceClientContext';
@@ -91,9 +92,9 @@ export function ProjectRunList({
           ? '只关联你明确选择的本项目任务；关联不会改写任务，也不会自动判定交付。'
           : '此处包含本项目任务；未关联交付项的自由任务也可继续使用。'}
       </p>
-      {loading && <p role="status">正在读取项目任务…</p>}
+      {loading && <p>正在读取项目任务…</p>}
       {error && (
-        <p className="field-error project-read-error" role="alert" aria-label="项目任务读取问题" tabIndex={0}>
+        <p className="field-error project-read-error" role="alert" aria-label="项目任务读取问题" ref={observeReadingOverflow}>
           {error}
         </p>
       )}
@@ -121,7 +122,7 @@ export function ProjectRunList({
               className="project-run-reading"
               role="region"
               aria-label={`任务 ${index + 1} 完整名称`}
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               <strong>{item.title}</strong>
             </div>
@@ -143,7 +144,7 @@ export function ProjectRunList({
                     className="project-run-reading field-error"
                     role="region"
                     aria-label={`任务 ${index + 1} 读取问题`}
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     任务记录暂不可读，不能关联此次执行。{item.readIssue.message}
                   </p>
@@ -153,7 +154,7 @@ export function ProjectRunList({
                     className="project-run-reading field-error"
                     role="region"
                     aria-label={`任务 ${index + 1} 复核读取问题`}
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     {item.reviewIssue.message}
                   </p>

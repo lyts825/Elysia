@@ -3,6 +3,7 @@
  * 从当前交付快照选择复验证据并展示完整来源，按交付指纹和条目身份校验；只返回选择，不替用户判断证据是否充分。
  * EN: Selects delivery evidence for resolving source feedback. Selects retest evidence from the current delivery snapshot with full provenance and fingerprint/item checks, returning choices without deciding evidence sufficiency for the user.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useState } from 'react';
 import type {
   DeliveryEvidence,
@@ -78,7 +79,7 @@ export function ResolutionEvidencePicker({
         已手选 {selected.length} / 10 条；保存时核对并冻结证据引用。
       </p>
       {!!page?.evidence.length && (
-        <div className="resolution-evidence-list" role="region" aria-label="本页登记证据" tabIndex={0}>
+        <div className="resolution-evidence-list" role="region" aria-label="本页登记证据" ref={observeReadingOverflow}>
           {page.evidence.map((item, i) => {
             /**
              * 页内位置加 offset 才是提交所需证据索引，避免翻页后将第一个条目误当成同一证据。
@@ -114,7 +115,7 @@ export function ResolutionEvidencePicker({
                   className="workflow-prose resolution-evidence-reading"
                   role="region"
                   aria-label={`证据 ${index + 1} 完整说明`}
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                 >
                   {item.note || '未附说明'}
                 </p>
@@ -123,7 +124,7 @@ export function ResolutionEvidencePicker({
                   className="resolution-evidence-reading resolution-evidence-ref"
                   role="region"
                   aria-label={`证据 ${index + 1} 完整引用`}
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                 >
                   {item.ref}
                 </p>
@@ -134,7 +135,7 @@ export function ResolutionEvidencePicker({
                       className="resolution-evidence-reading"
                       role="region"
                       aria-label={`证据 ${index + 1} 完整核对信息`}
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       {item.hash && (
                         <div>
@@ -207,14 +208,14 @@ export function ResolutionEvidencePicker({
           </div>
         </nav>
       )}
-      {busy && <p role="status">正在读取证据…</p>}
+      {busy && <p>正在读取证据…</p>}
       {error && (
         <div role="alert" className="workflow-read-error">
           <p
             className="resolution-evidence-reading"
             role="region"
             aria-label="登记证据读取问题全文"
-            tabIndex={0}
+            ref={observeReadingOverflow}
           >
             {error}
           </p>

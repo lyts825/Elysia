@@ -3,6 +3,7 @@
  * 为单个读取者创建产物预热订阅，轮询阶段和取消精确jobId；不取消其他窗口的工作，也不替代正式交付读取。
  * EN: Displays delivery read-preparation progress. Creates a reader-owned artifact warm-up subscription, polls stages, and cancels the exact jobId without selecting another window job or replacing the final delivery read.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useId } from 'react';
 import { ApiError, type SurfaceClient } from './api';
 import './delivery-read-progress.css';
@@ -134,7 +135,7 @@ export function DeliveryReadProgress({
       data-state={progress?.status || 'starting'}
       aria-label={label + '准备进度'}
     >
-      <h3 className="delivery-read-title" tabIndex={0}>
+      <h3 className="delivery-read-title" ref={observeReadingOverflow}>
         {label}
       </h3>
       <p className="delivery-read-state" role={progress?.status === 'failed' ? 'alert' : 'status'}>
@@ -174,7 +175,7 @@ export function DeliveryReadProgress({
         />
       )}
       {progress?.status === 'failed' && progress.error?.message && (
-        <p className="delivery-read-error" role="region" aria-label="交付读取准备错误全文" tabIndex={0}>
+        <p className="delivery-read-error" role="region" aria-label="交付读取准备错误全文" ref={observeReadingOverflow}>
           {progress.error.message}
         </p>
       )}

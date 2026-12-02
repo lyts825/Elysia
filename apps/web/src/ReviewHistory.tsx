@@ -3,6 +3,7 @@
  * 按运行及复核基线浏览历史审计，提供原文和版本提示；历史结论不自动视为当前交付已通过。
  * EN: Displays human delivery-review history. Browses historical audits against run/review baselines with raw-text and revision feedback; past conclusions do not automatically approve the current delivery.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   DeliveryReviewHistory,
@@ -126,7 +127,7 @@ export function ReviewHistory({
             </p>
           )}
           {!!visiblePage?.items.length && (
-            <div className="review-history-list" role="region" aria-label="复核历史列表" tabIndex={0}>
+            <div className="review-history-list" role="region" aria-label="复核历史列表" ref={observeReadingOverflow}>
               {visiblePage.items.map((item) => (
                 <button
                   type="button"
@@ -152,7 +153,7 @@ export function ReviewHistory({
             </div>
           )}
           {visiblePage && !visiblePage.items.length && <p className="field-help">暂无已保存复核历史。</p>}
-          {loading && <p role="status">正在读取复核历史…</p>}
+          {loading && <p>正在读取复核历史…</p>}
           {opening && (
             <DeliveryReadProgress
               label="所选复核"
@@ -174,7 +175,7 @@ export function ReviewHistory({
               role="alert"
               className="field-error review-history-error"
               aria-label="复核历史读取问题全文"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {error}
             </p>

@@ -3,6 +3,9 @@
  * 轮询轻量交付摘要并展示状态与入口，重读绑定当前运行版本；完整证据和复核操作在详情面板中处理。
  * EN: Displays delivery status and related review information. Polls lightweight delivery summaries and displays state/entry points scoped to the current run revision; detail panels handle full evidence and review actions.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { StatusBadge } from './StatusBadge';
+import { ErrorBlock } from './ErrorBlock';
 import { useEffect, useRef, useState } from 'react';
 import type { DeliveryReviewSummary } from '../../../packages/contracts/src/workflow';
 import { useSurfaceClient } from './SurfaceClientContext';
@@ -89,7 +92,7 @@ export function DeliveryStatusCard({
     >
       <Icon name="check" size={24} />
       <div className="delivery-status-content">
-        <h3>执行已完成</h3>
+        <h3><StatusBadge tone="success" label="执行已完成" size="md" /></h3>
         <div className="delivery-status-review">
           <p className="delivery-status-label">用户复核状态</p>
           <p className="delivery-status-conclusion">
@@ -105,7 +108,7 @@ export function DeliveryStatusCard({
             <dl className="delivery-status-time">
               <div>
                 <dt>复核记录时间</dt>
-                <dd className="delivery-status-time-reading" tabIndex={0} aria-label="交付复核记录完整时间">
+                <dd className="delivery-status-time-reading" ref={observeReadingOverflow} aria-label="交付复核记录完整时间">
                   {value.reviewedAt}
                 </dd>
               </div>
@@ -120,15 +123,7 @@ export function DeliveryStatusCard({
               : '执行完成与用户采纳分别记录，请按验收项核对交付。'}
         </p>
         {readIssue && (
-          <div className="delivery-overview-error" role="alert">
-            <p
-              className="field-error delivery-overview-reading"
-              tabIndex={0}
-              aria-label="交付复核状态读取失败详情"
-            >
-              {readIssue}
-            </p>
-          </div>
+          <ErrorBlock title="交付复核状态读取失败" detail={readIssue} />
         )}
         <div className="delivery-status-actions">
           {readIssue && (

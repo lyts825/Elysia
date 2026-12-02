@@ -5,6 +5,7 @@
  * 围绕单个草稿展示本地与远端差异、导出及明确选择，实际版本竞争交给缓存层。界面确认绑定核对令牌，采用远端前必须另存当前原稿。
  * EN: Guide per-draft comparison, export, and explicit choice while the cache owns revision races. Confirmation binds to an inspection token, and adopting remote requires exporting the local original.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Modal } from './Modal';
 import type { WorkbenchCache, WorkbenchSnapshot, WorkbenchInspection } from './WorkbenchCache';
@@ -286,9 +287,9 @@ export function WorkbenchPersistence({
                 'workbench-persistence-reading ' +
                 (snapshot.recovery.status === 'verified' ? 'field-help' : 'field-error')
               }
-              role="status"
+              role="region"
               aria-label="当前窗口恢复保护完整说明"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {snapshot.recovery.status === 'verified'
                 ? '浏览器恢复副本已核验。'
@@ -335,7 +336,7 @@ export function WorkbenchPersistence({
               className="field-error workbench-persistence-reading"
               role="alert"
               aria-label="草稿读取问题全文"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               {snapshot.readError}
             </p>
@@ -360,7 +361,7 @@ export function WorkbenchPersistence({
               <h4
                 id={`${issueTitlePrefix}-${actualPage}-${index}`}
                 className="workbench-persistence-reading"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {labelFor(issue.key)}
               </h4>
@@ -368,7 +369,7 @@ export function WorkbenchPersistence({
                 className="workbench-persistence-reading"
                 role="region"
                 aria-label={`${labelFor(issue.key)}保存问题全文`}
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {issue.message}
               </p>
@@ -377,7 +378,7 @@ export function WorkbenchPersistence({
                 <dl
                   className="workbench-persistence-reading"
                   role="region"
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                   aria-label={`${labelFor(issue.key)}完整草稿标识`}
                 >
                   <div>
@@ -465,12 +466,12 @@ export function WorkbenchPersistence({
             <p
               className="workbench-persistence-reading"
               role="region"
-              tabIndex={0}
+              ref={observeReadingOverflow}
               aria-label="本次核对草稿完整名称"
             >
               {labelFor(inspection.key)}
             </p>
-            <p className="field-help" role="status">
+            <p className="field-help">
               {busy === inspection.key
                 ? '正在处理本次选择，保存结果尚未确认。'
                 : changed
@@ -482,7 +483,7 @@ export function WorkbenchPersistence({
               <dl
                 className="workbench-persistence-reading"
                 role="region"
-                tabIndex={0}
+                ref={observeReadingOverflow}
                 aria-label="本次草稿核对完整依据"
               >
                 <div>
@@ -615,7 +616,7 @@ export function WorkbenchPersistence({
             </div>
           </section>
         )}
-        {busy && <p role="status">正在处理所选内容…</p>}
+        {busy && <p>正在处理所选内容…</p>}
         {error && (
           <p
             ref={errorMessage}

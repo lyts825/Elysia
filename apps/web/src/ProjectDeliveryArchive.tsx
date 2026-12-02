@@ -3,6 +3,7 @@
  * 分页浏览独立保存的ZIP，协调生成、取消、下载与删除确认，并核对清单/对象哈希；取消作业后仍读取最终状态以区分已完成保存。
  * EN: Displays and manages project delivery archives. Browses independently saved ZIPs and coordinates generation, cancellation, download, and deletion acknowledgement with manifest/object hashes; cancelled jobs are reconciled to distinguish completed saves.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type {
   ProjectDeliveryBundleJob,
@@ -326,7 +327,7 @@ export function ProjectDeliveryArchives({
       </div>
       {loading && (
         <div className="project-actions">
-          <p role="status">正在读取已保存文件包…</p>
+          <p>正在读取已保存文件包…</p>
           <button type="button" className="secondary" onClick={cancelList}>
             取消本次保存包读取
           </button>
@@ -337,14 +338,14 @@ export function ProjectDeliveryArchives({
       )}
       {listRead.error && (
         <div className="field-error" role="alert">
-          <p className="archive-reading" role="region" aria-label="保存包列表读取问题全文" tabIndex={0}>
+          <p className="archive-reading" role="region" aria-label="保存包列表读取问题全文" ref={observeReadingOverflow}>
             {listRead.error}
           </p>
         </div>
       )}
       {operationError && (
         <div className="field-error" role="alert">
-          <p className="archive-reading" role="region" aria-label="保存包操作问题全文" tabIndex={0}>
+          <p className="archive-reading" role="region" aria-label="保存包操作问题全文" ref={observeReadingOverflow}>
             {operationError}
           </p>
         </div>
@@ -383,17 +384,17 @@ export function ProjectDeliveryArchives({
             </div>
           </dl>
           {listRead.status !== 'ready' && (
-            <p className="field-help" role="status">
+            <p className="field-help">
               上次读取：仍显示保存包第 {position.trail.length + 1} 页，当前列表和保存包集合尚未重新确认。
             </p>
           )}
           {!page.count && <p className="field-help">尚未保存文件包。临时检查和下载不会自动保存到项目。</p>}
           {!!page.items.length && (
-            <div className="archive-records" role="region" aria-label="本页已保存文件包" tabIndex={0}>
+            <div className="archive-records" role="region" aria-label="本页已保存文件包" ref={observeReadingOverflow}>
               {page.items.map((archive) => (
                 <article className="project-delivery-archive" key={archive.manifestId}>
                   <p className="archive-state">已保存到项目</p>
-                  <h4 className="archive-reading" id={`${archiveId}-${archive.manifestId}`} tabIndex={0}>
+                  <h4 className="archive-reading" id={`${archiveId}-${archive.manifestId}`} ref={observeReadingOverflow}>
                     {archive.title}
                   </h4>
                   <ArchiveFacts value={archive} />
@@ -439,7 +440,7 @@ export function ProjectDeliveryArchives({
                       className="archive-reading archive-hashes"
                       role="region"
                       aria-label="保存包完整校验信息"
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       <div>
                         <dt>文件包 SHA256</dt>
@@ -489,7 +490,7 @@ export function ProjectDeliveryArchives({
       {removing && (
         <div className="project-archive-confirm" role="alert">
           <h4>移除项目保存包？</h4>
-          <p className="archive-reading" role="region" aria-label="待移除保存包完整名称" tabIndex={0}>
+          <p className="archive-reading" role="region" aria-label="待移除保存包完整名称" ref={observeReadingOverflow}>
             {removing.title}
           </p>
           <ArchiveFacts value={removing} />
@@ -772,7 +773,7 @@ export function ProjectDeliveryArchive({
         显式保存完整 ZIP
         到此本机项目，单独保留文件正文与冻结依据。临时检查、生成和下载不会自动保存；本机备份仍需单独执行。
       </p>
-      {loading && <p role="status">正在确认项目保存状态…</p>}
+      {loading && <p>正在确认项目保存状态…</p>}
       {archive && (
         <div>
           <p className="archive-state">
@@ -794,7 +795,7 @@ export function ProjectDeliveryArchive({
       {archived && !archive && <p className="field-help">项目已归档，恢复项目后可保存新的文件包。</p>}
       {working && (
         <>
-          <div className="project-bundle-progress" role="status">
+          <div className="project-bundle-progress">
             <strong>
               {cancelling
                 ? '正在确认保存结果…'
@@ -835,7 +836,7 @@ export function ProjectDeliveryArchive({
       {notice && <p role="status">{notice}</p>}
       {error && (
         <div className="field-error" role="alert">
-          <p className="archive-reading" role="region" aria-label="项目保存状态问题全文" tabIndex={0}>
+          <p className="archive-reading" role="region" aria-label="项目保存状态问题全文" ref={observeReadingOverflow}>
             {error}
           </p>
         </div>

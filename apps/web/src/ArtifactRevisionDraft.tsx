@@ -3,6 +3,7 @@
  * 在续接草稿容器中维护差异条目、身份键和容量校验；仅请求上层保存本地输入，不直接执行产物修改。
  * EN: Validates and manages draft selections for artifact revisions. Maintains difference entries, identity keys, and size checks inside a continuation draft; it requests parent persistence of local input rather than executing artifact changes.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { createContext, useContext, useId, useRef, useState, type ReactNode } from 'react';
 import { z } from 'zod';
 import {
@@ -161,7 +162,7 @@ export function ArtifactRevisionProvider({
         <p
           role="alert"
           className="field-error revision-draft-reading revision-draft-error"
-          tabIndex={0}
+          ref={observeReadingOverflow}
           aria-label="修订草稿保存或读取问题全文"
         >
           {error || '修订草稿无法读取，已保留原稿；暂不能加入差异。'}
@@ -230,7 +231,7 @@ export function ArtifactRevisionEditor({
       </p>
       <details className="revision-draft-source">
         <summary>核对修改目标与来源</summary>
-        <dl className="revision-draft-reading" role="region" aria-label="当前差异完整目标与来源" tabIndex={0}>
+        <dl className="revision-draft-reading" role="region" aria-label="当前差异完整目标与来源" ref={observeReadingOverflow}>
           <div>
             <dt>修改目标</dt>
             <dd>{item.after?.name ?? item.before?.name ?? item.artifactId}</dd>

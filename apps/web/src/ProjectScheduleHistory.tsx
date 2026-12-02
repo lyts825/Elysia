@@ -166,7 +166,7 @@ function ScheduleHistory({ projectId, scheduleId, name, close, openRun }: Props)
           </button>
         )}
       </div>
-      {loading && <p role="status">正在读取创建历史…{display ? '暂时显示上次成功页。' : ''}</p>}
+      {loading && <p>正在读取创建历史…{display ? '暂时显示上次成功页。' : ''}</p>}
       {readError && (
         <p className="field-error schedule-history-error" role="alert" aria-label="创建历史读取问题全文">
           历史读取问题：{readError}

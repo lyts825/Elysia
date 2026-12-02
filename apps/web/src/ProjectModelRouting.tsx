@@ -3,6 +3,7 @@
  * 在项目能力草稿容器内编辑后续任务的角色默认连接，保留精确待核对命令；现有任务的模型仍由冻结绑定决定。
  * EN: Edits default role-model routing for a project. Edits role defaults for future tasks inside the capability draft container and retains exact pending commands; existing tasks retain their frozen model bindings.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import { z } from 'zod';
 import { RoleRoutingPolicy, type RoleRoutingView } from '../../../packages/contracts/src/model-routing';
@@ -311,7 +312,7 @@ function RoutingEditor({
         新任务冻结执行和复核模型；已有任务及累计预算保持。费用未知时无法承诺节省比例。
       </p>
       {archived && (
-        <p className="routing-status" role="status">
+        <p className="routing-status">
           项目已归档，角色模型仅供核对。
         </p>
       )}
@@ -347,7 +348,7 @@ function RoutingEditor({
           detail && (
             <div className="routing-error" role="alert" key={title}>
               <strong>{title}</strong>
-              <p className="routing-reading" role="region" aria-label={`${title}完整说明`} tabIndex={0}>
+              <p className="routing-reading" role="region" aria-label={`${title}完整说明`} ref={observeReadingOverflow}>
                 {detail}
               </p>
               {title === '本机草稿读写失败' && !ready && (
@@ -373,7 +374,7 @@ function RoutingEditor({
         </div>
       )}
       {!draft ? (
-        <p role="status">尚未读取角色配置。</p>
+        <p>尚未读取角色配置。</p>
       ) : (
         <>
           <dl className="routing-basis" id={`${fieldId}-basis`}>
@@ -433,7 +434,7 @@ function RoutingEditor({
                   className="routing-reading"
                   role="region"
                   aria-label={`${role === 'worker' ? '执行任务' : '复核任务'}所选连接完整信息`}
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                 >
                   <RoutingSelection selected={draft.policy[role]} providers={record?.providers} />
                 </div>
@@ -459,7 +460,7 @@ function RoutingEditor({
                       className="routing-reading"
                       role="region"
                       aria-label={`${title}角色选择完整信息`}
-                      tabIndex={0}
+                      ref={observeReadingOverflow}
                     >
                       {(['worker', 'reviewer'] as const).map((role) => (
                         <div key={role}>

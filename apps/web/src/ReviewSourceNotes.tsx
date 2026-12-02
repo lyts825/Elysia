@@ -3,6 +3,7 @@
  * 展示续接带入备注的来源、原标准和完整文本，区分过期或不可验证来源；处理状态交由专用复验面板维护。
  * EN: Displays review provenance and source notes. Displays continuation-note provenance, original standard, and full text while distinguishing stale/unverifiable sources; dedicated retest panels maintain resolution state.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import type { ReviewSourceNote } from '../../../packages/contracts/src/workflow';
 import { useId, useState } from 'react';
 import { reviewNoteKey } from './ReviewSourceState';
@@ -115,7 +116,7 @@ export function ReviewSourceNotes({
           <div
             className="review-source-note-reading"
             role="region"
-            tabIndex={0}
+            ref={observeReadingOverflow}
             aria-label={`第 ${index + 1} 条已加入备注的完整标准、正文与来源`}
           >
             <ReviewSourceNoteBody note={note} compact />

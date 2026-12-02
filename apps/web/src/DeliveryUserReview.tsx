@@ -3,6 +3,8 @@
  * 保存用户逐项备注与交付复核结论，关联标准原文和交付指纹；交付变化时保留输入并要求重新核对。
  * EN: Collects human feedback on a delivery. Stores per-criterion notes and user review conclusions bound to criterion text and delivery fingerprint, retaining input and requiring reinspection after delivery changes.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
+import { StatusBadge } from './StatusBadge';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   DeliveryCriterion,
@@ -239,24 +241,22 @@ export function DeliveryUserReview({
           <h3>用户复核</h3>
           <div className="delivery-review-saved-status">
             <span className="field-help">已保存结论</span>
-            <span className="delivery-review-status">
-              {value.userReview?.stale
+            <StatusBadge tone={value.userReview?.stale || value.userReview?.decision === 'changes_requested' ? 'warning' : value.userReview?.decision === 'accepted' ? 'success' : 'neutral'} label={value.userReview?.stale
                 ? '旧结论已失效'
                 : value.userReview?.decision === 'accepted'
                   ? '已采纳'
                   : value.userReview?.decision === 'changes_requested'
                     ? '需修改'
-                    : '未复核'}
-            </span>
+                    : '未复核'} />
           </div>
         </header>
         <p className="field-help" id={`${descriptionId}-scope`}>
-          你的结论只针对当前交付版本，与执行完成和结构核验分别记录。未保存备注会保留为本机草稿。
+          复核结论只适用于当前交付版本。执行完成与结构核验分别记录。未保存备注保留为本机草稿。
         </p>
         {value.userReview && <p className="field-help">上次保存：{value.userReview.reviewedAt}</p>}
         <details className="delivery-review-basis">
           <summary>核对当前交付与草稿依据</summary>
-          <dl className="delivery-review-reading" role="region" aria-label="复核版本依据全文" tabIndex={0}>
+          <dl className="delivery-review-reading" role="region" aria-label="复核版本依据全文" ref={observeReadingOverflow}>
             <div>
               <dt>已读任务修订</dt>
               <dd>{value.runRevision}</dd>
@@ -276,7 +276,7 @@ export function DeliveryUserReview({
           </dl>
         </details>
         {readonly && (
-          <p className="field-help" role="status">
+          <p className="field-help">
             {busy
               ? '正在保存复核，请稍候。'
               : reconciling
@@ -335,7 +335,7 @@ export function DeliveryUserReview({
                     className="workflow-prose delivery-review-reading"
                     role="region"
                     aria-label={`草稿原第 ${item.index + 1} 项标准全文`}
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     {item.text}
                   </p>
@@ -344,7 +344,7 @@ export function DeliveryUserReview({
                     className="workflow-prose delivery-review-reading"
                     role="region"
                     aria-label={`草稿原第 ${item.index + 1} 项备注全文`}
-                    tabIndex={0}
+                    ref={observeReadingOverflow}
                   >
                     {item.note}
                   </p>
@@ -402,7 +402,7 @@ export function DeliveryUserReview({
             className="workflow-read-error delivery-review-reading"
             role="alert"
             aria-label="复核操作错误全文"
-            tabIndex={0}
+            ref={observeReadingOverflow}
           >
             {error} 当前输入已保留。
           </p>

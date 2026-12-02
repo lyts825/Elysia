@@ -3,6 +3,7 @@
  * 组合交接摘要、产物与复核备注选择及续接要求，管理来源读取和草稿；实际续接通过父组件统一提交。
  * EN: Displays and prepares run handoff content. Combines handoff summaries, artifacts, review-note choices, and continuation requirements with source reading/draft state; the parent submits continuation.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { ActionBar } from './ActionBar';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ContextPolicy, Project, Run } from '../../../packages/contracts/src/index';
@@ -44,7 +45,7 @@ function HandoffArtifactDetails({ artifact }: { artifact: SourceArtifact }) {
         className="run-handoff-reading run-handoff-metadata"
         role="region"
         aria-label="带入产物完整信息"
-        tabIndex={0}
+        ref={observeReadingOverflow}
       >
         <div>
           <dt>完整名称</dt>
@@ -154,7 +155,7 @@ export function SourceSummary({
   return (
     <details className="workflow-source run-handoff-source">
       <summary>来源快照 · 任务修订 {source.runRevision}</summary>
-      <p className="run-handoff-reading" role="region" aria-label="快照来源完整标题" tabIndex={0}>
+      <p className="run-handoff-reading" role="region" aria-label="快照来源完整标题" ref={observeReadingOverflow}>
         {source.title}
       </p>
       {openSource && (
@@ -166,7 +167,7 @@ export function SourceSummary({
         className="workflow-prose run-handoff-reading"
         role="region"
         aria-label="来源说明完整内容"
-        tabIndex={0}
+        ref={observeReadingOverflow}
       >
         {source.feedback}
       </p>
@@ -182,7 +183,7 @@ export function SourceSummary({
             className="workflow-prose run-handoff-reading"
             role="region"
             aria-label={`来源消息 ${index + 1} 完整正文`}
-            tabIndex={0}
+            ref={observeReadingOverflow}
           >
             {message.text}
           </p>
@@ -190,7 +191,7 @@ export function SourceSummary({
       ))}
       {source.artifacts.map((artifact) => (
         <div className="run-handoff-artifact" key={artifact.id}>
-          <p className="run-handoff-reading" role="region" aria-label="来源产物完整名称" tabIndex={0}>
+          <p className="run-handoff-reading" role="region" aria-label="来源产物完整名称" ref={observeReadingOverflow}>
             {artifact.name}
           </p>
           <HandoffArtifactDetails artifact={artifact} />
@@ -202,7 +203,7 @@ export function SourceSummary({
       {!!source.artifactChanges?.length && <ArtifactRevisionSummary items={source.artifactChanges} />}
       <details>
         <summary>来源快照校验信息</summary>
-        <p className="run-handoff-reading" role="region" aria-label="来源快照完整哈希" tabIndex={0}>
+        <p className="run-handoff-reading" role="region" aria-label="来源快照完整哈希" ref={observeReadingOverflow}>
           SHA256 {source.hash}
         </p>
       </details>
@@ -361,14 +362,14 @@ export function RunHandoff({
   const selectionPreview = (
     <section className="workflow-source run-handoff-source" aria-label="带入内容预览">
       <strong>带入内容预览</strong>
-      <p className="run-handoff-reading" role="region" aria-label="交接来源完整标题" tabIndex={0}>
+      <p className="run-handoff-reading" role="region" aria-label="交接来源完整标题" ref={observeReadingOverflow}>
         {run.title || run.objective}
       </p>
       <p
         className="workflow-prose run-handoff-reading"
         role="region"
         aria-label="已选交接说明完整内容"
-        tabIndex={0}
+        ref={observeReadingOverflow}
       >
         {draft.feedback}
       </p>
@@ -384,7 +385,7 @@ export function RunHandoff({
             className="workflow-prose run-handoff-reading"
             role="region"
             aria-label={`已选消息 ${index + 1} 完整正文`}
-            tabIndex={0}
+            ref={observeReadingOverflow}
           >
             {message.text}
           </p>
@@ -394,7 +395,7 @@ export function RunHandoff({
       {!!differences.length && <ArtifactRevisionSummary items={differences} />}
       {draft.artifacts.map((artifact) => (
         <div className="run-handoff-artifact" key={artifact.id}>
-          <p className="run-handoff-reading" role="region" aria-label="已选产物完整名称" tabIndex={0}>
+          <p className="run-handoff-reading" role="region" aria-label="已选产物完整名称" ref={observeReadingOverflow}>
             {artifact.name}
           </p>
           <HandoffArtifactDetails artifact={artifact} />
@@ -441,7 +442,7 @@ export function RunHandoff({
                   className="field-error workflow-read-error run-handoff-reading"
                   role="region"
                   aria-label="交接来源读取问题全文"
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                 >
                   {error}
                 </p>
@@ -450,7 +451,7 @@ export function RunHandoff({
                 </button>
               </div>
             )}
-            {loading && <p role="status">正在核对来源记录…</p>}
+            {loading && <p>正在核对来源记录…</p>}
             {draftIssue && (
               <p role="alert" className="field-error">
                 {draftIssue}
@@ -633,7 +634,7 @@ export function RunHandoff({
                 className="field-error workflow-read-error run-handoff-reading"
                 role="region"
                 aria-label="交接来源读取问题全文"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {error}
               </p>
@@ -689,7 +690,7 @@ export function RunHandoff({
                           className="run-handoff-reading"
                           role="region"
                           aria-label={`待选消息 ${index + 1} 完整正文`}
-                          tabIndex={0}
+                          ref={observeReadingOverflow}
                         >
                           {message.text}
                         </pre>
@@ -823,7 +824,7 @@ export function RunHandoff({
               </fieldset>
             </>
           )}
-          {loading && <p role="status">正在读取来源…</p>}
+          {loading && <p>正在读取来源…</p>}
           {(draft.messages.length > 0 ||
             draft.artifacts.length > 0 ||
             reviewNotes.length > 0 ||

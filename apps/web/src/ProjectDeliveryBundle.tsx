@@ -368,8 +368,8 @@ export function ProjectDeliveryBundle({
             : notice}
       </p>
       {working && progress && (
-        <div className="project-bundle-progress" role="status" aria-live="polite">
-          <strong>
+        <div className="project-bundle-progress">
+          <strong role="status">
             {progress.stage === 'verifying'
               ? '核验冻结文件'
               : progress.stage === 'preparing'

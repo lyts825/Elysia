@@ -3,6 +3,7 @@
  * 将冻结差异与当前指纹绑定，管理加入、移除和逐项修改要求；过期来源保留供核对，不能冒充当前版本。
  * EN: Displays and selects artifact changes that need revision. Binds frozen differences to the current fingerprint and manages selection and per-item requirements; stale sources remain inspectable without being presented as current.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import type {
   DeliveryArtifactChange,
@@ -98,7 +99,7 @@ export function ArtifactRevisionSummary({
               className="handoff-reading"
               role="region"
               aria-label={`差异 ${index + 1} 产物完整名称`}
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               <strong>{item.after?.name ?? item.before?.name ?? item.artifactId}</strong>
             </div>
@@ -117,7 +118,7 @@ export function ArtifactRevisionSummary({
               <div
                 className="revision-selection-reading"
                 role="region"
-                tabIndex={0}
+                ref={observeReadingOverflow}
                 aria-label={`差异 ${index + 1} 完整版本元数据`}
               >
                 <RevisionMetadata label="原版本" value={item.before} />
@@ -139,7 +140,7 @@ export function ArtifactRevisionSummary({
                 className="handoff-reading"
                 role="region"
                 aria-label={`差异 ${index + 1} 修改要求全文`}
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 <p className="workflow-prose">修改要求：{entry.requirement}</p>
               </div>
@@ -298,7 +299,7 @@ export function ArtifactRevisionSelection({
               <dl
                 className="revision-selection-reading revision-selection-reference"
                 role="region"
-                tabIndex={0}
+                ref={observeReadingOverflow}
                 aria-label={`第 ${index + 1} 项差异复核来源`}
               >
                 <div>
@@ -398,7 +399,7 @@ export function ArtifactRevisionSelection({
       })}
       {error && (
         <div className="field-error workflow-read-error handoff-read-error" role="alert">
-          <p className="handoff-reading" role="region" aria-label="差异读取错误全文" tabIndex={0}>
+          <p className="handoff-reading" role="region" aria-label="差异读取错误全文" ref={observeReadingOverflow}>
             {error}
           </p>
           <button type="button" className="secondary" disabled={disabled || busy} onClick={reload}>

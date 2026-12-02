@@ -3,6 +3,7 @@
  * 读取并呈现来源复核的完整记录，来源删除时保留本任务携带的备注快照；不把历史结论视为当前交付结论。
  * EN: Displays the source review attached to notes. Reads and presents the complete source review, retaining the task-carried note snapshot if its source is deleted, without treating historical conclusions as current delivery decisions.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { ActionBar } from './ActionBar';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -88,19 +89,19 @@ export function OriginalReview({
               className="original-review-snapshot"
               role="region"
               aria-label="本任务保留的备注快照全文"
-              tabIndex={0}
+              ref={observeReadingOverflow}
             >
               <ReviewSourceNoteBody note={note} />
             </div>
           </details>
-          {reading && !visible && <p role="status">正在读取原复核…</p>}
+          {reading && !visible && <p>正在读取原复核…</p>}
           {error && (
             <div className="workflow-read-error original-review-error" role="alert">
               <p
                 className="original-review-error-reading"
                 role="region"
                 aria-label="原复核读取错误全文"
-                tabIndex={0}
+                ref={observeReadingOverflow}
               >
                 {error} 已带入的原文仍保留。
               </p>
@@ -116,7 +117,7 @@ export function OriginalReview({
           )}
           {visible && (
             <>
-              <p className="field-help" role="status">
+              <p className="field-help">
                 {reading
                   ? '正在重读；上次读取的原复核仍保留。'
                   : '原复核记录已读取，可展开版本与来源信息核对。'}

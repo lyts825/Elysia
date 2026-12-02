@@ -3,6 +3,7 @@
  * 提供计划文件预览、导入前对比、明确确认和导出入口，向导航层暴露预览生命周期；解析和应用由传输模块完成。
  * EN: Imports and exports reusable project plan files. Provides plan-file preview, preflight comparison, acknowledgement, and export controls and exposes preview lifecycle to navigation; transfer helpers parse and apply plans.
  */
+import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useImperativeHandle, useRef, useState, type RefObject } from 'react';
 import { PROJECT_BOARD_DRAFT_LIMIT, type ProjectBoardEdit } from './ProjectBoardDraft';
 import {
@@ -197,13 +198,13 @@ export function ProjectPlanTransfer({
       <p className="field-help">
         未应用的导入预览仅在当前编辑页临时保留；离开或重开后需重选文件。编辑内容和已应用的导入前原稿仍保留。
       </p>
-      {reading && <p role="status">正在读取计划文件…</p>}
+      {reading && <p>正在读取计划文件…</p>}
       {error && (
         <p
           className="field-error project-plan-reading"
           role="alert"
           aria-label="项目计划复用问题全文"
-          tabIndex={0}
+          ref={observeReadingOverflow}
         >
           {error}
         </p>
@@ -225,7 +226,7 @@ export function ProjectPlanTransfer({
             id={`${identity}-filename`}
             role="region"
             aria-label="本次导入计划完整文件名"
-            tabIndex={0}
+            ref={observeReadingOverflow}
           >
             {preview.name}
           </p>
@@ -239,7 +240,7 @@ export function ProjectPlanTransfer({
           >
             {capacity?.canApply ? (
               <>
-                <p role="status">
+                <p>
                   保留导入前原稿后，本项目草稿为 {capacity.characters.toLocaleString('zh-CN')} /{' '}
                   {PROJECT_BOARD_DRAFT_LIMIT.toLocaleString('zh-CN')} 字符，可应用。
                 </p>
@@ -255,7 +256,7 @@ export function ProjectPlanTransfer({
                   className="field-error project-plan-reading"
                   role="alert"
                   aria-label="导入草稿容量问题全文"
-                  tabIndex={0}
+                  ref={observeReadingOverflow}
                 >
                   {capacity?.error}
                 </p>
@@ -286,7 +287,7 @@ export function ProjectPlanTransfer({
             className="project-plan-preview-content"
             role="region"
             aria-label="项目计划替换对照内容"
-            tabIndex={0}
+            ref={observeReadingOverflow}
           >
             <h4>当前草稿 → 导入计划</h4>
             {[
@@ -346,7 +347,7 @@ export function ProjectPlanTransfer({
             </section>
           </div>
           <div className="project-plan-confirmation">
-            <p className="project-plan-confirmation-state" id={`${identity}-confirmation`} role="status">
+            <p className="project-plan-confirmation-state" id={`${identity}-confirmation`}>
               {busy
                 ? '当前操作处理中，暂不可应用导入预览。'
                 : canRestore
