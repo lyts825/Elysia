@@ -505,7 +505,7 @@ export function PreviewDock({
                     className={historical?.error ? 'preview-dock-read-error' : undefined}
                     role={historical?.error ? 'alert' : undefined}
                     aria-label={historical?.error ? '所选产物读取失败详情' : undefined}
-                    tabIndex={historical?.error ? 0 : undefined}
+                    ref={observeReadingOverflow}
                   >
                     {wantedArtifactId && checkpointKey
                       ? historical?.error || '正在核对当前任务的历史产物。'

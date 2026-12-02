@@ -27,7 +27,7 @@
 }
 .task-center > .ui-pagination {
   flex: none;
-  padding-inline: var(--space-4);
+  padding-inline: var(--space-6);
 }
 .task-center-filters {
   display: flex;
@@ -243,6 +243,9 @@
 @container (max-width: 560px) {
   .task-center-body {
     padding: var(--space-4);
+  }
+  .task-center > .ui-pagination {
+    padding-inline: var(--space-4);
   }
   .task-center-search {
     grid-template-columns: minmax(0, 1fr);

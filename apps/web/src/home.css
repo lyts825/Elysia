@@ -118,6 +118,7 @@
 .reply-model-controls .reply-hint {
   font-size: var(--font-xs);
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .composer-actions {
   display: flex;
@@ -167,8 +168,8 @@
   outline-offset: -2px;
 }
 /*
- * 窄屏收紧输入区间距，隐藏快捷键与模型提示，并扩大主要操作的触控高度。
- * EN: Tightens composer spacing, hides shortcut/model hints, and increases primary-action touch height on narrow screens.
+ * 窄屏收紧输入区间距，只隐藏快捷键提示，保留发送限制说明。
+ * EN: Tightens narrow composers and hides shortcuts while keeping send restrictions visible.
  */
 @media (max-width: 760px) {
   .welcome-content {
@@ -184,10 +185,8 @@
     padding: 6px 10px 10px;
     gap: var(--space-2);
   }
-  .composer-shortcut {
-    display: none;
-  }
-  .reply-model-controls .reply-hint {
+  .composer-shortcut,
+  .reply-shortcut {
     display: none;
   }
   .composer-actions .primary {

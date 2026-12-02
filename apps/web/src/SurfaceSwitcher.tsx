@@ -13,7 +13,7 @@ import './surface-switcher.css';
 
 const surfaces = [
   { id: 'native', label: 'Elysia', description: '原生 API · 协作与交付', icon: 'spark' },
-  { id: 'terminal', label: 'Agent 终端', description: 'DSH / Codex CLI · Docker 调度', icon: 'terminal' },
+  { id: 'terminal', label: 'Agent 终端', description: '多种 Agent CLI · Docker 调度', icon: 'terminal' },
 ] as const;
 
 /**
@@ -163,7 +163,7 @@ export function SurfaceSwitcher({
                 aria-describedby={disabled || switching ? statusId : undefined}
                 onClick={() => {
                   if (disabled || switching) return;
-                  dismiss();
+                  dismiss(surface.id === localSurface);
                   change(surface.id);
                 }}
               >

@@ -26,7 +26,7 @@ import {
   type SurfaceClient,
 } from './api';
 import { SurfaceClientContext, SurfaceRootContext, useSurfaceClient } from './SurfaceClientContext';
-import { SurfaceModals, useSurfaceModals } from './SurfaceModals';
+import { canFocus, SurfaceModals, useSurfaceModals } from './SurfaceModals';
 import { SurfaceSwitcher } from './SurfaceSwitcher';
 import { deferredPanel } from './DeferredPanel';
 import {
@@ -878,6 +878,20 @@ function App({
     typeof cacheState.entries[replyKey]?.value === 'string'
       ? (cacheState.entries[replyKey].value as string)
       : '';
+  const replyDisabledReason = busy
+    ? '正在提交…'
+    : legacyTerminal
+      ? '旧终端记录 · 只读'
+      : archived
+        ? '已归档，保留全部对话记录'
+        : detailReadOnlyReason
+          ? detailReadOnlyReason + ' 输入草稿保留。'
+          : detail && ['DONE', 'CANCELLED'].includes(detail.run.status)
+            ? '任务已结束，不能补充需求'
+            : !reply.trim()
+              ? '输入内容后可发送'
+              : '';
+  const replyHintId = localSurface + '-reply-hint';
   /**
    * 新的重规划选择属于此运行与入口，只有匹配的未知发送
    * EN: Fresh replan choices belong to this run and surface. Only a matching unknown
@@ -4162,6 +4176,7 @@ function App({
                     <textarea
                       ref={replyRef}
                       aria-label="回复或补充需求"
+                      aria-describedby={replyHintId}
                       maxLength={20000}
                       value={reply}
                       onChange={(e) => {
@@ -4268,38 +4283,26 @@ function App({
                             detail.run.execution?.kind === 'docker-agent'
                           }
                         />
-                        <span className="reply-hint" id={localSurface + '-reply-hint'}>
-                          {busy
-                            ? '正在提交…'
-                            : legacyTerminal
-                              ? '旧终端记录 · 只读'
-                              : detailReadOnlyReason
-                                ? '执行操作暂不可用 · 输入草稿保留'
-                                : archived
-                                  ? '已归档，保留全部对话记录'
-                                  : ['DONE', 'CANCELLED'].includes(detail.run.status)
-                                    ? '任务已结束，不能补充需求'
-                                    : !reply.trim()
-                                      ? '输入内容后可发送 · Ctrl / ⌘ + Enter'
-                                      : isChat
-                                        ? 'Ctrl + Enter 发送 · 独立会话自动保存'
-                                        : detail.run.execution?.kind === 'docker-agent'
-                                          ? 'Ctrl + Enter 发送 · 消息状态见终端通信'
-                                          : 'Ctrl + Enter 发送 · 补充需求在安全边界应用'}
+                        <span className="reply-hint" id={replyHintId}>
+                          {replyDisabledReason || (
+                            <>
+                              <span className="reply-shortcut">Ctrl / ⌘ + Enter 发送 · </span>
+                              {isChat
+                                ? '独立会话自动保存'
+                                : detail.run.execution?.kind === 'docker-agent'
+                                  ? '消息状态见终端通信'
+                                  : '补充需求在安全边界应用'}
+                            </>
+                          )}
                         </span>
                       </div>
                       <button
                         className="send-button"
                         aria-label="发送补充需求 · Ctrl 或 Command 加 Enter"
                         aria-keyshortcuts="Control+Enter Meta+Enter"
-                        aria-describedby={localSurface + '-reply-hint'}
+                        aria-describedby={replyHintId}
                         title="发送补充需求 · Ctrl + Enter"
-                        disabled={
-                          runReadOnly ||
-                          !reply.trim() ||
-                          busy ||
-                          ['DONE', 'CANCELLED'].includes(detail.run.status)
-                        }
+                        disabled={!!replyDisabledReason}
                       >
                         <Icon name="send" size={17} />
                       </button>
@@ -6060,6 +6063,8 @@ function DecisionModal({
 function SurfaceEntry({
   client,
   active,
+  focusOnSwitch,
+  sessionReady,
   changeSurface,
   registerCache,
   registerSession,
@@ -6067,6 +6072,8 @@ function SurfaceEntry({
 }: {
   client: SurfaceClient;
   active: boolean;
+  focusOnSwitch: boolean;
+  sessionReady: boolean;
   changeSurface: (surface: 'native' | 'terminal') => void;
   registerCache: (
     surface: 'native' | 'terminal',
@@ -6078,6 +6085,12 @@ function SurfaceEntry({
 }) {
   const root = useRef<HTMLDivElement>(null);
   const { stack, rememberFocus } = useSurfaceModals(root, active);
+  React.useLayoutEffect(() => {
+    if (!active || !focusOnSwitch || !root.current) return;
+    // The startup switcher is replaced when the session becomes ready.
+    const buttons = root.current.querySelectorAll<HTMLButtonElement>('.surface-trigger, .sidebar-toggle');
+    Array.from(buttons).find(canFocus)?.focus({ preventScroll: true });
+  }, [active, focusOnSwitch, sessionReady]);
   return (
     <div
       ref={root}
@@ -6116,7 +6129,7 @@ function SurfaceWorkspaces() {
    * 每个入口创建独立客户端；已访问入口保持挂载以保留草稿和页面状态。
    * EN: Create independent clients per surface and keep visited workspaces mounted for draft/page retention.
    */
-  const [current, setCurrent] = useState(localSurface);
+  const [current, setCurrent] = useState({ surface: localSurface, focusOnSwitch: false });
   const [visited, setVisited] = useState(() => new Set([localSurface]));
   const [notificationTarget, setNotificationTarget] = useState<{
     surface: 'native' | 'terminal';
@@ -6147,14 +6160,14 @@ function SurfaceWorkspaces() {
     },
     [],
   );
-  const changeSurface = useCallback((surface: 'native' | 'terminal') => {
+  const changeSurface = useCallback((surface: 'native' | 'terminal', focusOnSwitch = false) => {
     /**
      * 同步地址栏以支持历史导航，再激活对应工作台。
      * EN: Synchronize address bar for history navigation before activating the target workspace.
      */
     history.replaceState(null, '', surfaceLocation(surface));
     setVisited((old) => new Set([...old, surface]));
-    setCurrent(surface);
+    setCurrent({ surface, focusOnSwitch });
   }, []);
   useEffect(
     () =>
@@ -6189,8 +6202,10 @@ function SurfaceWorkspaces() {
             <SurfaceEntry
               key={surface}
               client={clients[surface]}
-              active={current === surface}
-              changeSurface={changeSurface}
+              active={current.surface === surface}
+              focusOnSwitch={current.focusOnSwitch}
+              sessionReady={sessions.has(surface)}
+              changeSurface={(target) => changeSurface(target, true)}
               registerCache={registerCache}
               registerSession={registerSession}
               notificationTarget={notificationTarget?.surface === surface ? notificationTarget : undefined}

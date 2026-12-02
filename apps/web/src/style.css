@@ -764,23 +764,26 @@ a {
   background: var(--surface);
 }
 .empty-state {
-  display: grid;
-  justify-items: start;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: var(--space-2);
-  padding: var(--space-3);
+  padding: 28px var(--space-4);
   background: var(--surface-soft);
-  color: var(--secondary);
+  color: var(--muted);
   border-radius: var(--radius-control);
+  text-align: center;
   overflow-wrap: anywhere;
 }
 .empty-state > strong {
+  font-size: var(--font-md);
+  font-weight: 600;
   color: var(--text);
 }
-@media (forced-colors: active) {
-  .status-badge,
-  .ui-notice {
-    border: 1px solid CanvasText;
-  }
+.empty-state p {
+  font-size: var(--font-sm);
+  line-height: 1.8;
 }
 .primary,
 .secondary {
@@ -1152,40 +1155,6 @@ a {
 .danger-confirm:hover:not(:disabled) {
   background: var(--danger);
   border-color: var(--danger);
-}
-/*
- * 中等宽度允许运行工具栏与控制项换行，并减少标签留白。
- * EN: Allows run-toolbar controls to wrap and reduces label padding at medium widths.
- */
-@media (max-width: 1050px) {
-  .run-toolbar {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .run-controls {
-    flex-wrap: wrap;
-  }
-  .management-tabs {
-    padding: var(--space-2) var(--space-5);
-  }
-}
-/*
- * 窄屏隐藏空间选择器，并允许管理表单字段收缩。
- * EN: Hides the workspace selector and lets management fields shrink on narrow screens.
- */
-/*
- * 此宽度下顶栏空间不足，后续规则逐步把导航改为覆盖式布局；断点仅调整呈现，菜单开关仍由组件状态控制。
- * EN: At this width, toolbar space is constrained and responsive rules adapt navigation toward an overlay; presentation changes here while components retain menu state.
- */
-@media (max-width: 760px) {
-  .space-selector {
-    display: none;
-  }
-  .management-fields input,
-  .management-fields select,
-  .new-space-row input {
-    min-width: 130px;
-  }
 }
 .conversation {
   --conversation-gutter: clamp(16px, 2.4vw, 32px);
@@ -1807,26 +1776,6 @@ a {
   font-size: var(--font-xs);
   color: var(--muted);
 }
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 28px var(--space-4);
-  text-align: center;
-  color: var(--muted);
-}
-.empty-state strong {
-  font-size: var(--font-md);
-  font-weight: 600;
-  margin-top: var(--space-3);
-  color: var(--secondary);
-}
-.empty-state p {
-  font-size: var(--font-sm);
-  margin-top: 7px;
-  line-height: 1.8;
-  color: var(--muted);
-}
 .metric-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2226,6 +2175,12 @@ a {
  * EN: Further narrows the sidebar and reduces detail-content padding.
  */
 @media (max-width: 1050px) {
+  .management-tabs {
+    padding: var(--space-2) var(--space-5);
+  }
+  .run-controls {
+    flex-wrap: wrap;
+  }
   .sidebar {
     width: 232px;
   }
@@ -2253,6 +2208,11 @@ a {
  * EN: Makes the sidebar a toggleable fixed navigation panel and adjusts its scrim/content region on narrow screens.
  */
 @media (max-width: 760px) {
+  .management-fields input,
+  .management-fields select,
+  .new-space-row input {
+    min-width: 130px;
+  }
   .sidebar {
     position: fixed;
     inset-block: 0;
@@ -2364,9 +2324,6 @@ a {
   .form-columns > label {
     min-width: 150px;
   }
-  .run-controls {
-    flex-wrap: wrap;
-  }
   .run-reason {
     max-width: none;
   }
@@ -2473,27 +2430,6 @@ a {
   .overlay {
     backdrop-filter: none !important;
     background: var(--scrim-strong) !important;
-  }
-}
-@media (pointer: coarse) {
-  details.record-history > summary,
-  details.record-history .request-detail > summary,
-  details.run-revision-links > summary,
-  details.review-history > summary,
-  details.terminal-history-panel > summary,
-  .terminal-history-panel .terminal-history-source > summary,
-  details.terminal-continuation > summary,
-  .project-delivery-archives .project-delivery-archive > details > summary,
-  .project-draft-difference .project-difference-choice select,
-  .task-working-state details > summary,
-  .task-working-state .working-state-confirm {
-    min-height: var(--control-lg);
-  }
-  :is(.primary, .secondary, .quiet-button, .icon-button, .text-button, .new-task, .nav-item) {
-    min-height: var(--control-lg);
-  }
-  .icon-button {
-    min-width: var(--control-lg);
   }
 }
 /*
@@ -2666,6 +2602,23 @@ a {
  * EN: Expand compact touch targets while retaining the desktop pointer layout density.
  */
 @media (pointer: coarse) {
+  details.record-history > summary,
+  details.record-history .request-detail > summary,
+  details.run-revision-links > summary,
+  details.review-history > summary,
+  details.terminal-history-panel > summary,
+  .terminal-history-panel .terminal-history-source > summary,
+  details.terminal-continuation > summary,
+  .project-delivery-archives .project-delivery-archive > details > summary,
+  .project-draft-difference .project-difference-choice select,
+  .task-working-state details > summary,
+  .task-working-state .working-state-confirm,
+  :is(.primary, .secondary, .quiet-button, .icon-button, .text-button, .new-task, .nav-item) {
+    min-height: var(--control-lg);
+  }
+  .icon-button {
+    min-width: var(--control-lg);
+  }
   .session-search .session-search-clear,
   button.send-button {
     min-width: var(--control-lg);
@@ -2740,6 +2693,9 @@ a {
  * EN: Forced colors retain selection boundaries without shadows/fills; brand masks use system text color.
  */
 @media (forced-colors: active) {
+  .ui-notice {
+    border: 1px solid CanvasText;
+  }
   .brand-glyph {
     forced-color-adjust: none;
     background: currentColor;

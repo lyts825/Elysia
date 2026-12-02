@@ -405,76 +405,6 @@
   margin-right: auto;
 }
 /*
- * 窄屏收紧终端控制中心、内容和标签的宽度与间距。
- * EN: Tightens terminal-control center/content/tab widths and spacing on narrow screens.
- */
-@media (max-width: 760px) {
-  .terminal-control-center.modal {
-    width: calc(100vw - 20px);
-  }
-  .terminal-control-content {
-    padding: var(--space-4);
-  }
-  .terminal-control-tabs {
-    padding: var(--space-3) var(--space-3);
-    gap: 2px;
-  }
-  .terminal-control-tabs button {
-    padding: var(--space-2) var(--space-2);
-    font-size: var(--font-sm);
-  }
-  .cli-app-row {
-    grid-template-columns: 34px minmax(0, 1fr) 40px;
-    gap: var(--space-3);
-    padding: var(--space-4);
-  }
-  .cli-app-glyph {
-    width: 32px;
-    height: 32px;
-    grid-column: 1;
-    grid-row: 1;
-  }
-  .cli-app-info {
-    display: contents;
-  }
-  .cli-app-info > * {
-    grid-column: 1 / -1;
-  }
-  .cli-app-info > .cli-app-title {
-    grid-column: 2;
-    grid-row: 1;
-  }
-  .cli-visibility {
-    grid-column: 3;
-    grid-row: 1;
-  }
-  .cli-app-version {
-    grid-column: 1 / -1;
-  }
-  .cli-app-actions {
-    grid-column: 1 / -1;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .cli-app-actions .text-button {
-    grid-column: 1 / -1;
-  }
-  .cli-api-binding {
-    flex-wrap: wrap;
-  }
-  .terminal-connection-layout {
-    grid-template-columns: 1fr;
-    gap: var(--space-5);
-  }
-  .terminal-connection-list {
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-    padding: 0 0 var(--space-3);
-  }
-  .terminal-connection-options {
-    max-height: 12rem;
-  }
-}
-/*
  * 短窗口让控制中心整体滚动并固定标题，内容区不另设滚动容器。
  * EN: Scrolls the entire control center with a sticky heading in short windows; content has no separate scroll container.
  */
@@ -615,10 +545,74 @@
   font-weight: 600;
 }
 /*
- * 窄屏减少终端确认区和次要按钮的内边距。
- * EN: Reduces terminal-confirmation and secondary-button padding on narrow screens.
+ * 窄屏收紧终端控制中心、内容和标签的宽度与间距。
+ * EN: Tightens terminal-control center/content/tab widths and spacing on narrow screens.
  */
 @media (max-width: 760px) {
+  .terminal-control-center.modal {
+    width: calc(100vw - 20px);
+  }
+  .terminal-control-content {
+    padding: var(--space-4);
+  }
+  .terminal-control-tabs {
+    padding: var(--space-3) var(--space-3);
+    gap: 2px;
+  }
+  .terminal-control-tabs button {
+    padding: var(--space-2) var(--space-2);
+    font-size: var(--font-sm);
+  }
+  .cli-app-row {
+    grid-template-columns: 34px minmax(0, 1fr) 40px;
+    gap: var(--space-3);
+    padding: var(--space-4);
+  }
+  .cli-app-glyph {
+    width: 32px;
+    height: 32px;
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .cli-app-info {
+    display: contents;
+  }
+  .cli-app-info > * {
+    grid-column: 1 / -1;
+  }
+  .cli-app-info > .cli-app-title {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .cli-visibility {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .cli-app-version {
+    grid-column: 1 / -1;
+  }
+  .cli-app-actions {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cli-app-actions .text-button {
+    grid-column: 1 / -1;
+  }
+  .cli-api-binding {
+    flex-wrap: wrap;
+  }
+  .terminal-connection-layout {
+    grid-template-columns: 1fr;
+    gap: var(--space-5);
+  }
+  .terminal-connection-list {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    padding: 0 0 var(--space-3);
+  }
+  .terminal-connection-options {
+    max-height: 12rem;
+  }
   .terminal-control-confirm {
     padding: var(--space-3) var(--space-4);
     gap: var(--space-2);

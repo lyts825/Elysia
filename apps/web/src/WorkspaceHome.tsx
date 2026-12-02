@@ -87,7 +87,7 @@ export function WorkspaceHome({
             {project
               ? '在当前项目中，把想法变成成果。'
               : terminal
-                ? '选择项目，让 DSH 或 Codex CLI 开始工作。'
+                ? '选择项目，在 Docker 中运行所选 Agent CLI。'
                 : '从一个想法开始，一起把它完成。'}
           </p>
           {project && (

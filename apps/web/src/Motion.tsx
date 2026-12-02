@@ -247,9 +247,11 @@ export function MotionTabs({
       indicator.style.visibility = 'visible';
       const after = indicator.getBoundingClientRect();
       if (animate && placed.current && !reduced && after.width) {
+        const dx = before.left - after.left;
+        const dy = before.top - after.top;
         active.current = indicator.animate(
           [
-            { transform: `translateX(${before.left - after.left}px) scaleX(${before.width / after.width})` },
+            { transform: `translate(${dx}px, ${dy}px) scaleX(${before.width / after.width})` },
             { transform: 'none' },
           ],
           { ...timing(indicator), id: 'elysia-tab', fill: 'none' },

@@ -259,6 +259,13 @@ export function TaskCenter({
     queryInput.current?.focus({ preventScroll: true });
   };
   const groups = groupTaskCenterPage(result?.items ?? [], state.filter === 'attention');
+  const partialProjections = result?.projectionCoverage && !result.projectionCoverage.complete;
+  const partialReviews = result?.reviewCoverage && !result.reviewCoverage.complete;
+  const totalLabel = partialProjections
+    ? '当前可列出'
+    : partialReviews && (state.reviewFilter || state.filter === 'attention')
+      ? '已知匹配'
+      : '共';
   return (
     <Modal
       title="任务中心"
@@ -599,8 +606,7 @@ export function TaskCenter({
             ) : !error && result ? (
               <EmptyState
                 title={
-                  (result.projectionCoverage && !result.projectionCoverage.complete) ||
-                  (result.reviewCoverage && !result.reviewCoverage.complete)
+                  partialProjections || partialReviews
                     ? '当前没有可列出的匹配项，仍有读取异常待处理。'
                     : filtered
                       ? '当前筛选无匹配任务'
@@ -621,16 +627,9 @@ export function TaskCenter({
         label="任务中心分页"
         busy={loading}
         summary={
-          <span>
-            {result
-              ? `${result.projectionCoverage && !result.projectionCoverage.complete ? '当前可列出' : (state.reviewFilter || state.filter === 'attention') && result.reviewCoverage && !result.reviewCoverage.complete ? '已知匹配' : '共'} ${result.page.total} 项`
-              : '每页最多 40 项'}
-            {result && (
-              <small>
-                第 {state.trail.length + 1} 页 · 本页 {result.items.length} 项
-              </small>
-            )}
-          </span>
+          result
+            ? `${totalLabel} ${result.page.total} 项 · 第 ${state.trail.length + 1} 页 · 本页 ${result.items.length} 项`
+            : '每页最多 40 项'
         }
       >
         <button
