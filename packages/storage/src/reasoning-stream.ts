@@ -209,37 +209,46 @@ export class ReasoningStreams {
     return { text: retained, offset: state.characters };
   }
   /**
-   * 用供应商最终公开文本重建展示缓存，原始消息保持不变。
-   * EN: Rebuild the display cache from final public provider text while leaving the original message
-   * untouched.
+   * 用供应商最终公开文本完成展示缓存，仅更新编码有变化的分块，并清理多余分块。
+   * EN: Finalize the display cache from public provider text, updating chunks whose encoding changed
+   * and removing excess chunks.
    */
   complete(requestId: string, text: string) {
-    this.statements.prepare('DELETE FROM reasoning_streams_v1 WHERE request_id=?').run(requestId);
-    if (!text.length) return;
+    if (!text.length) {
+      this.statements.prepare('DELETE FROM reasoning_streams_v1 WHERE request_id=?').run(requestId);
+      return;
+    }
     const retained = text.slice(0, reasoningPrefixLength(text, REASONING_DISPLAY_MAX_CHARS));
-    const request = this.statements.prepare('SELECT run_id FROM requests WHERE id=?').get(requestId);
-    if (!request) throw new AppError('NOT_FOUND', '模型请求不存在', false, null, 404);
-    this.statements
-      .prepare('INSERT INTO reasoning_streams_v1 VALUES(?,?,?,?,?,1,?,0)')
-      .run(
-        requestId,
-        request.run_id,
-        'reasoning_content',
-        retained.length,
-        text.length,
-        Number(text.length > retained.length),
-      );
+    const result = this.statements
+      .prepare(
+        `INSERT INTO reasoning_streams_v1
+        SELECT id,run_id,'reasoning_content',?,?,1,?,0 FROM requests WHERE id=?
+        ON CONFLICT(request_id) DO UPDATE SET run_id=excluded.run_id,kind=excluded.kind,
+          characters=excluded.characters,received_characters=excluded.received_characters,
+          complete=1,truncated=excluded.truncated,pending=0`,
+      )
+      .run(retained.length, text.length, Number(text.length > retained.length), requestId);
+    if (!result.changes) throw new AppError('NOT_FOUND', '模型请求不存在', false, null, 404);
+    const chunk = this.statements.prepare(`INSERT INTO reasoning_stream_chunks_v1 VALUES(?,?,?,?)
+      ON CONFLICT(request_id,chunk_index) DO UPDATE SET characters=excluded.characters,content=excluded.content
+      WHERE reasoning_stream_chunks_v1.characters IS NOT excluded.characters
+        OR length(reasoning_stream_chunks_v1.content) IS NOT length(excluded.content)
+        OR reasoning_stream_chunks_v1.content IS NOT excluded.content`);
     for (let offset = 0; offset < retained.length; offset += CHUNK_CHARS) {
       const block = retained.slice(offset, offset + CHUNK_CHARS);
-      this.statements
-        .prepare('INSERT INTO reasoning_stream_chunks_v1 VALUES(?,?,?,?)')
-        .run(
-          requestId,
-          offset / CHUNK_CHARS,
-          block.length,
-          gzipSync(Buffer.from(JSON.stringify(block)), { level: 1 }),
-        );
+      chunk.run(
+        requestId,
+        offset / CHUNK_CHARS,
+        block.length,
+        gzipSync(Buffer.from(JSON.stringify(block)), { level: 1 }),
+      );
     }
+    this.statements
+      .prepare(
+        `DELETE FROM reasoning_stream_chunks_v1 WHERE request_id=?
+        AND (typeof(chunk_index)<>'integer' OR chunk_index<0 OR chunk_index>=?)`,
+      )
+      .run(requestId, Math.ceil(retained.length / CHUNK_CHARS));
   }
   /**
    * 分页读取完整字符，返回下一页偏移；缺块、损坏或字符中间的偏移会报错。

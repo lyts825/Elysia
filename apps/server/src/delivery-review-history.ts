@@ -268,15 +268,29 @@ const unknown = (
  * 按稳定产物 ID 比较增删改，并核对整体指纹与逐字段差异是否自洽，不一致时返回未知。
  * EN: Compares additions, removals, and changes by stable artifact ID and verifies consistency between whole fingerprints and field differences; inconsistency returns unknown.
  */
-function compareBaselines(before: DeliveryBaseline, current: DeliveryBaseline): DeliveryChangeSummary {
-  const previous = new Map(before.artifacts.map((artifact) => [artifact.id, artifact]));
-  let added = 0,
+function compareBaselines(
+  before: DeliveryBaseline,
+  current: DeliveryBaseline,
+  items?: DeliveryArtifactChange[],
+): DeliveryChangeSummary {
+  const present = new Map(current.artifacts.map((artifact) => [artifact.id, artifact]));
+  const unchanged = before.fingerprint === current.fingerprint;
+  const changes = unchanged ? undefined : items;
+  let removed = 0,
     changed = 0;
-  for (const artifact of current.artifacts) {
-    const prior = previous.get(artifact.id);
-    if (!prior) added++;
-    else if (!equalDeliveryArtifactMetadata(prior, artifact)) changed++;
-    previous.delete(artifact.id);
+  for (const prior of before.artifacts) {
+    const after = present.get(prior.id);
+    present.delete(prior.id);
+    if (!after) removed++;
+    else if (equalDeliveryArtifactMetadata(prior, after)) continue;
+    else changed++;
+    changes?.push({
+      artifactId: prior.id,
+      kind: after ? 'changed' : 'removed',
+      before: prior,
+      after: after ?? null,
+      currentArtifactId: after?.id ?? null,
+    });
   }
   const fields = {
     root: before.rootTaskId !== current.rootTaskId,
@@ -285,28 +299,36 @@ function compareBaselines(before: DeliveryBaseline, current: DeliveryBaseline): 
     criteria: before.criteriaHash !== current.criteriaHash,
     result: before.resultHash !== current.resultHash,
   };
-  const artifacts = { added, removed: previous.size, changed };
-  const unchanged = before.fingerprint === current.fingerprint;
+  const artifacts = { added: present.size, removed, changed };
   if (unchanged && (Object.values(fields).some(Boolean) || Object.values(artifacts).some(Boolean)))
     return unknown('baseline_invalid', 'unknown');
+  if (changes) {
+    // 历史顺序在前、新增顺序在后，保留同排序权重 ID 的相对位置。
+    // EN: Keep history before additions to preserve relative order for collation ties.
+    for (const after of present.values())
+      changes.push({ artifactId: after.id, kind: 'added', before: null, after, currentArtifactId: after.id });
+    changes.sort((a, b) => a.artifactId.localeCompare(b.artifactId, 'en'));
+  }
   return { baseline: 'known', status: unchanged ? 'unchanged' : 'changed', fields, artifacts };
 }
 /**
  * 历史基线缺失、损坏和当前不可读分别返回原因，不能将无法比较视为未变化。
  * EN: Reports missing/corrupt baselines separately from unreadable current delivery; inability to compare is never treated as unchanged.
  */
-function reviewComparison(store: Store, runId: string, reviewId: string, current: DeliveryBaseline | null) {
+function reviewComparison(
+  store: Store,
+  runId: string,
+  reviewId: string,
+  current: DeliveryBaseline | null,
+  items?: DeliveryArtifactChange[],
+): DeliveryChangeSummary {
   const row = store.db
     .prepare('SELECT baseline_json,fingerprint FROM delivery_review_history_v1 WHERE run_id=? AND id=?')
     .get(runId, reviewId) as { baseline_json: string | null; fingerprint: string } | undefined;
-  if (!row?.baseline_json) return { summary: unknown('baseline_missing', 'unknown') };
+  if (!row?.baseline_json) return unknown('baseline_missing', 'unknown');
   const before = readBaseline(row.baseline_json);
-  if (!before || before.fingerprint !== row.fingerprint)
-    return { summary: unknown('baseline_invalid', 'unknown') };
-  return {
-    before,
-    summary: current ? compareBaselines(before, current) : unknown('current_unreadable', 'known'),
-  };
+  if (!before || before.fingerprint !== row.fingerprint) return unknown('baseline_invalid', 'unknown');
+  return current ? compareBaselines(before, current, items) : unknown('current_unreadable', 'known');
 }
 /**
  * 返回某份历史复核相对当前基线的字段级比较摘要。
@@ -318,7 +340,12 @@ export function deliveryChanges(
   reviewId: string,
   current: DeliveryBaseline | null,
 ): DeliveryChangeSummary {
-  return reviewComparison(store, runId, reviewId, current).summary;
+  if (!current) return reviewComparison(store, runId, reviewId, current);
+  // 总览与历史详情共享小型摘要；运行内容或历史快照变更后按代际重新核验。
+  // EN: Overview and history detail share a compact summary, revalidated after run or history writes.
+  return cachedDeliveryRead(store, runId, `change-summary:${reviewId}:${current.fingerprint}`, () =>
+    reviewComparison(store, runId, reviewId, current),
+  );
 }
 /**
  * 一页比较绑定一份不可变复核和一个当前交付指纹。
@@ -354,27 +381,9 @@ export function deliveryArtifactChanges(
    * EN: Cache keys bind both immutable review and current fingerprint; unknown baselines return page=null rather than a fabricated zero-difference set.
    */
   const comparison = cachedDeliveryRead(store, run.id, `changes:${reviewId}:${current.fingerprint}`, () => {
-    const { before, summary } = reviewComparison(store, run.id, reviewId, current);
     const items: DeliveryArtifactChange[] = [];
-    if (!before || summary.status === 'unknown') return { summary, items, known: false };
-    const previous = new Map(before.artifacts.map((artifact) => [artifact.id, artifact]));
-    const present = new Map(current.artifacts.map((artifact) => [artifact.id, artifact]));
-    const keys = [...new Set([...previous.keys(), ...present.keys()])].sort((a, b) =>
-      a.localeCompare(b, 'en'),
-    );
-    for (const artifactId of keys) {
-      const prior = previous.get(artifactId) ?? null,
-        after = present.get(artifactId) ?? null;
-      if (prior && after && equalDeliveryArtifactMetadata(prior, after)) continue;
-      items.push({
-        artifactId,
-        kind: prior ? (after ? 'changed' : 'removed') : 'added',
-        before: prior,
-        after,
-        currentArtifactId: after?.id ?? null,
-      });
-    }
-    return { summary, items, known: true };
+    const summary = reviewComparison(store, run.id, reviewId, current, items);
+    return { summary, items };
   });
   const response = {
     runId: run.id,
@@ -382,7 +391,7 @@ export function deliveryArtifactChanges(
     currentFingerprint: current.fingerprint,
     changeSummary: comparison.summary,
   };
-  if (!comparison.known) return { ...response, items: [], page: null };
+  if (comparison.summary.status === 'unknown') return { ...response, items: [], page: null };
   const items = artifactId
     ? comparison.items.filter((item) => item.artifactId === artifactId)
     : comparison.items;

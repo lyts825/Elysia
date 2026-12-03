@@ -171,8 +171,8 @@ export class ExecutionScheduler implements RunControl {
    * 按全局、运行、依赖、通道和账号限制顺序给出第一个排队原因。
    * EN: Returns the first queue reason in global, run, dependency, channel, and account-limit order.
    */
-  private queueReason(task: Task, run: Run): RuntimeQueueReason {
-    const occupied = this.occupied().filter((entry) => entry.taskId !== task.id);
+  private queueReason(task: Task, run: Run, occupancy = this.occupied()): RuntimeQueueReason {
+    const occupied = occupancy.filter((entry) => entry.taskId !== task.id);
     const asynchronous = run.limits.scheduling === 'async' && run.execution?.kind !== 'docker-agent';
     const residents = [...this.active].filter(([key]) => key !== task.id);
     if (residents.length >= ASYNC_RESIDENT_LIMIT || (!asynchronous && occupied.length >= 4))
@@ -257,6 +257,11 @@ export class ExecutionScheduler implements RunControl {
    */
   runtimeSnapshot(runId?: string): ExecutorRuntimeSnapshot {
     const queue: RuntimeQueueEntry[] = [];
+    /**
+     * 同一次同步快照中，排队原因和活动任务共用一份后台占用；实际派发仍在检查时读取。
+     * EN: Queue reasons and active tasks share occupancy within each synchronous snapshot. Dispatch reads it at admission time.
+     */
+    let occupancy: ReturnType<ExecutionScheduler['occupied']> | undefined;
     for (const task of this.orderedCandidates(
       this.kernel.store.scheduling
         .candidates(ASYNC_QUEUE_BATCH, runId)
@@ -269,11 +274,11 @@ export class ExecutionScheduler implements RunControl {
           runId: run.id,
           taskId: task.id,
           position: queue.length + 1,
-          reason: this.queueReason(task, run),
+          reason: this.queueReason(task, run, (occupancy ??= this.occupied())),
           ...this.executionPlugins.forRun(run).queueMetadata?.(run),
         });
     }
-    const occupied = this.occupied();
+    const occupied = occupancy ?? this.occupied();
     const activeTaskIds = occupied.map((entry) => entry.taskId);
     const queuedTotal = this.kernel.store.scheduling.countReady(runId);
     const serialized = stable({ queue, activeTaskIds, queuedTotal });

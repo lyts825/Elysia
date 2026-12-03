@@ -54,9 +54,10 @@ export class BoundedEventStream {
       if (delta) this.droppedDelta = true;
       return false;
     }
+    const frameBytes = Buffer.byteLength(frame);
     if (
-      Buffer.byteLength(frame) > eventStreamFrameLimit ||
-      this.stream.writableLength + Buffer.byteLength(frame) > eventStreamBufferLimit
+      frameBytes > eventStreamFrameLimit ||
+      this.stream.writableLength + frameBytes > eventStreamBufferLimit
     ) {
       this.stream.destroy();
       this.dispose();

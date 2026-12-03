@@ -20,6 +20,9 @@ const maxTotalBytes = 16 * 1024 * 1024;
  */
 const maxEntryBytes = 2 * 1024 * 1024;
 const maxEncodedBytes = Math.ceil(maxEntryBytes / 3) * 4 + 1024;
+// 正常的字节数和版本索引小于 128 字节。较大的历史索引单独核对。
+// EN: Normal size/revision records fit in 128 bytes. Read larger legacy values individually.
+const maxBatchedIndexBytes = 128;
 const fixedKeys = new Set([
   'draft:chat',
   'draft:setup:chat',
@@ -213,25 +216,37 @@ export function registerWorkbench(app: FastifyInstance, store: Store) {
     store.db.prepare('SELECT key FROM storage_meta WHERE key LIKE ? ORDER BY key').all(prefix + '%') as {
       key: string;
     }[];
+  const sizeKey = (key: string) => indexPrefix + key.slice(prefix.length);
   /**
    * 仅删除已验证键且所属实体明确不存在的缓存及大小索引；未知格式抛错保留，避免清空用户草稿。
    * EN: Deletes cache/size indexes only for validated keys with definitely absent owners; unknown formats throw and remain preserved.
    */
-  const prune = (entries: { key: string }[]) =>
-    /**
-     * 只移除所属项目/运行已不存在的条目；格式未知的键必须报错保留，不能无差别清空缓存。
-     * EN: Removes only entries whose owning project/run no longer exists; unknown key formats error and remain instead of blanket clearing.
-     */
-    entries.filter((row) => {
+  const prune = (entries: { key: string }[]) => {
+    const missing = { projects: new Set<string>(), runs: new Set<string>() };
+    const owners = entries.map((row) => {
       const key = row.key.slice(prefix.length);
       if (!keySchema.safeParse(key).success)
         throw new AppError('WORKBENCH_CORRUPT', '工作台缓存键损坏，已有草稿已保留', false, null, 500);
       const entity = reference(key);
-      if (!entity || exists(entity)) return true;
+      if (entity) missing[entity.table].add(entity.id);
+      return entity;
+    });
+    for (const table of ['projects', 'runs'] as const) {
+      const ids = missing[table];
+      if (!ids.size) continue;
+      const found = store.db
+        .prepare(`SELECT id FROM ${table} WHERE id IN (SELECT value FROM json_each(?))`)
+        .all(JSON.stringify([...ids])) as { id: string }[];
+      for (const row of found) ids.delete(row.id);
+    }
+    return entries.filter((row, position) => {
+      const entity = owners[position];
+      if (!entity || !missing[entity.table].has(entity.id)) return true;
       store.db.prepare('DELETE FROM storage_meta WHERE key=?').run(row.key);
-      store.db.prepare('DELETE FROM storage_meta WHERE key=?').run(indexPrefix + key);
+      store.db.prepare('DELETE FROM storage_meta WHERE key=?').run(sizeKey(row.key));
       return false;
     });
+  };
   /**
    * 读取并解码一条已定位缓存，实际字节与格式校验由 decode 统一完成。
    * EN: Reads/decodes one located cache entry through shared format and raw-byte validation.
@@ -242,15 +257,34 @@ export function registerWorkbench(app: FastifyInstance, store: Store) {
    * 保存由已解码正文证明的大小与版本冗余索引；索引键绑定原缓存键。
    * EN: Persists size/revision metadata derived from decoded bodies, keyed to the original cache entry.
    */
-  const index = (key: string, decoded: { entry: Entry; bytes: number }) => {
+  const index = (
+    key: string,
+    decoded: { entry: Entry; bytes: number },
+    sizes?: Map<string, string | null>,
+  ) => {
+    const name = sizeKey(key);
+    const value = JSON.stringify({ bytes: decoded.bytes, revision: decoded.entry.revision });
+    if (value === sizes?.get(name)) return;
     store.db
       .prepare(
         'INSERT INTO storage_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
       )
-      .run(
-        indexPrefix + key.slice(prefix.length),
-        JSON.stringify({ bytes: decoded.bytes, revision: decoded.entry.revision }),
-      );
+      .run(name, value);
+    sizes?.set(name, value);
+  };
+  const sizeIndexes = (saved: { key: string }[]) => {
+    if (!saved.length) return new Map<string, string | null>();
+    const records = store.db
+      .prepare(
+        `SELECT key, CASE WHEN length(CAST(value AS BLOB)) <= ? AND instr(CAST(value AS BLOB), X'00')=0
+           THEN value END AS metadata
+         FROM storage_meta WHERE key IN (SELECT value FROM json_each(?))`,
+      )
+      .all(maxBatchedIndexBytes, JSON.stringify(saved.map((row) => sizeKey(row.key)))) as {
+      key: string;
+      metadata: string | null;
+    }[];
+    return new Map(records.map((row) => [row.key, row.metadata]));
   };
   /**
    * 优先复用有效大小索引汇总容量；缺失或损坏时从保留正文重建，不以错误索引当零或覆盖正文。
@@ -262,13 +296,15 @@ export function registerWorkbench(app: FastifyInstance, store: Store) {
      * EN: Uses valid size indexes to avoid decompressing all drafts on each write; missing/damaged indexes rebuild only from retained bodies.
      */
     let total = 0;
+    const sizes = sizeIndexes(saved);
     for (const row of saved) {
-      const metadata = store.db
-        .prepare('SELECT value FROM storage_meta WHERE key=?')
-        .get(indexPrefix + row.key.slice(prefix.length)) as { value: string } | undefined;
+      const key = sizeKey(row.key);
+      let metadata = sizes.get(key);
+      if (metadata === null)
+        metadata = store.db.prepare('SELECT value FROM storage_meta WHERE key=?').get(key)?.value as string;
       let bytes: number | undefined;
       try {
-        const value = JSON.parse(metadata?.value ?? 'null');
+        const value = JSON.parse(metadata ?? 'null');
         if (
           Number.isSafeInteger(value?.bytes) &&
           value.bytes > 0 &&
@@ -285,7 +321,7 @@ export function registerWorkbench(app: FastifyInstance, store: Store) {
       }
       if (bytes === undefined) {
         const decoded = read(row.key);
-        index(row.key, decoded);
+        index(row.key, decoded, sizes);
         bytes = decoded.bytes;
       }
       total += bytes;
@@ -317,15 +353,18 @@ export function registerWorkbench(app: FastifyInstance, store: Store) {
       capacity(saved.length, 0);
       const entries: Record<string, Entry> = {};
       let bytes = 0;
-      for (const row of saved) {
+      const selected = saved.filter((row) => {
         const key = row.key.slice(prefix.length);
-        if (query.view === 'preferences' && key.startsWith('draft:')) continue;
-        if (keys && !keys.has(key)) continue;
+        return !(query.view === 'preferences' && key.startsWith('draft:')) && (!keys || keys.has(key));
+      });
+      const sizes = sizeIndexes(selected);
+      for (const row of selected) {
+        const key = row.key.slice(prefix.length);
         const decoded = read(row.key);
-        index(row.key, decoded);
+        index(row.key, decoded, sizes);
         bytes += decoded.bytes;
         capacity(saved.length, bytes);
-        entries[row.key.slice(prefix.length)] = decoded.entry;
+        entries[key] = decoded.entry;
       }
       return { scope, entries, partial: !!query.view || keys !== undefined };
     });

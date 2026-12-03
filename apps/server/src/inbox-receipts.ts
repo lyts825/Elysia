@@ -54,11 +54,21 @@ export class NativeInboxReceipts {
     return '消息已保存；等待执行器在安全检查点加入上下文。';
   }
 
-  private receipt(run: Run, id: string): { item: NativeInboxReceipt; text: string } {
+  private receipt(
+    run: Run,
+    id: string,
+    waitingReason: () => string = () => this.waitingReason(run),
+  ): { item: NativeInboxReceipt; text: string } {
     const raw = this.store.require('inbox', id);
     const value = messageSchema.parse(raw);
     if (value.runId !== run.id) throw new AppError('INBOX_SCOPE', '消息不属于当前对话');
-    const points = Array.from(value.text);
+    let previewEnd = 0;
+    let points = 0;
+    for (const point of value.text) {
+      previewEnd += point.length;
+      points += 1;
+      if (points === 500) break;
+    }
     return {
       item: {
         id: value.id,
@@ -68,14 +78,14 @@ export class NativeInboxReceipts {
         receivedAt: value.createdAt,
         ...(value.appliedAt ? { appliedAt: value.appliedAt } : {}),
         intent: value.intent ?? 'legacy',
-        preview: points.slice(0, 500).join(''),
-        truncated: points.length > 500,
+        preview: value.text.slice(0, previewEnd),
+        truncated: previewEnd < value.text.length,
         reason:
           value.status === 'APPLIED'
             ? '已持久加入上下文；不代表模型已读或要求已完成。'
             : value.status === 'DISMISSED'
               ? '消息已结束处理，未作为待处理输入继续发送。'
-              : this.waitingReason(run),
+              : waitingReason(),
       },
       text: value.text,
     };
@@ -102,10 +112,12 @@ export class NativeInboxReceipts {
         )
         .get(runId) as { total: number; pending: number | null };
       const items: NativeInboxReceipt[] = [];
+      let pendingReason: string | undefined;
+      const waitingReason = () => (pendingReason ??= this.waitingReason(run));
       let unavailable = 0;
       for (const row of rows.slice(0, 20)) {
         try {
-          items.push(this.receipt(run, row.id).item);
+          items.push(this.receipt(run, row.id, waitingReason).item);
         } catch {
           unavailable++;
         }

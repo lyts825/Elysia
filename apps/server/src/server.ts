@@ -1917,17 +1917,15 @@ export function createServer(
           },
         });
   executor.onDelta = (runId, taskId, text, requestId, offset) => {
-    for (const stream of streams.get(runId) ?? [])
-      boundedStreams
-        .get(stream)
-        ?.write(
-          'event: message.delta\ndata: ' +
-            JSON.stringify({ runId, taskId, text, requestId, offset }) +
-            '\n\n',
-          true,
-        );
+    const subscribers = streams.get(runId);
+    if (!subscribers?.size) return;
+    const frame =
+      'event: message.delta\ndata: ' + JSON.stringify({ runId, taskId, text, requestId, offset }) + '\n\n';
+    for (const stream of subscribers) boundedStreams.get(stream)?.write(frame, true);
   };
   executor.onReasoningDelta = (value) => {
+    const subscribers = streams.get(value.runId);
+    if (!subscribers?.size) return;
     /**
      * JSON 可将每个 UTF-16 单元转义为六字节；每个公开增量必须低于帧上限。
      * EN: JSON can escape each UTF-16 unit to six bytes; keep every public delta under the frame bound.
@@ -1939,7 +1937,7 @@ export function createServer(
         'event: message.reasoning.delta\ndata: ' +
         JSON.stringify({ ...value, text: value.text.slice(offset, end), offset: value.offset + offset }) +
         '\n\n';
-      for (const stream of streams.get(value.runId) ?? []) boundedStreams.get(stream)?.write(frame, true);
+      for (const stream of subscribers) boundedStreams.get(stream)?.write(frame, true);
       offset = end;
     }
   };

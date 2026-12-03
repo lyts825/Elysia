@@ -22,6 +22,8 @@ import type {
 } from '../../contracts/src/async-scheduling.js';
 import { StatementCache } from './statement-cache.js';
 
+const WAIT_EDGE_BATCH_SIZE = 256;
+
 const contractOf = (task: Task) =>
   Number.isSafeInteger(task.contractVersion) && task.contractVersion > 0 ? task.contractVersion : null;
 
@@ -455,16 +457,29 @@ export class AsyncScheduling implements SchedulingIndex {
     this.prepare('DELETE FROM async_wait_groups_v1 WHERE parent_id=?').run(task.id);
     if (!waiting) return;
     this.prepare('INSERT INTO async_wait_groups_v1(parent_id) VALUES(?)').run(task.id);
-    if (task.waitAllChildren)
+    const contractVersion = contractOf(task);
+    if (task.waitAllChildren) {
       this.prepare(
         "INSERT OR IGNORE INTO async_edges_v1 SELECT ?,task_id,'wait' FROM async_work_v1 WHERE parent_id=? AND run_id=? AND contract_version=?",
-      ).run(task.id, task.id, task.runId, contractOf(task));
-    else
-      for (const child of task.waitingFor ?? [])
-        this.prepare(
-          `INSERT OR IGNORE INTO async_edges_v1 SELECT ?,t.id,'wait' FROM tasks t LEFT JOIN async_work_v1 c ON c.task_id=t.id
-          WHERE t.id=? AND t.run_id=? AND (c.contract_version IS NULL OR ? IS NULL OR (c.parent_id=? AND c.run_id=t.run_id AND c.contract_version=?))`,
-        ).run(task.id, child, task.runId, contractOf(task), task.id, contractOf(task));
+      ).run(task.id, task.id, task.runId, contractVersion);
+      return;
+    }
+    const ids = task.waitingFor ?? [];
+    // 每批覆盖一次工具调用的成员上限，旧记录超过该上限时仍处理全部成员。
+    for (let offset = 0; offset < ids.length; offset += WAIT_EDGE_BATCH_SIZE)
+      this.prepare(
+        `INSERT OR IGNORE INTO async_edges_v1
+         SELECT ?,t.id,'wait' FROM json_each(?) member
+         CROSS JOIN tasks t ON t.id=member.value LEFT JOIN async_work_v1 c ON c.task_id=t.id
+         WHERE t.run_id=? AND (c.contract_version IS NULL OR ? IS NULL OR (c.parent_id=? AND c.run_id=t.run_id AND c.contract_version=?))`,
+      ).run(
+        task.id,
+        JSON.stringify(ids.slice(offset, offset + WAIT_EDGE_BATCH_SIZE)),
+        task.runId,
+        contractVersion,
+        task.id,
+        contractVersion,
+      );
   }
   addDependency(taskId: string, target: string) {
     this.prepare("INSERT OR IGNORE INTO async_edges_v1 VALUES(?,?,'dependency')").run(taskId, target);

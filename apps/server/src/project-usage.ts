@@ -280,6 +280,10 @@ export class ProjectUsageReads {
    * EN: Rebuilds missing or stale ledger projections in rowid batches with per-record isolation. Uses savepoints inside caller transactions, yields between batches and observes cancellation.
    */
   private async warm(projectId: string, signal?: AbortSignal) {
+    this.checkOpen(signal);
+    // 构造时登记旧投影，写入触发器同步标记失效投影。空表时无需扫描请求。
+    // EN: Startup registers legacy projections and write triggers mark stale ones. An empty index skips the request scan.
+    if (!this.store.db.prepare('SELECT 1 FROM project_usage_dirty_v1 LIMIT 1').get()) return;
     let after = 0;
     for (;;) {
       this.checkOpen(signal);
@@ -362,12 +366,17 @@ export class ProjectUsageReads {
         if (this.version(projectId) === version) return response;
       }
     }
-    await this.warm(projectId, signal);
     for (let attempt = 0; attempt < 3; attempt++) {
+      this.checkOpen(signal);
+      const beforeWarm = this.version(projectId);
+      await this.warm(projectId, signal);
       this.checkOpen(signal);
       const version = this.version(projectId);
       if (query.expectedVersion && query.expectedVersion !== version)
         throw new AppError('PROJECT_USAGE_CHANGED', '项目用量已变化，请刷新后重新翻页', false, null, 409);
+      // 预热和跨连接写入都可能推进版本，确认聚合所用版本已经过完整预热。
+      // EN: Warm-up and other connections can advance the version. Aggregate only a version covered by warm-up.
+      if (version !== beforeWarm) continue;
       const runRows = this.store.db
         .prepare(`SELECT r.id,r.rowid position,r.data FROM runs r WHERE ${scope()}=? ORDER BY r.rowid DESC`)
         .all(projectId) as RunRow[];
@@ -485,10 +494,7 @@ export class ProjectUsageReads {
         }
         await yieldRead();
       }
-      if (changed || this.version(projectId) !== version) {
-        await this.warm(projectId, signal);
-        continue;
-      }
+      if (changed || this.version(projectId) !== version) continue;
       /**
        * 全局损坏运行可能属于本项目；归属无法证明时揭示缺口，不声称总量完整。
        * EN: A damaged global run may belong to this project; unverifiable ownership exposes a coverage gap instead of claiming complete totals.

@@ -178,6 +178,9 @@ export class TaskCenterReads {
       CREATE TRIGGER IF NOT EXISTS task_center_initial_notification AFTER INSERT ON task_center_changes_v1
       WHEN NEW.notification_status IS NOT NULL
       BEGIN UPDATE task_center_changes_v1 SET notification_revision=NEW.seq WHERE run_id=NEW.run_id; END;
+      CREATE TRIGGER IF NOT EXISTS task_center_current_delete AFTER DELETE ON task_center_changes_v1
+      WHEN OLD.deleted=0 AND EXISTS(SELECT 1 FROM runs WHERE id=OLD.run_id)
+      BEGIN UPDATE storage_meta SET value='1' WHERE key='task-center-warm:v1'; END;
     `);
     for (const table of ['tasks', 'requests', 'tool_operations'] as const)
       this.store.db.exec(
@@ -297,7 +300,7 @@ export class TaskCenterReads {
           value: string;
         }
       ).value !== '1' &&
-      this.store.db.prepare("SELECT value FROM storage_meta WHERE key='task-center-complete:v2'").get()
+      this.store.db.prepare("SELECT value FROM storage_meta WHERE key='task-center-complete:v3'").get()
     )
       return;
     await this.warmBatches();
@@ -361,38 +364,43 @@ export class TaskCenterReads {
         }
       }
       for (;;) {
-        const missing = this.store.db
-          .prepare(
-            'SELECT id FROM runs r WHERE NOT EXISTS(SELECT 1 FROM task_center_changes_v1 c WHERE c.run_id=r.id AND c.deleted=0) ORDER BY rowid LIMIT 32',
-          )
-          .all() as { id: string }[];
-        if (!missing.length) break;
-        this.store.tx(() => {
-          for (const { id } of missing) this.store.db.prepare(this.refreshSql('?')).run(id);
-        });
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      }
-      /**
-       * 旧版写入者可能在后续批次让出执行权时修改前面的表。 原子标记构建完成之前，必须再检查所有投影。
-       * EN: A legacy writer can change an earlier table while a later batch yields. Check all projections once more before atomically marking this build complete.
-       */
-      const pending = projectionTables.some((table) => {
-        const where = missingTaskCenterProjection(table, table);
-        return this.store.db
-          .prepare(
-            `SELECT 1 FROM ${table} WHERE content IS NOT NULL AND (${where}) AND ${this.projections.available(table)} LIMIT 1`,
-          )
-          .get();
-      });
-      if (!pending) {
-        this.store.tx(() => {
+        /**
+         * 在同一写事务中检查分类和投影缺项并标记完成，保留其他连接在事务结束后设置的预热标记。
+         * EN: Check missing classifications and projections in the completion transaction so other connections can flag later writes.
+         */
+        const result = this.store.tx(() => {
+          const missing = this.store.db
+            .prepare(
+              'SELECT id FROM runs r WHERE NOT EXISTS(SELECT 1 FROM task_center_changes_v1 c WHERE c.run_id=r.id AND c.deleted=0) ORDER BY rowid LIMIT 32',
+            )
+            .all() as { id: string }[];
+          if (missing.length) {
+            for (const { id } of missing) this.store.db.prepare(this.refreshSql('?')).run(id);
+            return 'rebuilt';
+          }
+          const pending = projectionTables.some((table) => {
+            const where = missingTaskCenterProjection(table, table);
+            return this.store.db
+              .prepare(
+                `SELECT 1 FROM ${table} WHERE content IS NOT NULL AND (${where}) AND ${this.projections.available(table)} LIMIT 1`,
+              )
+              .get();
+          });
+          if (pending) return 'pending';
           this.prune();
           this.store.db.prepare("UPDATE storage_meta SET value='0' WHERE key='task-center-warm:v1'").run();
+          // 首次 v3 检查补齐旧版本可能漏标的投影，并保留旧客户端使用的 v2 标记。
+          // EN: The first v3 check repairs projections older versions may have missed. Keep v2 for older readers.
           this.store.db
-            .prepare("INSERT OR REPLACE INTO storage_meta(key,value) VALUES('task-center-complete:v2','1')")
+            .prepare(
+              "INSERT OR REPLACE INTO storage_meta(key,value) VALUES('task-center-complete:v2','1'),('task-center-complete:v3','1')",
+            )
             .run();
+          return 'complete';
         });
-        return;
+        if (result === 'complete') return;
+        if (result === 'pending') break;
+        await new Promise<void>((resolve) => setImmediate(resolve));
       }
     }
   }

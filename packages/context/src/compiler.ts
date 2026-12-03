@@ -5,6 +5,7 @@
  * EN: Compiles a task snapshot, history, and tools into model context.
  * Compilation reads captured snapshots and returns objects to persist; determinism/authorization do not depend on fresh I/O.
  */
+import { createHash } from 'node:crypto';
 import { contextWindowBudget } from '../../contracts/src/context-window.js';
 import {
   type ContextRuntimeMetrics,
@@ -318,55 +319,84 @@ export function compileContextSnapshot(snapshot: ContextSourceSnapshot): Context
    *
    * EN: Validates pairing before and after compaction; the original history hash is for audit while transmitted history may include retrievable summaries.
    */
-  let history = snapshot.history;
-  validatePairs(history);
-  const originalHash = hash(stable(history));
+  const originalHistory = snapshot.history;
+  validatePairs(originalHistory);
+  const messageBytes = new WeakMap<Message, number>();
+  // 按 stable 的数组格式逐条更新摘要，单次只保留一条消息的序列化结果。
+  // EN: Hash the stable array encoding one message at a time.
+  const historyDigest = createHash('sha256').update('[');
+  let separator = '';
+  for (const message of originalHistory) {
+    const serialized = stable(message);
+    messageBytes.set(message, Buffer.byteLength(serialized, 'utf8'));
+    historyDigest.update(separator + serialized, 'utf8');
+    separator = ',';
+  }
+  const originalHash = historyDigest.update(']').digest('hex');
   const fixedTokens = Buffer.byteLength(system + taskText + stable(tools), 'utf8') * factor;
   /**
-   * 按字节保守估算，不能称为供应商 tokenizer 的测量结果。
+   * 按稳定序列化的 UTF-8 字节估算。数组只额外占用方括号和逗号；候选之间复用原消息的字节数。
    *
-   * EN: Conservative byte-based estimate: never label it as a provider tokenizer measurement.
+   * EN: Estimates from stable UTF-8 serialization. Arrays add only brackets and commas, so candidates reuse the bytes measured for their unchanged messages.
    */
-  const estimate = (items: Message[]) =>
-    runtimeReserveTokens + fixedTokens + Buffer.byteLength(stable(items), 'utf8') * factor;
+  const estimate = (items: Message[]) => {
+    let bytes = 2 + Math.max(0, items.length - 1);
+    for (const item of items) {
+      let size = messageBytes.get(item);
+      if (size === undefined) {
+        size = Buffer.byteLength(stable(item), 'utf8');
+        messageBytes.set(item, size);
+      }
+      bytes += size;
+    }
+    return runtimeReserveTokens + fixedTokens + bytes * factor;
+  };
   const effective = inputBudgetTokens;
   /**
-   * 原文对象引用由内容摘要确定。纯编译只返回待写对象，由调用方先持久化再使用引用。
+   * 首次需要回查引用时才构建原文对象。调用方先持久化返回的对象，再使用引用。
    *
-   * EN: Original-object references are content-addressed. Pure compilation returns objects to write; callers persist them before using references.
+   * EN: Build the original object when a recall reference is first needed. Callers persist returned objects before using references.
    */
-  const source = stable({
-    algorithm: COMPACTION_ALGORITHM,
-    runId: run.id,
-    taskId: task.id,
-    agentId: agent.id,
-    sessionId: agent.sessionId,
-    messages: history,
-  });
-  const reference = 'sqlite:' + hash(source);
-  const compressed = compactHistory(history, {
+  let recovery: { source: string; reference: string } | undefined;
+  const recoverableHistory = () => {
+    if (!recovery) {
+      const source = stable({
+        algorithm: COMPACTION_ALGORITHM,
+        runId: run.id,
+        taskId: task.id,
+        agentId: agent.id,
+        sessionId: agent.sessionId,
+        messages: originalHistory,
+      });
+      recovery = { source, reference: 'sqlite:' + hash(source) };
+    }
+    return recovery;
+  };
+  const compressed = compactHistory(originalHistory, {
     inputBudget: effective,
     estimate,
-    originalRef: reference,
+    get originalRef() {
+      return recoverableHistory().reference;
+    },
     validate: validatePairs,
     approvedState: workingState?.approved ?? undefined,
     workingStateContext: { run, task },
   });
   let summaryRef: string | null = null;
   if (compressed.originalRef) {
-    objects.push(source);
+    objects.push(recoverableHistory().source);
     if (compressed.memory) {
       const summary = stable({
         version: 2,
         algorithm: COMPACTION_ALGORITHM,
-        originalRef: reference,
+        originalRef: compressed.originalRef,
         memory: compressed.memory,
       });
       objects.push(summary);
       summaryRef = 'sqlite:' + hash(summary);
     }
   }
-  history = compressed.history;
+  const history = compressed.history;
   const estimatedTokens = compressed.afterTokens;
   /**
    * 压缩无法突破不可裁剪内容的最低体积；blocked 交给外层报告限制，不偷偷丢弃最新要求。

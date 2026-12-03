@@ -40,6 +40,8 @@ export class ProjectionReads {
         PRIMARY KEY(table_name,record_id)
       );
       CREATE INDEX IF NOT EXISTS projection_read_issue_run ON projection_read_issues_v1(run_id);`);
+      // 任务中心的旧投影触发器会单独标记缺失项。这里仅在 DELETE 清除问题后请求预热。
+      // EN: Task-center legacy triggers flag missing projections. Warm here only after DELETE clears an issue.
       for (const table of projectionTables)
         store.db.exec(`DROP TRIGGER IF EXISTS projection_issue_${table}_changed;
           CREATE TRIGGER projection_issue_${table}_changed
@@ -49,7 +51,7 @@ export class ProjectionReads {
             OR json_extract(NEW.data,'$.revision') IS NOT json_extract(OLD.data,'$.revision')
             OR (NEW.content IS NULL AND NEW.data IS NOT OLD.data)
           BEGIN DELETE FROM projection_read_issues_v1 WHERE table_name='${table}' AND record_id=NEW.id;
-            UPDATE storage_meta SET value='1' WHERE key='task-center-warm:v1'; END;
+            UPDATE storage_meta SET value='1' WHERE key='task-center-warm:v1' AND changes()>0; END;
           CREATE TRIGGER IF NOT EXISTS projection_issue_${table}_deleted AFTER DELETE ON ${table}
           BEGIN DELETE FROM projection_read_issues_v1 WHERE table_name='${table}' AND record_id=OLD.id; END;`);
       store.db.exec(`CREATE TRIGGER IF NOT EXISTS projection_issue_search_insert
