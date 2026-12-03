@@ -95,7 +95,7 @@ export function toolRecovery(code: string, tool: string, toolNames: string[]): T
   )
     return advice(
       'evidence',
-      "Check missing items against the acceptanceCriteria for this task and zero-based criterion indexes. file evidence requires a readable path and actual hash. artifact evidence must belong to this task or a completed direct child. command evidence must use the operationId of a successful exec call in this task. Obtain real evidence within your current role; do not erase genuine unfinished work, relax acceptance criteria, or present someone else's results as your own operations.",
+      "Check missing items against the acceptanceCriteria for this task and zero-based criterion indexes. file evidence requires a readable path and actual hash. artifact evidence must belong to this task or a completed direct child in the current contract version. For command evidence, use this task's successful, non-timeout exec operationId or background executionOperationId. Obtain real evidence within your current role; do not erase genuine unfinished work, relax acceptance criteria, or present someone else's results as your own operations.",
     );
   if (
     [

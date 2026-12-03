@@ -15,6 +15,7 @@ import {
 import { listProjectMemories, readProjectMemory } from '../../context/src/project-intelligence.js';
 import { recallContext } from '../../context/src/index.js';
 import { contextArtifactPage } from '../../context/src/snapshot.js';
+import { dependencyDetailPage, dependencyPage } from '../../context/src/dependencies.js';
 import { submitPeerReview } from '../../kernel/src/peer-review.js';
 import type { ToolGateway } from './index.js';
 
@@ -45,6 +46,7 @@ export function pluginServices(
       listChildren: kernel.listChildren.bind(kernel),
       event: kernel.event.bind(kernel),
       spawn: kernel.spawn.bind(kernel),
+      spawnBatch: kernel.spawnBatch.bind(kernel),
       allocateContext: kernel.allocateContext.bind(kernel),
       /**
        * 绑定当前内核的独立评审提交服务，不向插件公开整个内核。
@@ -117,6 +119,9 @@ export function pluginServices(
     artifact: gateway.artifact.bind(gateway),
     listArtifacts: (...args: Tail<Parameters<typeof contextArtifactPage>>) =>
       contextArtifactPage(store, ...args),
+    listDependencies: (...args: Tail<Parameters<typeof dependencyPage>>) => dependencyPage(store, ...args),
+    dependencyDetails: (...args: Tail<Parameters<typeof dependencyDetailPage>>) =>
+      dependencyDetailPage(store, ...args),
     diff: gateway.diff.bind(gateway),
     submit: gateway.submit.bind(gateway),
     fetch: gateway.fetch.bind(gateway),

@@ -303,8 +303,13 @@ export function compileContextSnapshot(snapshot: ContextSourceSnapshot): Context
       allocationRule:
         'Each agent has an independent context window. The direct parent allocates managed child windows; only the user can change manual windows. A context window is not a cumulative token budget.',
     },
-    accessibleArtifacts: snapshot.accessibleArtifacts,
-    accessibleArtifactsPage: snapshot.accessibleArtifactsPage,
+    ...(run.kind === 'task' && run.contract.permissionProfile.read
+      ? {
+          accessibleArtifacts: snapshot.accessibleArtifacts,
+          accessibleArtifactsPage: snapshot.accessibleArtifactsPage,
+        }
+      : {}),
+    prerequisites: snapshot.dependencies,
     children: snapshot.children,
     childrenPage: snapshot.childrenPage,
   });
@@ -426,7 +431,7 @@ export function compileContextSnapshot(snapshot: ContextSourceSnapshot): Context
       history,
       estimatedTokens,
       manifest: {
-        compilerVersion: '7',
+        compilerVersion: '8',
         promptVersion: PROMPT_VERSION,
         harness: {
           version: harness.version,

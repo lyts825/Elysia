@@ -229,13 +229,8 @@ export function gatePeerReview(
     );
     invariant(
       store
-        .all<Task>('tasks', run.id)
-        .every(
-          (child) =>
-            child.id === task.id ||
-            child.peerReview ||
-            ['DONE', 'FAILED', 'CANCELLED'].includes(child.status),
-        ),
+        .stateCandidates<Task>('tasks', ['DONE', 'FAILED', 'CANCELLED'], { runId: run.id, exclude: true })
+        .every((child) => child.id === task.id || child.peerReview),
       'PEER_REVIEW_EXECUTION_PENDING',
       '请等待其余执行代理停止后再提交评审候选',
     );

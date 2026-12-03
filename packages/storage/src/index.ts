@@ -72,8 +72,8 @@ function conversationLinks(message: ConversationMessageLinks): ConversationMessa
     ...(message.calls?.length ? { calls: message.calls.map((call) => ({ id: call.id })) } : {}),
   };
 }
-export const STORAGE_SCHEMA_VERSION = 12;
-export const STORAGE_MIN_READER_VERSION = '1.26.0';
+export const STORAGE_SCHEMA_VERSION = 13;
+export const STORAGE_MIN_READER_VERSION = '1.30.0';
 import type { RequestLedgerRow } from '../../contracts/src/persistence.js';
 export type { RequestLedgerRow } from '../../contracts/src/persistence.js';
 /**
@@ -581,6 +581,11 @@ export class Store {
         this.scheduling.initialize(expand);
         this.db.exec('PRAGMA user_version=12;');
       });
+    if (version < 13)
+      this.tx(() => {
+        this.scheduling.initializeContractScope(expand);
+        this.db.exec('PRAGMA user_version=13;');
+      });
     // 原子迁移提交后再回收旧明文页。待清理标记使COMMIT后中断的清理能够在重开时继续。
     // EN: Reclaim old plaintext pages only after the atomic schema/content migration commits. A pending
     // marker lets reopening finish cleanup after an interruption following COMMIT.
@@ -684,6 +689,22 @@ export class Store {
       .prepare('SELECT dependency_id id FROM task_edges WHERE task_id=?')
       .all(taskId)
       .map((row) => String(row.id));
+  }
+  /** 按游标读取同一运行和合同的已完成直接依赖。 EN: Page completed direct prerequisites for this run and contract. */
+  completedDependencyIds(task: Task, after: string, limit: number): string[] {
+    return this.statements
+      .prepare(
+        `SELECT e.dependency_id id FROM task_edges e JOIN async_work_v1 w ON w.task_id=e.dependency_id
+         WHERE e.task_id=? AND e.dependency_id>? AND w.run_id=? AND w.contract_version=? AND w.status='DONE'
+         ORDER BY e.dependency_id LIMIT ?`,
+      )
+      .all(task.id, after, task.runId, task.contractVersion, limit)
+      .map((row) => String(row.id));
+  }
+  hasTaskDependency(taskId: string, dependencyId: string) {
+    return !!this.statements
+      .prepare('SELECT 1 FROM task_edges WHERE task_id=? AND dependency_id=?')
+      .get(taskId, dependencyId);
   }
   /**
    * 保存一条依赖边；重复边和不存在的实体由数据库约束拒绝，业务环检查由内核负责。

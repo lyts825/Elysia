@@ -10,6 +10,7 @@ import { observeReadingOverflow } from './useOverflowFocusable';
 import { useId } from 'react';
 import type { Operation, RequestRecord, Run, Task } from '../../../packages/contracts/src/index';
 import { modelTaskCanContinue, taskResumeReason } from './ModelSwitchGuards';
+import { runStatusLabels } from './StatusBadge';
 import './workflow.css';
 import './task-recovery.css';
 
@@ -53,7 +54,7 @@ export function TaskRecovery({
         <>
           <p className="field-help">
             {task.dependencyBlock?.causes.length
-              ? '依赖分支失败、已取消或因重复错误暂停。请先处理下列来源，此任务会在依赖完成后继续。'
+              ? '请核对下列依赖来源与阻塞原因。'
               : '依赖恢复中，等待完成；此任务无需手动恢复。'}
           </p>
           <ol className="task-recovery-sources">
@@ -61,11 +62,11 @@ export function TaskRecovery({
               <li className="task-recovery-source" key={cause.taskId}>
                 <h5>依赖来源 {index + 1}</h5>
                 <p className="task-recovery-state" data-status={cause.status}>
-                  {cause.waitReason === 'no_progress'
-                    ? '重复错误暂停'
-                    : cause.status === 'CANCELLED'
-                      ? '已取消'
-                      : '失败'}
+                  {cause.reason === 'stale_contract'
+                    ? `旧版约定的分支仍为「${runStatusLabels[cause.status]}」。请在当前约定下重新规划这项依赖。`
+                    : cause.waitReason === 'no_progress'
+                      ? '重复错误暂停'
+                      : runStatusLabels[cause.status]}
                 </p>
                 <details open>
                   <summary>依赖路径 · {cause.chain.length} 项</summary>
@@ -86,11 +87,11 @@ export function TaskRecovery({
                 </details>
                 <button type="button" className="text-button" onClick={() => locate(cause.taskId)}>
                   定位
-                  {cause.waitReason === 'no_progress'
-                    ? '重复错误'
-                    : cause.status === 'CANCELLED'
-                      ? '已取消'
-                      : '失败'}
+                  {cause.reason === 'stale_contract'
+                    ? '旧版约定'
+                    : cause.waitReason === 'no_progress'
+                      ? '重复错误'
+                      : runStatusLabels[cause.status]}
                   分支
                 </button>
               </li>

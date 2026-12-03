@@ -283,7 +283,7 @@ const reasons: Record<string, string> = {
   peer_review_limit: '评审轮次已用完，查看意见并新建任务继续',
   rate_limit: '等待账号额度',
   background_job: '后台命令执行中',
-  dependency_failed: '依赖分支失败或已取消，等待局部恢复',
+  dependency_failed: '依赖受阻，请查看来源分支',
   no_progress: '相同工具错误重复发生，已暂停此代理',
 };
 /**

@@ -22,6 +22,9 @@ import type {
 } from '../../contracts/src/async-scheduling.js';
 import { StatementCache } from './statement-cache.js';
 
+const contractOf = (task: Task) =>
+  Number.isSafeInteger(task.contractVersion) && task.contractVersion > 0 ? task.contractVersion : null;
+
 export class AsyncScheduling implements SchedulingIndex {
   private statements: StatementCache;
   private migrating = false;
@@ -55,7 +58,7 @@ export class AsyncScheduling implements SchedulingIndex {
       CREATE TABLE async_runs_v1(run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
         mode TEXT NOT NULL,scan_seq INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE async_work_v1(task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
-        run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,parent_id TEXT,agent_id TEXT NOT NULL,
+        run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,parent_id TEXT,contract_version INTEGER,agent_id TEXT NOT NULL,
         task_key TEXT NOT NULL,role TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,wait_reason TEXT,
         ready_at REAL NOT NULL DEFAULT 0,queue_seq INTEGER NOT NULL,stage TEXT NOT NULL DEFAULT 'model',
         message_id TEXT,owner TEXT,fence INTEGER NOT NULL DEFAULT 0,lease_until REAL,required INTEGER NOT NULL,needs_decision INTEGER NOT NULL);
@@ -149,6 +152,52 @@ export class AsyncScheduling implements SchedulingIndex {
     this.migrating = false;
   }
 
+  /** 从任务正文回填归属，只删除不属于原等待范围的边，保留 all 在调用时固化的集合。 */
+  initializeContractScope(decode: (bytes: Uint8Array) => Task) {
+    const columns = this.prepare('PRAGMA table_info(async_work_v1)').all();
+    if (!columns.some((column) => column.name === 'contract_version'))
+      this.db.exec('ALTER TABLE async_work_v1 ADD COLUMN contract_version INTEGER');
+    this.migrating = true;
+    try {
+      const rows = this.prepare(
+        `SELECT t.id,t.run_id,t.data,t.content,w.task_id FROM tasks t
+        LEFT JOIN async_work_v1 w ON w.task_id=t.id WHERE w.contract_version IS NULL`,
+      ).iterate();
+      for (const row of rows) {
+        let task: Task | undefined;
+        try {
+          const decoded: Task = row.content
+            ? decode(row.content as Uint8Array)
+            : JSON.parse(String(row.data));
+          if (decoded.id === row.id && decoded.runId === row.run_id && contractOf(decoded) !== null)
+            task = decoded;
+        } catch {
+          // Preserve undecodable bodies for recovery.
+        }
+        if (!task) this.unreadable('tasks', String(row.id), String(row.run_id));
+        else if (row.task_id === null) this.writeTask(task);
+        else
+          this.prepare('UPDATE async_work_v1 SET contract_version=? WHERE task_id=?').run(
+            task.contractVersion,
+            row.id,
+          );
+      }
+      this.pruneOutOfScopeWaits();
+      this.db
+        .exec(`CREATE INDEX IF NOT EXISTS async_children_contract_v1 ON async_work_v1(parent_id,contract_version,run_id,task_id);
+        INSERT OR IGNORE INTO async_dirty_v1(task_id)
+          SELECT consumer.task_id FROM task_edges edge
+          JOIN async_work_v1 consumer ON consumer.task_id=edge.task_id
+          JOIN async_work_v1 source ON source.task_id=edge.dependency_id AND source.run_id=consumer.run_id
+          JOIN async_work_v1 root ON root.run_id=consumer.run_id AND root.parent_id IS NULL
+          WHERE consumer.contract_version=root.contract_version AND source.contract_version<>consumer.contract_version
+            AND source.status NOT IN ('DONE','FAILED','CANCELLED')
+            AND (consumer.status='READY' OR (consumer.status='WAITING' AND consumer.wait_reason='dependency_failed'))`);
+    } finally {
+      this.migrating = false;
+    }
+  }
+
   writeArtifact(artifact: Artifact) {
     this.prepare(
       `INSERT INTO async_artifacts_v1 VALUES(?,?,?,?,?,?) ON CONFLICT(artifact_id) DO UPDATE SET run_id=excluded.run_id,task_id=excluded.task_id,verified=excluded.verified,name=excluded.name,hash=excluded.hash`,
@@ -239,25 +288,28 @@ export class AsyncScheduling implements SchedulingIndex {
     );
   }
   writeTask(task: Task, previous?: Task) {
+    const contractVersion = contractOf(task);
     const valid =
       typeof task.agentId === 'string' &&
       typeof task.spec?.key === 'string' &&
-      typeof task.spec?.role === 'string';
+      typeof task.spec?.role === 'string' &&
+      contractVersion !== null;
     if (!valid) this.unreadable('tasks', task.id, task.runId);
-    const prior = this.prepare('SELECT status,queue_seq FROM async_work_v1 WHERE task_id=?').get(
-      task.id,
-    ) as any;
+    const prior = this.prepare(
+      'SELECT status,queue_seq,contract_version,parent_id FROM async_work_v1 WHERE task_id=?',
+    ).get(task.id) as any;
     const order =
       !prior || (prior.status !== 'READY' && task.status === 'READY') ? this.sequence() : prior.queue_seq;
     this.prepare(
-      `INSERT INTO async_work_v1(task_id,run_id,parent_id,agent_id,task_key,role,model,status,wait_reason,ready_at,queue_seq,required,needs_decision)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET
-      parent_id=excluded.parent_id,agent_id=excluded.agent_id,task_key=excluded.task_key,role=excluded.role,model=excluded.model,
+      `INSERT INTO async_work_v1(task_id,run_id,parent_id,contract_version,agent_id,task_key,role,model,status,wait_reason,ready_at,queue_seq,required,needs_decision)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET
+      parent_id=excluded.parent_id,contract_version=excluded.contract_version,agent_id=excluded.agent_id,task_key=excluded.task_key,role=excluded.role,model=excluded.model,
       status=excluded.status,wait_reason=excluded.wait_reason,ready_at=excluded.ready_at,queue_seq=excluded.queue_seq,required=excluded.required,needs_decision=excluded.needs_decision`,
     ).run(
       task.id,
       task.runId,
       task.parentTaskId ?? null,
+      contractVersion,
       task.agentId ?? '',
       task.spec?.key ?? task.id,
       task.spec?.role ?? '',
@@ -274,6 +326,24 @@ export class AsyncScheduling implements SchedulingIndex {
         ? 1
         : 0,
     );
+    if (!prior) {
+      // 补回缺失的子任务索引时，按原等待边复核父项的计数。
+      this.prepare(
+        `UPDATE async_wait_groups_v1 AS g SET (pending,decisions)=(
+        SELECT SUM(COALESCE(w.status NOT IN ('DONE','FAILED','CANCELLED'),1)),SUM(COALESCE(w.needs_decision,0))
+        FROM async_edges_v1 e LEFT JOIN async_work_v1 w ON w.task_id=e.target WHERE e.source=g.parent_id AND e.kind='wait')
+        WHERE g.parent_id IN (SELECT source FROM async_edges_v1 WHERE target=? AND kind='wait')`,
+      ).run(task.id);
+    }
+    if (
+      !this.migrating &&
+      contractVersion !== null &&
+      (!prior ||
+        prior.contract_version !== contractVersion ||
+        prior.parent_id !== (task.parentTaskId ?? null))
+    ) {
+      this.pruneOutOfScopeWaits(task.id);
+    }
     if (task.parentTaskId && (!previous || previous.spec?.required !== task.spec?.required)) {
       this.prepare("DELETE FROM async_edges_v1 WHERE source=? AND target=? AND kind='required'").run(
         task.parentTaskId,
@@ -289,10 +359,18 @@ export class AsyncScheduling implements SchedulingIndex {
       !previous ||
       JSON.stringify(previous.waitingFor) !== JSON.stringify(task.waitingFor) ||
       previous.waitReason !== task.waitReason ||
+      previous.contractVersion !== task.contractVersion ||
       previous.waitAllChildren !== task.waitAllChildren ||
       previous.status !== task.status
     )
-      this.writeWaits(task);
+      this.writeWaits(
+        task,
+        !previous ||
+          (previous.status === 'WAITING' &&
+            previous.waitReason === 'children' &&
+            previous.waitAllChildren === true &&
+            (contractOf(previous) === null || previous.contractVersion === contractVersion)),
+      );
     if (
       !previous ||
       previous.status !== task.status ||
@@ -355,27 +433,59 @@ export class AsyncScheduling implements SchedulingIndex {
       runId,
     );
   }
-  private writeWaits(task: Task) {
+  private pruneOutOfScopeWaits(id?: string) {
+    // 两端归属可核验后才移除越界边；未知成员仍在原等待快照中。
+    this.prepare(
+      `DELETE FROM async_edges_v1 AS e WHERE kind='wait' ${id === undefined ? '' : 'AND (e.source=? OR e.target=?)'} AND EXISTS(
+      SELECT 1 FROM async_work_v1 p JOIN async_work_v1 c ON c.task_id=e.target
+      WHERE p.task_id=e.source AND p.contract_version IS NOT NULL AND c.contract_version IS NOT NULL
+        AND (c.parent_id IS NOT p.task_id OR c.run_id<>p.run_id OR c.contract_version<>p.contract_version))`,
+    ).run(...(id === undefined ? [] : [id, id]));
+  }
+  private writeWaits(task: Task, refreshing = false) {
+    const waiting = task.status === 'WAITING' && task.waitReason === 'children';
+    if (
+      refreshing &&
+      waiting &&
+      task.waitAllChildren &&
+      this.prepare('SELECT 1 FROM async_wait_groups_v1 WHERE parent_id=?').get(task.id)
+    )
+      return;
     this.prepare("DELETE FROM async_edges_v1 WHERE source=? AND kind='wait'").run(task.id);
     this.prepare('DELETE FROM async_wait_groups_v1 WHERE parent_id=?').run(task.id);
-    if (task.status === 'WAITING' && task.waitReason === 'children')
-      this.prepare('INSERT INTO async_wait_groups_v1(parent_id) VALUES(?)').run(task.id);
-    if (task.status === 'WAITING' && task.waitReason === 'children' && task.waitAllChildren)
+    if (!waiting) return;
+    this.prepare('INSERT INTO async_wait_groups_v1(parent_id) VALUES(?)').run(task.id);
+    if (task.waitAllChildren)
       this.prepare(
-        "INSERT OR IGNORE INTO async_edges_v1 SELECT ?,task_id,'wait' FROM async_work_v1 WHERE parent_id=? AND run_id=?",
-      ).run(task.id, task.id, task.runId);
-    else if (task.status === 'WAITING' && task.waitReason === 'children')
+        "INSERT OR IGNORE INTO async_edges_v1 SELECT ?,task_id,'wait' FROM async_work_v1 WHERE parent_id=? AND run_id=? AND contract_version=?",
+      ).run(task.id, task.id, task.runId, contractOf(task));
+    else
       for (const child of task.waitingFor ?? [])
-        this.prepare("INSERT OR IGNORE INTO async_edges_v1 VALUES(?,?,'wait')").run(task.id, child);
+        this.prepare(
+          `INSERT OR IGNORE INTO async_edges_v1 SELECT ?,t.id,'wait' FROM tasks t LEFT JOIN async_work_v1 c ON c.task_id=t.id
+          WHERE t.id=? AND t.run_id=? AND (c.contract_version IS NULL OR ? IS NULL OR (c.parent_id=? AND c.run_id=t.run_id AND c.contract_version=?))`,
+        ).run(task.id, child, task.runId, contractOf(task), task.id, contractOf(task));
   }
   addDependency(taskId: string, target: string) {
     this.prepare("INSERT OR IGNORE INTO async_edges_v1 VALUES(?,?,'dependency')").run(taskId, target);
     this.prepare('INSERT OR IGNORE INTO async_dirty_v1 VALUES(?)').run(taskId);
   }
-  countChildren(taskId: string) {
-    return Number(
-      (this.prepare('SELECT COUNT(*) n FROM async_work_v1 WHERE parent_id=?').get(taskId) as any).n,
-    );
+  hasIncompleteRequiredChild(runId: string, parentId: string, contractVersion: number) {
+    return !!this.prepare(
+      `SELECT 1 FROM async_work_v1 WHERE parent_id=? AND contract_version=? AND run_id=?
+       AND required=1 AND status<>'DONE' LIMIT 1`,
+    ).get(parentId, contractVersion, runId);
+  }
+  countChildren(taskId: string, contractVersion?: number) {
+    const row =
+      contractVersion === undefined
+        ? this.prepare('SELECT COUNT(*) n FROM async_work_v1 WHERE parent_id=?').get(taskId)
+        : this.prepare(
+            `SELECT COUNT(*) n FROM async_work_v1 p JOIN async_work_v1 c
+          ON c.parent_id=p.task_id AND c.run_id=p.run_id AND c.contract_version=p.contract_version
+          WHERE p.task_id=? AND p.contract_version=?`,
+          ).get(taskId, contractVersion);
+    return Number(row!.n);
   }
   waitSummary(taskId: string) {
     const stats = (this.prepare(
@@ -403,12 +513,21 @@ export class AsyncScheduling implements SchedulingIndex {
       ) as any)
     )?.task_id as string | undefined;
   }
-  taskIds(runId: string, options: { parentId?: string; after?: string; limit?: number } = {}) {
-    const { parentId, after, limit = 64 } = options;
+  taskIds(
+    runId: string,
+    options: { parentId?: string; contractVersion?: number; after?: string; limit?: number } = {},
+  ) {
+    const { parentId, contractVersion, after, limit = 64 } = options;
     return (
       this.prepare(
-        `SELECT task_id FROM async_work_v1 WHERE run_id=? ${parentId === undefined ? '' : 'AND parent_id=?'} ${after ? 'AND task_id>?' : ''} ORDER BY task_id LIMIT ?`,
-      ).all(runId, ...(parentId === undefined ? [] : [parentId]), ...(after ? [after] : []), limit) as any[]
+        `SELECT task_id FROM async_work_v1 WHERE run_id=? ${parentId === undefined ? '' : 'AND parent_id=?'} ${contractVersion === undefined ? '' : 'AND contract_version=?'} ${after ? 'AND task_id>?' : ''} ORDER BY task_id LIMIT ?`,
+      ).all(
+        runId,
+        ...(parentId === undefined ? [] : [parentId]),
+        ...(contractVersion === undefined ? [] : [contractVersion]),
+        ...(after ? [after] : []),
+        limit,
+      ) as any[]
     ).map((r) => r.task_id as string);
   }
   attemptIds(taskId: string, statuses?: string[]) {
@@ -433,13 +552,13 @@ export class AsyncScheduling implements SchedulingIndex {
       SELECT 1 FROM reachable WHERE id=? LIMIT 1`,
     ).get(JSON.stringify(dependencies), taskId, taskId);
   }
-  waitingParents(runId: string, limit = 64) {
+  waitingParents(runId: string, limit = 64, contractVersion?: number) {
     return (
       this.prepare(
         `SELECT w.task_id FROM async_wait_groups_v1 g JOIN async_work_v1 w ON w.task_id=g.parent_id
-      WHERE w.run_id=? AND w.status='WAITING' AND w.wait_reason='children' AND (g.pending=0 OR g.decisions>0)
+      WHERE w.run_id=? ${contractVersion === undefined ? '' : 'AND w.contract_version=?'} AND w.status='WAITING' AND w.wait_reason='children' AND (g.pending=0 OR g.decisions>0)
       ORDER BY w.queue_seq LIMIT ?`,
-      ).all(runId, limit) as any[]
+      ).all(runId, ...(contractVersion === undefined ? [] : [contractVersion]), limit) as any[]
     ).map((r) => r.task_id as string);
   }
   dirtyDependencies(runId: string, limit = 64) {

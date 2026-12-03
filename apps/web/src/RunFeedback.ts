@@ -361,18 +361,25 @@ export function getRunFeedback(detail: FeedbackDetail, archived: boolean, now = 
       control,
     };
   if (blocked.length) {
+    const stale = blocked.find(
+      (task) =>
+        task.waitReason === 'dependency_failed' &&
+        task.dependencyBlock?.causes.some((cause) => cause.reason === 'stale_contract'),
+    );
     const stalled = blocked.find((task) => task.waitReason === 'no_progress');
     const dependency = blocked.find((task) => task.waitReason === 'dependency_failed');
     const active = tasks.some((task) => ['READY', 'RUNNING', 'VERIFYING'].includes(task.status));
     return {
-      text: stalled
-        ? `相同工具错误重复发生，${stalled.spec.title} 已暂停；请检查后局部继续${active ? '，其他分支仍在推进' : ''}`
-        : dependency?.dependencyBlock?.causes.length
-          ? `依赖分支失败或已取消，请定位来源后恢复${active ? '；其他分支仍在推进' : ''}`
-          : '依赖恢复中，等待完成；无需恢复父任务',
+      text: stale
+        ? '前置分支属于旧版任务约定，请在当前约定下重新规划依赖'
+        : stalled
+          ? `相同工具错误重复发生，${stalled.spec.title} 已暂停；请检查后局部继续${active ? '，其他分支仍在推进' : ''}`
+          : dependency?.dependencyBlock?.causes.length
+            ? `依赖受阻，请查看来源分支${active ? '，其他分支仍在推进' : ''}`
+            : '依赖恢复中，等待完成；无需恢复父任务',
       displayStatus: active ? undefined : 'WAITING',
       action: 'tasks',
-      blockedTaskId: stalled?.id || dependency?.id,
+      blockedTaskId: stale?.id || stalled?.id || dependency?.id,
       control: active && ['READY', 'RUNNING'].includes(run.status) ? 'pause' : undefined,
     };
   }

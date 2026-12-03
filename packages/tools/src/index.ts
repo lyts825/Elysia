@@ -14,7 +14,9 @@ import { Processes } from './processes.js';
 import { internalGitArgs } from './internal-git.js';
 import { protectInternalGit } from './git-policy.js';
 import { assertPreparedWorktree } from './workspace-preparation.js';
+import { hasReadableDependencies } from '../../context/src/dependencies.js';
 import { ConfiguredCommandRunner, type CommandRunner } from './command-runner.js';
+import { isTaskCommandEvidence } from './command-evidence.js';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { request as httpRequest } from 'node:http';
@@ -386,7 +388,8 @@ export class ToolGateway {
    */
   definitions(task: Task): ToolDefinition[] {
     invariant(!this.closed, 'MODULE_DISPOSED', '工具插件已释放');
-    if (this.store.require<Run>('runs', task.runId).kind === 'chat')
+    const run = this.store.require<Run>('runs', task.runId);
+    if (run.kind === 'chat')
       return (
         [
           'load_skill',
@@ -409,21 +412,20 @@ export class ToolGateway {
     if (
       task.phase === 'executing' &&
       permission.exec &&
-      scopedLocalItems(this.store, this.store.require<Run>('runs', task.runId)).some(
-        (item) => item.kind === 'mcp' && item.enabled,
-      )
+      scopedLocalItems(this.store, run).some((item) => item.kind === 'mcp' && item.enabled)
     ) {
       names.push('list_mcp_servers', 'mcp_list_tools');
       if (permission.write && task.spec.role !== 'reviewer') names.push('mcp_call');
     }
     if (
-      this.store.require<Run>('runs', task.runId).planMode !== false &&
+      run.planMode !== false &&
       task.spec.role === 'coordinator' &&
       task.phase === 'planning' &&
       this.planAlignment.loaded
     )
       names.push('propose_plan');
     if (permission.read) names.push('list', 'read', 'read_artifact', 'list_artifacts', 'search');
+    if (permission.read && hasReadableDependencies(this.store, run, task)) names.push('list_dependencies');
     if (permission.urls.length) names.push('fetch_url');
     if (task.phase === 'executing') {
       names.push(
@@ -1082,14 +1084,35 @@ export class ToolGateway {
     invariant(diff.exitCode === 0 && !diff.truncated, 'DIFF_FAILED', 'diff 失败或超过输出上限');
     return this.artifact(task, 'changes.diff', diff.stdout, 'git diff ' + task.baseline);
   }
+  private evidenceArtifact(task: Task, ref: string) {
+    const artifact = this.store.require<Artifact>('artifacts', ref);
+    invariant(artifact.runId === task.runId, 'EVIDENCE_SCOPE', '产物越界');
+    if (artifact.taskId !== task.id) {
+      const owner = this.store.get<Task>('tasks', artifact.taskId);
+      invariant(
+        owner?.runId === task.runId &&
+          owner.parentTaskId === task.id &&
+          owner.contractVersion === task.contractVersion &&
+          owner.status === 'DONE',
+        'EVIDENCE_SCOPE',
+        '产物越界',
+      );
+    }
+    invariant(
+      artifact.hash === artifact.objectRef?.slice(-64),
+      'EVIDENCE_MISMATCH',
+      '产物摘要与内容引用不一致',
+    );
+    return artifact;
+  }
   /**
    * 核验结果声明：必需子任务已完成、每项验收标准均有证据，且文件/产物/命令可回查。
    * 文件重新校验哈希；命令要求本任务成功且未超时；产物只能来自当前任务，
-   * 或当前合同版本下已完成且标记 required 的直属子任务。
+   * 或当前合同版本下已完成的直属子任务。
    * 若需要独立评分则先走评审门禁，否则同事务完成任务、产物验证标记、执行尝试及根运行。
    * EN: Verify result claims: required children completed, every acceptance criterion has evidence,
    * and files/artifacts/commands are retrievable. Rehash files; require successful, non-timeout
-   * commands from this task. Accept artifacts only from this task or completed required direct
+   * commands from this task. Accept artifacts only from this task or completed direct
    * children in the current contract version. Apply the peer-review gate when required, otherwise
    * finish task, artifact verification, attempt, and root run together.
    */
@@ -1098,67 +1121,94 @@ export class ToolGateway {
     args: { summary: string; evidence: Evidence[]; incomplete: string[] },
     signal: AbortSignal,
   ) {
-    task = this.store.require<Task>('tasks', task.id);
-    this.assertBackgroundBoundary(task, 'submit_result');
-    const run = this.store.require<Run>('runs', task.runId);
+    const submitted = this.store.require<Task>('tasks', task.id);
+    const originalRun = this.store.require<Run>('runs', submitted.runId);
+    this.assertBackgroundBoundary(submitted, 'submit_result');
     invariant(!args.incomplete.length, 'ACCEPTANCE_INCOMPLETE', '仍有未完成事项，不能验收');
-    invariant(!task.peerReview, 'PEER_REVIEW_TOOL', '评审任务必须使用 submit_peer_review 提交逐项评分');
-    const children = this.store
-      .all<Task>('tasks', run.id)
-      .filter(
-        (t) => t.parentTaskId === task.id && t.spec.required && t.contractVersion === run.contract.version,
+    invariant(!submitted.peerReview, 'PEER_REVIEW_TOOL', '评审任务必须使用 submit_peer_review 提交逐项评分');
+    const assertChildrenComplete = (current: Task) =>
+      invariant(
+        !this.store.scheduling.hasIncompleteRequiredChild(current.runId, current.id, current.contractVersion),
+        'CHILDREN_INCOMPLETE',
+        '必需子任务尚未通过验收',
       );
-    invariant(
-      children.every((c) => c.status === 'DONE'),
-      'CHILDREN_INCOMPLETE',
-      '必需子任务尚未通过验收',
-    );
+    assertChildrenComplete(submitted);
+    // 文件和内容寻址对象在事务外读取，提交时再核对数据库中可变的归属、引用和门禁。
+    // EN: Read files and content-addressed objects outside the transaction, then recheck mutable references and gates at commit.
+    const objectRefs = new Map<string, string>();
     const checked = new Set<number>();
     for (const e of args.evidence) {
-      invariant(e.criterion < task.spec.acceptanceCriteria.length, 'CRITERION_SCOPE', '验收项下标无效');
+      invariant(e.criterion < submitted.spec.acceptanceCriteria.length, 'CRITERION_SCOPE', '验收项下标无效');
       if (e.type === 'file') {
-        const p = await this.path(task, e.ref);
+        const p = await this.path(submitted, e.ref);
         invariant(
           e.hash && hash(await fs.readFile(p)) === e.hash,
           'EVIDENCE_MISMATCH',
           '文件哈希缺失或不匹配',
         );
       } else if (e.type === 'artifact') {
-        const a = this.store.require<Artifact>('artifacts', e.ref);
+        let objectRef = objectRefs.get(e.ref);
+        if (objectRef === undefined) {
+          objectRef = this.evidenceArtifact(submitted, e.ref).objectRef;
+          this.store.readObject(objectRef);
+          objectRefs.set(e.ref, objectRef);
+        }
         invariant(
-          a.runId === run.id &&
-            (a.taskId === task.id || children.some((c) => c.id === a.taskId && c.status === 'DONE')),
-          'EVIDENCE_SCOPE',
-          '产物越界',
-        );
-        this.store.readObject(a.objectRef);
-      } else {
-        const operation = this.store.require<Operation>('tool_operations', e.ref);
-        invariant(
-          operation.runId === run.id &&
-            operation.taskId === task.id &&
-            (operation.name === 'exec' || operation.name === 'job_execution') &&
-            operation.status === 'DONE' &&
-            (operation.result as any)?.exitCode === 0 &&
-            !(operation.result as any)?.timedOut,
-          'COMMAND_EVIDENCE',
-          '命令证据必须来自本任务成功执行',
+          e.hash === undefined || e.hash === objectRef.slice(-64),
+          'EVIDENCE_MISMATCH',
+          '提交的产物摘要与内容不一致',
         );
       }
       checked.add(e.criterion);
     }
     invariant(
-      checked.size === task.spec.acceptanceCriteria.length,
+      checked.size === submitted.spec.acceptanceCriteria.length,
       'ACCEPTANCE_MISSING',
       '每个验收项都需要证据',
     );
     signal.throwIfAborted();
     return this.store.tx(() => {
-      task = this.store.require<Task>('tasks', task.id);
-      invariant(task.status === 'RUNNING', 'STOPPED', '任务已停止');
-      // 证据读取期间可能收到新要求；最终事务检查任务和收件箱，保留评审自身的门禁。
-      // EN: Requirements may arrive during evidence reads. Recheck task and inbox in the final transaction,
-      // preserving the peer-review gate before completion.
+      const task = this.store.require<Task>('tasks', submitted.id);
+      const run = this.store.require<Run>('runs', task.runId);
+      invariant(
+        task.status === 'RUNNING' &&
+          ['READY', 'RUNNING'].includes(run.status) &&
+          !run.archived &&
+          !this.store.getExecutionHold(run.id) &&
+          (!run.projectId || !this.store.require<Project>('projects', run.projectId).archived),
+        'STOPPED',
+        '任务已停止',
+      );
+      invariant(
+        task.runId === submitted.runId &&
+          task.contractVersion === submitted.contractVersion &&
+          task.contractVersion === run.contract.version &&
+          stable(run.contract) === stable(originalRun.contract) &&
+          run.authorized === originalRun.authorized &&
+          run.acceptedPlanVersion === originalRun.acceptedPlanVersion &&
+          task.workspace === submitted.workspace &&
+          task.phase === submitted.phase &&
+          stable(task.spec) === stable(submitted.spec),
+        'TASK_CONTRACT_STALE',
+        '核验证据期间任务约定已变化，请按当前约定重新提交',
+      );
+      this.assertBackgroundBoundary(task, 'submit_result');
+      assertChildrenComplete(task);
+      const artifacts = [];
+      for (const [ref, objectRef] of objectRefs) {
+        const artifact = this.evidenceArtifact(task, ref);
+        invariant(artifact.objectRef === objectRef, 'EVIDENCE_MISMATCH', '产物内容已变化，请重新核验');
+        artifacts.push(artifact);
+      }
+      for (const e of args.evidence) {
+        if (e.type !== 'command') continue;
+        const operation = this.store.require<Operation>('tool_operations', e.ref);
+        invariant(
+          isTaskCommandEvidence(operation, run.id, task.id),
+          'COMMAND_EVIDENCE',
+          '命令证据必须来自本任务成功执行',
+        );
+      }
       const review = gatePeerReview(this.kernel, task, args);
       if (review) return review;
       invariant(
@@ -1180,14 +1230,14 @@ export class ToolGateway {
           : {}),
       };
       this.kernel.updateTask(this.store.require('tasks', task.id), 'DONE', { result });
-      for (const e of args.evidence.filter((e) => e.type === 'artifact')) {
-        const a = this.store.require<Artifact>('artifacts', e.ref);
+      for (const a of artifacts) {
         this.store.put('artifacts', { ...a, verified: true });
       }
-      const a = this.store
-        .all<Attempt>('attempts', run.id)
-        .find((a) => a.taskId === task.id && a.status === 'ACTIVE');
-      if (a) this.store.put('attempts', { ...a, status: 'DONE', lease: null });
+      const [attemptId] = this.store.scheduling.attemptIds(task.id, ['ACTIVE']);
+      if (attemptId) {
+        const attempt = this.store.require<Attempt>('attempts', attemptId);
+        this.store.put('attempts', { ...attempt, status: 'DONE', lease: null });
+      }
       if (task.id === run.rootTaskId)
         this.kernel.updateRun(this.store.require('runs', run.id), { status: 'DONE', reason: undefined });
       return result;

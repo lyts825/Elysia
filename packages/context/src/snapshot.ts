@@ -25,12 +25,15 @@ import { scopedLocalItems, listLocalMemories } from './local-library.js';
 import { listProjectMemories } from './project-intelligence.js';
 import { readTaskWorkingState } from './working-state.js';
 import { peerReviewCandidate } from './peer-review.js';
+import { dependencyPreview } from './dependencies.js';
 
 import type { ToolDefinition } from '../../contracts/src/model.js';
 
 /** 目录只返回一页；完整产物正文仍通过受权限约束的读取工具获取。 */
 export function contextArtifactPage(store: Store, task: Task, after?: string, limit = 32) {
   const run = store.require<Run>('runs', task.runId);
+  if (run.kind !== 'task' || !run.contract.permissionProfile.read)
+    return { items: [], total: 0, nextCursor: null };
   const extraIds = [
     ...(peerReviewCandidate(run, task)
       ?.evidence.filter((e) => e.type === 'artifact')
@@ -164,15 +167,20 @@ export function collectContextSnapshot(store: Store, task: Task, definitions: To
     workingState,
     workingStateFallback,
     projectDirectory: run.projectId ? store.require<Project>('projects', run.projectId).workspaceRoot : null,
+    dependencies: dependencyPreview(store, task),
     accessibleArtifacts: artifacts.items,
     accessibleArtifactsPage: {
       total: artifacts.total,
       nextCursor: artifacts.nextCursor,
       tool: 'list_artifacts',
     },
-    childrenPage: { total: store.scheduling.countChildren(task.id), limit: 32, tool: 'list_children' },
+    childrenPage: {
+      total: store.scheduling.countChildren(task.id, run.contract.version),
+      limit: 32,
+      tool: 'list_children',
+    },
     children: store.scheduling
-      .taskIds(run.id, { parentId: task.id, limit: 32 })
+      .taskIds(run.id, { parentId: task.id, contractVersion: run.contract.version, limit: 32 })
       .map((key) => store.require<Task>('tasks', key))
       .filter((t) => t.contractVersion === run.contract.version)
       .map((t) => {

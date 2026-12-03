@@ -16,7 +16,7 @@ import { PeerReviewPolicy, type PeerReviewState } from './peer-review.js';
 export * from './peer-review.js';
 export * from './terminal-control.js';
 export type { TerminalLogMatch, TerminalLogSearchPage } from './log-search.js';
-export const VERSION = '1.29.0';
+export const VERSION = '1.30.0';
 export type { RecordPage, RunUsageSummary, RunListItem } from './run-reads.js';
 export * from './terminal-runtime.js';
 export * from './terminal-maintenance.js';
@@ -591,8 +591,9 @@ export interface Task extends Entity {
   dependencyBlock?: {
     causes: {
       taskId: string;
-      status: 'FAILED' | 'CANCELLED' | 'WAITING';
+      status: Exclude<Status, 'DONE'>;
       waitReason?: 'no_progress';
+      reason?: 'stale_contract';
       chain: string[];
     }[];
   };

@@ -1,6 +1,6 @@
 {
   "name": "@elysia/desktop",
   "private": true,
-  "version": "1.29.0",
+  "version": "1.30.0",
   "main": "main.cjs"
 }

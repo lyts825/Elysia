@@ -7,7 +7,7 @@
  * EN: Persist holds and verification issues so recovery checks them before continuing, rather than interpreting parsing failure as the absence of an issue.
  */
 import type { DatabaseSync } from 'node:sqlite';
-import { AppError, Status, type Entity } from '../../contracts/src/index.js';
+import { AppError, Status, type Entity, type Task } from '../../contracts/src/index.js';
 import type { ExecutionHold } from '../../contracts/src/run-reads.js';
 import type { Store } from './index.js';
 import { inspectBackgroundJob } from './background-jobs.js';
@@ -205,7 +205,13 @@ export class ExecutionRecovery {
             typeof value.rootTaskId !== 'string' ||
             typeof value.objective !== 'string')) ||
         (table === 'tasks' &&
-          (!object(value.spec) || typeof value.agentId !== 'string' || !Array.isArray(value.waitingFor))) ||
+          (!object(value.spec) ||
+            typeof value.spec.key !== 'string' ||
+            typeof value.spec.role !== 'string' ||
+            !Number.isSafeInteger(value.contractVersion) ||
+            value.contractVersion < 1 ||
+            typeof value.agentId !== 'string' ||
+            !Array.isArray(value.waitingFor))) ||
         (table === 'agents' &&
           (!object(value.providerBinding) ||
             typeof value.sessionId !== 'string' ||
@@ -329,10 +335,26 @@ export class ExecutionRecovery {
     // EN: Editing a body clears its old diagnostic but still requires an ownership check. Recheck the
     // run and unresolved execution records, not all terminal history.
     const checks = new Map(issues.map((item) => [`${item.table_name}:${item.record_id}`, item]));
+    const hold = this.get(runId);
+    // 修改正文会清掉旧诊断。暂停运行中归属仍未知的任务（包括已结束的子项）必须重新核验并恢复其等待边。
+    const unscopedTasks = new Set<string>();
+    if (hold) {
+      const rows = this.store.db
+        .prepare(
+          `SELECT t.id FROM tasks t LEFT JOIN async_work_v1 w ON w.task_id=t.id
+        WHERE t.run_id=? AND w.contract_version IS NULL`,
+        )
+        .all(runId);
+      for (const row of rows) {
+        const id = String(row.id);
+        unscopedTasks.add(id);
+        checks.set(`tasks:${id}`, { table_name: 'tasks', record_id: id });
+      }
+    }
     // 早期版本遇到坏作业时只写暂停。仅为这种无记录编号的暂停复核该运行的作业。
     if (
       !issues.some((issue) => issue.table_name === 'background_jobs_v1') &&
-      this.get(runId)?.reason === 'recovery_unreadable' &&
+      hold?.reason === 'recovery_unreadable' &&
       this.store.db
         .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='background_jobs_v1'")
         .get()
@@ -355,7 +377,15 @@ export class ExecutionRecovery {
       const readable =
         item.table_name === 'background_jobs_v1'
           ? inspectBackgroundJob(this.store, item.record_id)?.runId === runId
-          : this.apply(item.table_name, item.record_id, () => {}, true);
+          : this.apply(
+              item.table_name,
+              item.record_id,
+              (entity) => {
+                if (item.table_name === 'tasks' && unscopedTasks.has(item.record_id))
+                  this.store.scheduling.writeTask(entity as Task);
+              },
+              true,
+            );
       if (readable)
         this.store.db
           .prepare('DELETE FROM execution_recovery_issues_v1 WHERE table_name=? AND record_id=?')

@@ -51,6 +51,22 @@ import {
   type TerminalInboxPeer,
 } from '../../contracts/src/terminal-inbox.js';
 export type PlanModelAssignment = ModelChoice & { key: string; contextPolicy?: ContextPolicy };
+
+/** 批内先创建前置任务，同时就绪时沿用输入顺序。spawn 按当前合同解析批外引用。 */
+function orderChildSpecs(specs: TaskSpec[]): TaskSpec[] {
+  const pending = [...specs];
+  const remainingKeys = new Set(specs.map((spec) => spec.key));
+  invariant(remainingKeys.size === specs.length, 'TASK_KEY_EXISTS', '同一批次内的任务 key 必须唯一');
+  const ordered: TaskSpec[] = [];
+  while (pending.length) {
+    const index = pending.findIndex((spec) => spec.dependsOn.every((key) => !remainingKeys.has(key)));
+    invariant(index >= 0, 'CYCLE', '子任务之间的依赖存在循环');
+    const [next] = pending.splice(index, 1);
+    ordered.push(next);
+    remainingKeys.delete(next.key);
+  }
+  return ordered;
+}
 /**
  * 领域操作通过存储端口协调状态、权限、预算与事件；外部执行由运行时负责。
  *
@@ -708,6 +724,8 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
         '任务 key 必须唯一且不能是 root',
       );
       this.checkGraph(plan.tasks.map((t) => ({ id: t.key, deps: t.dependsOn })));
+      const existingKey = keys.find((key) => this.store.scheduling.findTask(run.id, key));
+      invariant(!existingKey, 'TASK_KEY_EXISTS', `任务 key ${existingKey} 已被使用，请给新任务指定唯一 key`);
       for (const child of plan.tasks) {
         const binding = this.store.require<ProviderConfig>('providers', child.providerId);
         invariant(
@@ -786,6 +804,7 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
         'TERMINAL_DELEGATION',
         'Agent 终端由所选 CLI 调度，不能创建原生模型子代理',
       );
+      this.assertCurrentTaskContract(parent, run);
       this.permissions(parent);
       invariant(
         parent.phase === 'executing' && parent.spec.role !== 'reviewer',
@@ -822,8 +841,9 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
         '任务思考强度与冻结配置不匹配',
       );
       assertReviewModelPolicy(this.store, run, [{ ...spec, model: binding.model }]);
+      const ancestors = spec.budget || spec.dependsOn.length ? this.ancestors(parent) : [];
       if (spec.budget)
-        for (const ancestor of this.ancestors(parent))
+        for (const ancestor of ancestors)
           this.checkBudgetSubset(spec.budget, ancestor.spec.budget ?? run.contract.budget);
       const taskId = id(),
         agentId = id();
@@ -832,17 +852,19 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
        *
        * EN: Resolves plan keys to real task IDs first; a child cannot depend on an ancestor waiting for its result.
        */
-      const deps = spec.dependsOn.map((key) => {
+      const ancestorIds = new Set(ancestors.map((ancestor) => ancestor.id));
+      const dependencyRefs = new Map<string, string>();
+      for (const key of spec.dependsOn) {
         const target = this.store.scheduling.findTask(run.id, key);
-        const t = target ? this.store.require<Task>('tasks', target) : undefined;
-        invariant(t, 'DEPENDENCY_MISSING', `依赖 ${key} 不存在`);
+        const dependency = target ? this.store.require<Task>('tasks', target) : undefined;
         invariant(
-          !this.ancestors(parent).some((a) => a.id === t.id),
-          'CYCLE',
-          '子任务不能依赖尚待子任务交付的祖先',
+          dependency?.contractVersion === run.contract.version,
+          'DEPENDENCY_MISSING',
+          `当前合同中没有依赖 ${key}`,
         );
-        return t.id;
-      });
+        invariant(!ancestorIds.has(dependency.id), 'CYCLE', '子任务不能依赖尚待子任务交付的祖先');
+        if (!dependencyRefs.has(dependency.id)) dependencyRefs.set(dependency.id, key);
+      }
       const child = this.store.put<Task>('tasks', {
         contractVersion: run.contract.version,
         id: taskId,
@@ -850,7 +872,12 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
         runId: run.id,
         parentTaskId: parent.id,
         agentId,
-        spec: { ...spec, model: binding.model, reasoningEffort: binding.reasoningEffort },
+        spec: {
+          ...spec,
+          dependsOn: [...dependencyRefs.values()],
+          model: binding.model,
+          reasoningEffort: binding.reasoningEffort,
+        },
         depth: parent.depth + 1,
         status: 'READY',
         phase: 'executing',
@@ -874,11 +901,19 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
         contextAssignedByAgentId: contextPolicy.mode === 'managed' ? parent.agentId : undefined,
         contextPolicyRevision: 1,
       });
-      for (const dep of deps) this.store.addTaskDependency(taskId, dep);
-      invariant(!this.store.scheduling.wouldCycle(taskId, deps), 'CYCLE', '任务依赖存在循环');
+      const dependencyIds = [...dependencyRefs.keys()];
+      for (const dep of dependencyIds) this.store.addTaskDependency(taskId, dep);
+      invariant(!this.store.scheduling.wouldCycle(taskId, dependencyIds), 'CYCLE', '任务依赖存在循环');
       this.event(run.id, 'task.updated', child, taskId);
       if (routingDecision) this.event(run.id, 'model.routed', routingDecision, taskId);
       return { taskId, agentId, key: spec.key };
+    });
+  }
+  /** 同一事务创建整批子任务，回执顺序与模型输入一致，便于准确配对任务 ID。 */
+  spawnBatch(parent: Task, specs: TaskSpec[]) {
+    return this.store.tx(() => {
+      const created = new Map(orderChildSpecs(specs).map((spec) => [spec.key, this.spawn(parent, spec)]));
+      return specs.map((spec) => created.get(spec.key)!);
     });
   }
   /**
@@ -974,19 +1009,15 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
         },
       });
       const created = new Map<string, string>();
-      const pending = [...run.plan!.tasks];
-      /**
-       * 只创建其依赖已获得真实 ID 的任务，保证 spawn 不会引用尚未创建的计划 key。
-       *
-       * EN: Creates only entries whose dependencies already have real IDs so spawn cannot reference an uncreated plan key.
-       */
-      while (pending.length) {
-        const index = pending.findIndex((t) => t.dependsOn.every((key) => created.has(key)));
-        invariant(index >= 0, 'CYCLE', '计划依赖成环');
-        const spec = pending.splice(index, 1)[0];
+      for (const spec of orderChildSpecs(run.plan!.tasks)) {
+        const dependsOn = spec.dependsOn.map((key) => {
+          const dependencyId = created.get(key);
+          invariant(dependencyId, 'DEPENDENCY_MISSING', `计划中没有前置任务 ${key}`);
+          return dependencyId;
+        });
         const child = this.spawn(
           root,
-          { ...spec, dependsOn: spec.dependsOn.map((key) => created.get(key)) },
+          { ...spec, dependsOn },
           resolvedBindings.get(spec.key),
           contextPolicies.get(spec.key),
           planRouting[spec.key],
@@ -1156,6 +1187,12 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
    */
   wait(task: Task, reason: string, ids: string[] = [], allChildren = false) {
     return this.store.tx(() => {
+      const current = this.store.require<Task>('tasks', task.id);
+      if (reason === 'children') {
+        const run = this.store.require<Run>('runs', current.runId);
+        this.assertCurrentTaskContract(task, run);
+        this.assertCurrentTaskContract(current, run);
+      }
       for (const key of ids)
         invariant(
           this.store.get<Task>('tasks', key)?.runId === task.runId && key !== task.id,
@@ -1165,9 +1202,12 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
       if (reason === 'children')
         invariant(
           new Set(ids).size === ids.length &&
-            ids.every((key) => this.store.require<Task>('tasks', key).parentTaskId === task.id),
+            ids.every((key) => {
+              const child = this.store.require<Task>('tasks', key);
+              return child.parentTaskId === current.id && child.contractVersion === current.contractVersion;
+            }),
           'WAIT_SCOPE',
-          '只能等待实际直属子任务，且不能重复指定',
+          '只能等待当前约定的直属子任务，且不能重复指定',
         );
       invariant(!this.store.scheduling.wouldCycle(task.id, ids), 'CYCLE', '等待关系存在循环');
       if (reason === 'children') {
@@ -1180,7 +1220,6 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
         if (children.some((child) => this.childNeedsDecision(child)))
           return { waiting: false, reason: 'dependency_failed', children: this.childResults(children) };
       }
-      const current = this.store.require<Task>('tasks', task.id);
       if (reason === 'verification') {
         const run = this.store.require<Run>('runs', current.runId);
         // 核验记录与执行状态分开。迟到的工具结果不能解除用户暂停或重开终态。
@@ -2093,14 +2132,16 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
    * EN: Projects child status/results needed by the parent without copying agent bindings or workspace ownership.
    */
   listChildren(task: Task, after?: string, limit = 32) {
+    this.assertCurrentTaskContract(task, this.store.require<Run>('runs', task.runId));
     const ids = this.store.scheduling.taskIds(task.runId, {
       parentId: task.id,
+      contractVersion: task.contractVersion,
       after,
       limit: Math.min(64, Math.max(1, limit)) + 1,
     });
     const page = ids.slice(0, Math.min(64, Math.max(1, limit)));
     return {
-      total: this.store.scheduling.countChildren(task.id),
+      total: this.store.scheduling.countChildren(task.id, task.contractVersion),
       items: this.childResults(page.map((key) => this.store.require<Task>('tasks', key))),
       nextCursor: ids.length > page.length ? page.at(-1) : null,
     };
@@ -2121,15 +2162,20 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
    *
    * EN: Active/unknown requests and unfinished/unknown operations force recovery through the reconciliation boundary first.
    */
-  private taskNeedsVerification(task: Task) {
-    return (
-      this.store
-        .requestLedger({ runId: task.runId, taskId: task.id })
-        .some((request) => ['RESERVED', 'UNKNOWN'].includes(request.status)) ||
-      this.store
-        .stateCandidates<Operation>('tool_operations', ['INTENT', 'UNCERTAIN'], { runId: task.runId })
-        .some((operation) => operation.taskId === task.id)
+  private taskNeedsVerification(task: Task, allowActiveBackgroundJob = false) {
+    const unsettledRequest = (['RESERVED', 'UNKNOWN'] as const).some(
+      (status) => this.store.requestLedger({ runId: task.runId, taskId: task.id, status }).length > 0,
     );
+    if (unsettledRequest) return true;
+    return this.store.scheduling.operationIds(task.id, { pending: true }).some((key) => {
+      const operation = this.store.require<Operation>('tool_operations', key);
+      return (
+        operation.runId === task.runId &&
+        operation.taskId === task.id &&
+        (operation.status === 'INTENT' || operation.status === 'UNCERTAIN') &&
+        !(allowActiveBackgroundJob && this.backgroundJobs?.isActiveOperation(operation))
+      );
+    });
   }
   /**
    * 将失败根因沿显式依赖传播给待调度任务，并保留路径供界面说明。
@@ -2137,37 +2183,69 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
    *
    * EN: Propagates failure causes along explicit dependencies to schedulable tasks and retains the path for display. Removal of a cause does not imply completion: every dependency must be DONE before READY, and unknown side effects go to verification.
    */
-  private reconcileDependencies(runId: string) {
+  private reconcileDependencies(runId: string, contractVersion: number) {
     const tasks = this.store.scheduling
       .dirtyDependencies(runId)
       .map((key) => this.store.require<Task>('tasks', key));
-    const byId = { get: (key: string) => this.store.get<Task>('tasks', key) };
+    const readTask = (key: string) => this.store.get<Task>('tasks', key);
     type Cause = NonNullable<Task['dependencyBlock']>['causes'][number];
-    /** 沿依赖递归收集可处理根因及路径；闭合任务终止搜索，重复路径中止以容忍损坏图。
-     * EN: Recursively collects actionable dependency causes and paths; terminal tasks stop traversal and repeated paths stop corrupt cycles.
+    /** 广度优先遍历在首次到达时记录前驱，使每个根因只保留一条最短路径，同长时按任务 ID 选择。
+     * EN: First discovery in breadth-first order records one shortest path per cause, with task IDs breaking ties.
      */
-    const causesFor = (task: Task, chain: string[] = []): Cause[] => {
-      if (chain.includes(task.id)) return [];
-      const path = [...chain, task.id];
-      if (task.status === 'FAILED' || task.status === 'CANCELLED')
-        return [{ taskId: task.id, status: task.status, chain: path }];
-      if (task.status === 'WAITING' && task.waitReason === 'no_progress')
-        return [{ taskId: task.id, status: 'WAITING', waitReason: 'no_progress', chain: path }];
-      if (task.status === 'DONE') return [];
-      return this.dependencies(task).flatMap((key) => {
-        const dependency = byId.get(key);
-        return dependency ? causesFor(dependency, path) : [];
-      });
+    const causesFor = (task: Task, dependencies: string[]): Cause[] => {
+      if (!dependencies.length) return [];
+      const causes: Cause[] = [];
+      const queue: string[] = [];
+      const predecessor = new Map([[task.id, task.id]]);
+      const enqueue = (source: string, targets: string[]) => {
+        for (const target of [...targets].sort()) {
+          if (predecessor.has(target)) continue;
+          predecessor.set(target, source);
+          queue.push(target);
+        }
+      };
+      enqueue(task.id, dependencies);
+      for (let index = 0; index < queue.length; index++) {
+        const key = queue[index];
+        const dependency = readTask(key);
+        if (!dependency || dependency.status === 'DONE') continue;
+        const { status, waitReason } = dependency;
+        const stale =
+          status !== 'FAILED' &&
+          status !== 'CANCELLED' &&
+          dependency.runId === runId &&
+          task.contractVersion === contractVersion &&
+          dependency.contractVersion !== contractVersion;
+        if (
+          status === 'FAILED' ||
+          status === 'CANCELLED' ||
+          stale ||
+          (status === 'WAITING' && waitReason === 'no_progress')
+        ) {
+          const chain = [key];
+          for (let id = key; id !== task.id; ) {
+            id = predecessor.get(id)!;
+            chain.push(id);
+          }
+          causes.push({
+            taskId: key,
+            status,
+            ...(stale ? { reason: 'stale_contract' as const } : {}),
+            ...(!stale && status === 'WAITING' ? { waitReason: 'no_progress' as const } : {}),
+            chain: chain.reverse(),
+          });
+        } else {
+          enqueue(key, this.dependencies(dependency));
+        }
+      }
+      return causes;
     };
     for (const task of tasks) {
       this.store.scheduling.acknowledgeDependency(task.id);
       if (task.status !== 'READY' && !(task.status === 'WAITING' && task.waitReason === 'dependency_failed'))
         continue;
-      const dependencies = this.dependencies(task),
-        causes = dependencies.flatMap((key) => {
-          const dependency = byId.get(key);
-          return dependency ? causesFor(dependency, [task.id]) : [];
-        });
+      const dependencies = this.dependencies(task);
+      const causes = causesFor(task, dependencies);
       if (causes.length) {
         if (task.waitReason !== 'dependency_failed') this.wait(task, 'dependency_failed');
         if (stable(task.dependencyBlock?.causes) !== stable(causes))
@@ -2175,7 +2253,7 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
             dependencyBlock: { causes },
           });
       } else if (task.waitReason === 'dependency_failed') {
-        if (dependencies.every((key) => byId.get(key)?.status === 'DONE')) {
+        if (dependencies.every((key) => readTask(key)?.status === 'DONE')) {
           if (this.taskNeedsVerification(task)) {
             this.wait(task, 'verification');
             this.updateTask(this.store.require<Task>('tasks', task.id), 'WAITING', {
@@ -2201,9 +2279,11 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
    */
   wakeChildren(runId: string) {
     this.store.tx(() => {
-      this.reconcileDependencies(runId);
+      if (this.store.getExecutionHold(runId)) return;
+      const contractVersion = this.store.require<Run>('runs', runId).contract.version;
+      this.reconcileDependencies(runId, contractVersion);
       for (let task of this.store.scheduling
-        .waitingParents(runId)
+        .waitingParents(runId, undefined, contractVersion)
         .map((key) => this.store.require<Task>('tasks', key))) {
         const summary = this.store.scheduling.waitSummary(task.id);
         const children = summary.ids.map((key) => this.store.require<Task>('tasks', key));
@@ -2221,7 +2301,7 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
                 next: '使用 list_children 分页核对全部子任务结果',
               }),
           );
-          if (needsDecision && this.taskNeedsVerification(task)) this.wait(task, 'verification');
+          if (this.taskNeedsVerification(task, true)) this.wait(task, 'verification');
           else
             this.updateTask(task, 'READY', { waitingFor: [], waitReason: undefined, waitAllChildren: false });
         }

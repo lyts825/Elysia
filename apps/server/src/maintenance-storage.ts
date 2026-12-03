@@ -69,6 +69,17 @@ export const fileNames = [...v1InstallFiles, 'state.db-journal'];
  */
 export const supportedSchema = (version: unknown): version is number =>
   Number.isInteger(version) && Number(version) >= 1 && Number(version) <= STORAGE_SCHEMA_VERSION;
+const historicalMinReaders: Readonly<Partial<Record<number, string>>> = {
+  4: '0.25.0-preview.1',
+  5: '1.0.0-preview.1',
+  6: '1.0.0-preview.6',
+  7: '1.9.0',
+  8: '1.10.0',
+  9: '1.20.0',
+  10: '1.21.0',
+  11: '1.25.0',
+  12: '1.26.0',
+};
 /**
  * 根据 schema 版本声明文件格式及最低读取器版本，用于备份兼容性描述而不修改数据。
  * EN: Describes data format and minimum reader version from schema version without modifying data.
@@ -77,25 +88,9 @@ export const dataFormat = (version: number): DataFormat => ({
   name: 'elysia-sqlite',
   version,
   minimumReaderVersion:
-    version >= 12
+    version >= STORAGE_SCHEMA_VERSION
       ? STORAGE_MIN_READER_VERSION
-      : version === 11
-        ? '1.25.0'
-        : version === 10
-          ? '1.21.0'
-          : version === 9
-            ? '1.20.0'
-            : version === 8
-              ? '1.10.0'
-              : version === 7
-                ? '1.9.0'
-                : version === 6
-                  ? '1.0.0-preview.6'
-                  : version === 5
-                    ? '1.0.0-preview.1'
-                    : version === 4
-                      ? '0.25.0-preview.1'
-                      : '0.24.0-preview.1',
+      : (historicalMinReaders[version] ?? '0.24.0-preview.1'),
 });
 /**
  * 核对备份声明的数据格式和最低读取版本；旧备份按兼容规则处理。
