@@ -218,7 +218,7 @@ export function knowledgeTools(
       recall_context: defineTool(
         'recall_context',
         schemas.recall_context,
-        '按本代理已压缩历史的原文引用分页回查，offset为记录下标，可按query筛选正文或调用参数；大结果用textOffset继续读取中段，每条最多6000字符。part=calls返回原调用参数JSON文本分页；不回放私有native签名或推理，不读取其他代理历史或开放文件权限。',
+        '按本代理的压缩历史引用、当前会话回执或交接包的 originalMessageRef、交接包公开历史的 originalHistoryRef 分页回查。offset 为记录下标，query 匹配正文或调用参数。每条最多 6000 字符，用 textOffset 续读。part=calls 读取调用参数 JSON。排除私有签名、推理及其他代理历史，回查不授予文件权限。',
         { transaction: false, serial: false, mutating: false, progress: false },
         execute_recall_context,
       ),

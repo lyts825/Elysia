@@ -5,13 +5,7 @@
  * EN: Exposes context compilation, snapshot capture, and skill-loading entry points.
  * Coordinates capture, pure compilation, and persistence; history recall must prove agent-owned references.
  */
-import {
-  AppError,
-  ContextRuntimeMetrics,
-  type Task,
-  type Agent,
-  type Message,
-} from '../../contracts/src/index.js';
+import { AppError, type Task, type Agent, type Message } from '../../contracts/src/index.js';
 import { Store, stable } from '../../storage/src/index.js';
 
 export { compactHistory, headTail, COMPACTION_ALGORITHM } from './compaction.js';
@@ -25,6 +19,9 @@ export { collectContextSnapshot, type ContextSourceSnapshot } from './snapshot.j
 export { compileContextSnapshot, type ContextCompilation } from './compiler.js';
 import { collectContextSnapshot } from './snapshot.js';
 import { compileContextSnapshot } from './compiler.js';
+import { hash } from '../../contracts/src/identity.js';
+import { textBoundary } from './compaction.js';
+import { readHandoffHeader } from './input-projection.js';
 /**
  * 一次采集并编译，然后在事务中保存引用对象；超预算时保留原始对象并报告限制。
  *
@@ -44,12 +41,94 @@ export function compileContext(store: Store, task: Task, definitions: ToolDefini
     );
   return result.context;
 }
+/** 统计完整或匹配位置之前的 Unicode 码点。 EN: Count code points up to the optional match offset. */
+function pointCount(text: string, end = text.length) {
+  let count = 0;
+  for (let i = 0; i < end; count++) i += text.codePointAt(i)! > 0xffff ? 2 : 1;
+  return count;
+}
+
+type RecallMessage = Pick<Message, 'role' | 'text' | 'callId'> & {
+  id?: string;
+  calls?: { id?: string; name: string; arguments: string }[];
+};
+
 /**
- * 只读取该代理请求/事件引用的压缩来源，不接受任意对象引用。
- * 根据上下文引用读取原始内容，供压缩后按需回查。
- *
- * EN: Read only compression sources referenced by this agent's requests/events, never an arbitrary object.
- * Reads originals through context references for on-demand retrieval after compaction.
+ * 原会话公开交接只携带公开正文及工具名称/参数；不可带入私有重放数据。
+ * EN: Public cross-model handoffs contain public text and tool names/arguments only; private replay data stays behind.
+ */
+function recallPublicHandoff(store: Store, reference: string): RecallMessage[] {
+  const entries: unknown = JSON.parse(store.readObject(reference).toString('utf8'));
+  if (!Array.isArray(entries)) throw new AppError('CONTEXT_REFERENCE_DENIED', '模型交接原文格式无效');
+  return entries.map((entry) => {
+    if (!entry || !['user', 'assistant', 'tool'].includes(entry.role) || typeof entry.text !== 'string')
+      throw new AppError('CONTEXT_REFERENCE_DENIED', '模型交接消息格式无效');
+    const calls = Array.isArray(entry.toolCalls)
+      ? entry.toolCalls.map((call: { name?: unknown; arguments?: unknown } | null) => {
+          if (typeof call?.name !== 'string' || typeof call.arguments !== 'string')
+            throw new AppError('CONTEXT_REFERENCE_DENIED', '模型交接工具调用格式无效');
+          return { name: call.name, arguments: call.arguments };
+        })
+      : undefined;
+    return { role: entry.role, text: entry.text, calls };
+  });
+}
+
+function recallSource(store: Store, task: Task, reference: string): RecallMessage[] {
+  const agent = store.require<Agent>('agents', task.agentId);
+  if (agent.runId !== task.runId || agent.taskId !== task.id)
+    throw new AppError('CONTEXT_REFERENCE_DENIED', '上下文原文归属不匹配');
+
+  const direct = /^message:([a-f0-9-]{36}):([a-f0-9]{64})$/.exec(reference);
+  if (direct) {
+    /**
+     * 从当前会话证明归属。限制可读消息类型，并核对原文摘要。
+     * EN: Proves ownership from the current session and checks the original digest for receipt/handoff references.
+     */
+    const message = store.sessionRecallMessage(task.runId, agent.sessionId, direct[1]);
+    if (
+      !message ||
+      hash(stable(message.text)) !== direct[2] ||
+      (message.role !== 'tool' && !readHandoffHeader(message))
+    )
+      throw new AppError('CONTEXT_REFERENCE_DENIED', '消息原文引用不属于当前会话');
+    return [message];
+  }
+
+  /**
+   * 对象本身的内容哈希不等于读取授权；必须先证明它被当前代理的请求或上下文事件引用。
+   *
+   * EN: An object hash is not read authorization; first prove that this agent request or context event references it.
+   */
+  // 交接和压缩记录各自证明归属。一条损坏的会话首消息不能否决另一份已核实的原文。
+  // EN: Handoffs and compaction prove ownership independently. A damaged first message cannot invalidate a verified original.
+  let handoffError: unknown;
+  if (/^sqlite:[a-f0-9]{64}$/.test(reference)) {
+    let first: Message | undefined;
+    try {
+      first = store.sessionRecallMessage(task.runId, agent.sessionId);
+    } catch (error) {
+      handoffError = error;
+    }
+    if (first && readHandoffHeader(first)?.reference === reference)
+      return recallPublicHandoff(store, reference);
+  }
+  if (!store.ownsContextReference(task.runId, task.id, agent.id, reference))
+    throw handoffError ?? new AppError('CONTEXT_REFERENCE_DENIED', '只能回查当前代理的上下文原文引用');
+  const captured = JSON.parse(store.readObject(reference).toString('utf8'));
+  if (
+    captured.runId !== task.runId ||
+    captured.taskId !== task.id ||
+    captured.agentId !== agent.id ||
+    !Array.isArray(captured.messages)
+  )
+    throw new AppError('CONTEXT_REFERENCE_DENIED', '上下文原文归属不匹配');
+  return captured.messages as Message[];
+}
+
+/**
+ * 从有归属凭据的原文读取历史资料，回查不会改变当前授权。
+ * EN: Reads historical data from authenticated original sources; recall does not change current authorization.
  */
 export function recallContext(
   store: Store,
@@ -63,39 +142,7 @@ export function recallContext(
     part?: 'text' | 'calls';
   },
 ) {
-  const agent = store.require<Agent>('agents', task.agentId);
-  /**
-   * 对象本身的内容哈希不等于读取授权；必须先证明它被当前代理的请求或上下文事件引用。
-   *
-   * EN: An object hash is not read authorization; first prove that this agent request or context event references it.
-   */
-  const references = new Set<string>();
-  for (const record of store.all<any>('requests', task.runId).filter((item) => item.taskId === task.id)) {
-    const metrics = record.manifest?.contextWindow;
-    if (metrics?.agentId === agent.id && metrics.compression?.originalRef)
-      references.add(metrics.compression.originalRef);
-  }
-  let eventCursor = 0;
-  while (!references.has(input.reference)) {
-    const events = store.events(task.runId, eventCursor, { taskId: task.id, type: 'context.updated' });
-    if (!events.length) break;
-    for (const event of events) {
-      const metrics = event.payload as Partial<ContextRuntimeMetrics>;
-      if (metrics?.agentId === agent.id && metrics.taskId === task.id && metrics.compression?.originalRef)
-        references.add(metrics.compression.originalRef);
-    }
-    eventCursor = events.at(-1)!.seq;
-  }
-  if (!references.has(input.reference))
-    throw new AppError('CONTEXT_REFERENCE_DENIED', '只能回查当前代理的上下文原文引用');
-  const captured = JSON.parse(store.readObject(input.reference).toString('utf8'));
-  if (
-    captured.runId !== task.runId ||
-    captured.taskId !== task.id ||
-    captured.agentId !== agent.id ||
-    !Array.isArray(captured.messages)
-  )
-    throw new AppError('CONTEXT_REFERENCE_DENIED', '上下文原文归属不匹配');
+  const messages = recallSource(store, task, input.reference);
   const offset = input.offset ?? 0;
   const limit = input.limit ?? 5;
   if (
@@ -113,10 +160,10 @@ export function recallContext(
    *
    * EN: Message paging and text paging are separate: offset selects matched messages while textOffset is a Unicode code-point offset within the selected message.
    */
-  const matches = captured.messages
-    .map((message: Message, index: number) => ({ message, index }))
+  const matches = messages
+    .map((message, index) => ({ message, index }))
     .filter(
-      ({ message }: { message: Message }) =>
+      ({ message }) =>
         !input.query ||
         message.text.includes(input.query) ||
         stable(message.calls ?? []).includes(input.query),
@@ -128,7 +175,7 @@ export function recallContext(
     total: matches.length,
     offset,
     nextOffset: offset + selected.length < matches.length ? offset + selected.length : null,
-    messages: selected.map(({ message, index }: { message: Message; index: number }) => {
+    messages: selected.map(({ message, index }) => {
       /**
        * 查询只命中工具参数时默认展示 calls，避免返回不含匹配内容的正文页。
        *
@@ -136,12 +183,15 @@ export function recallContext(
        */
       const part = input.part ?? (input.query && !message.text.includes(input.query) ? 'calls' : 'text');
       const content = part === 'calls' ? stable(message.calls ?? []) : message.text;
-      const points = Array.from(content);
-      const matchOffset = input.query
-        ? Array.from(content.slice(0, Math.max(0, content.indexOf(input.query)))).length
-        : 0;
+      const totalChars = pointCount(content);
+      const matchOffset =
+        input.query && input.textOffset === undefined
+          ? pointCount(content, Math.max(0, content.indexOf(input.query)))
+          : 0;
       const textOffset = input.textOffset ?? Math.max(0, matchOffset - 512);
-      const nextTextOffset = textOffset + 6000 < points.length ? textOffset + 6000 : null;
+      const start = textBoundary(content, textOffset);
+      const end = textBoundary(content, 6000, start);
+      const nextTextOffset = end < content.length ? textOffset + 6000 : null;
       return {
         index,
         id: message.id,
@@ -150,9 +200,9 @@ export function recallContext(
         calls: message.calls?.map(({ id, name }) => ({ id, name })),
         part,
         textOffset,
-        totalChars: points.length,
+        totalChars,
         nextTextOffset,
-        text: points.slice(textOffset, textOffset + 6000).join(''),
+        text: content.slice(start, end),
         truncated: textOffset > 0 || nextTextOffset !== null,
       };
     }),

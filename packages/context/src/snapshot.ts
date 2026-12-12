@@ -10,6 +10,7 @@ import { builtinResourcePath } from './resources.js';
 import {
   AppError,
   effectiveContextWindowTokens,
+  peerReviewReservedSlots,
   type Task,
   type Run,
   type Agent,
@@ -17,6 +18,7 @@ import {
   type Project,
   type Operation,
 } from '../../contracts/src/index.js';
+import { ASYNC_RESIDENT_LIMIT } from '../../contracts/src/async-scheduling.js';
 import type { Store } from '../../storage/src/index.js';
 import { isBinaryFile } from '../../contracts/src/files.js';
 import { listSkills, loadSkill, SKILL_CATALOG_VERSION, type LoadedSkill } from './skills.js';
@@ -45,6 +47,80 @@ export function contextArtifactPage(store: Store, task: Task, after?: string, li
 }
 
 /**
+ * 复用一次批读，同时保留缺失记录原有的错误。
+ * EN: Hydrate a group once while retaining the normal missing-record error.
+ */
+function loadRequired<T>(
+  store: Store,
+  table: 'tasks' | 'agents' | 'tool_operations' | 'snapshots',
+  ids: string[],
+) {
+  const rows = store.getMany<T>(table, ids);
+  return ids.map((id) => rows.get(id) ?? store.require<T>(table, id));
+}
+
+/**
+ * 只给有计划或委派工具的执行者提供本次请求前的余量。每层预算含已预留请求。
+ * 账号并发是该模型的配置上限。实际派发及请求仍由调度器和内核核准。
+ * EN: Share pre-request headroom only with planners and delegators. Each ancestor includes
+ * reservations. The account cap is configured for this model. Admission is still authoritative.
+ */
+function delegationCapacity(store: Store, run: Run, task: Task, agent: Agent, tools: ToolDefinition[]) {
+  if (
+    run.kind !== 'task' ||
+    task.spec.role === 'reviewer' ||
+    !tools.some(({ name }) => ['propose_plan', 'spawn_task', 'spawn_tasks'].includes(name))
+  )
+    return;
+
+  const reserved = peerReviewReservedSlots(run);
+  const depth = Math.max(0, run.limits.maxDepth - task.depth);
+  const slots =
+    depth === 0
+      ? 0
+      : run.limits.maxAgents === null
+        ? null
+        : Math.max(0, run.limits.maxAgents - store.scheduling.countAgents(run.id) - reserved);
+  let requests = Infinity,
+    tokens = Infinity,
+    cost = Infinity;
+  const currency = agent.providerBinding.prices?.currency;
+  let priced = !!currency;
+  const seen = new Set<string>();
+  let current = task;
+  for (;;) {
+    if (current.runId !== run.id || seen.has(current.id))
+      throw new AppError('TASK_ANCESTRY', '任务的上级关系无效');
+    seen.add(current.id);
+    const budget = current.spec.budget ?? run.contract.budget;
+    const used = store.scheduling.budget(current.id);
+    requests = Math.min(requests, budget.maxRequests - used.requests);
+    tokens = Math.min(tokens, budget.maxTokens - used.tokens);
+    if (budget.maxCost !== null) {
+      priced &&= used.currencies.every((value) => value === currency);
+      cost = Math.min(cost, budget.maxCost - used.cost);
+    }
+    if (!current.parentTaskId) break;
+    current = store.require<Task>('tasks', current.parentTaskId);
+  }
+  return {
+    remainingDepth: depth,
+    availableAgentSlots: slots,
+    reservedReviewerSlots: reserved,
+    runConcurrency: Math.min(
+      run.limits.concurrency,
+      run.limits.scheduling === 'async' ? ASYNC_RESIDENT_LIMIT : 4,
+    ),
+    currentModelAccountConcurrency: agent.providerBinding.concurrency,
+    remainingBeforeRequest: {
+      requests: Math.max(0, requests),
+      tokens: Math.max(0, tokens),
+      cost: !Number.isFinite(cost) ? undefined : priced ? { currency, amount: Math.max(0, cost) } : 'unknown',
+    },
+  };
+}
+
+/**
  * 一次捕获外部状态，编译器不接收数据库或文件系统句柄。
  * 汇集本次编译所需的任务、代理、历史与资源，让后续纯编译不访问存储或文件系统。
  *
@@ -54,10 +130,11 @@ export function contextArtifactPage(store: Store, task: Task, after?: string, li
 export function collectContextSnapshot(store: Store, task: Task, definitions: ToolDefinition[]) {
   const run = store.require<Run>('runs', task.runId),
     agent = store.require<Agent>('agents', task.agentId);
-  const snapshots = store.scheduling
-    .snapshotIds(run.id, { taskId: task.id, extraIds: run.plan?.snapshotIds })
-    .map((key) => store.require<Snapshot>('snapshots', key))
-    .sort((a, b) => a.source.localeCompare(b.source, 'en') || a.version - b.version);
+  const snapshots = loadRequired<Snapshot>(
+    store,
+    'snapshots',
+    store.scheduling.snapshotIds(run.id, { taskId: task.id, extraIds: run.plan?.snapshotIds }),
+  ).sort((a, b) => a.source.localeCompare(b.source, 'en') || a.version - b.version);
   const skillCatalog = listSkills(store, run);
   const localMemories = listLocalMemories(store, run);
   const localMcp = scopedLocalItems(store, run).filter((item) => item.kind === 'mcp' && item.enabled);
@@ -72,9 +149,11 @@ export function collectContextSnapshot(store: Store, task: Task, definitions: To
    */
   const loadedById = new Map<string, LoadedSkill>();
   const withdrawnSkillIds = new Set<string>();
-  for (const op of store.scheduling
-    .operationIds(task.id, { name: 'load_skill' })
-    .map((key) => store.require<Operation>('tool_operations', key))) {
+  for (const op of loadRequired<Operation>(
+    store,
+    'tool_operations',
+    store.scheduling.operationIds(task.id, { name: 'load_skill' }),
+  )) {
     if (
       op.taskId !== task.id ||
       op.name !== 'load_skill' ||
@@ -132,6 +211,16 @@ export function collectContextSnapshot(store: Store, task: Task, definitions: To
     ]),
   );
   const artifacts = contextArtifactPage(store, task);
+  const children = loadRequired<Task>(
+    store,
+    'tasks',
+    store.scheduling.taskIds(run.id, { parentId: task.id, contractVersion: run.contract.version, limit: 32 }),
+  ).filter((t) => t.contractVersion === run.contract.version);
+  const agents = loadRequired<Agent>(
+    store,
+    'agents',
+    children.map((child) => child.agentId),
+  );
   /**
    * 复制后交给纯编译器，避免后续持久对象变更影响本次上下文的确定性。
    *
@@ -179,24 +268,21 @@ export function collectContextSnapshot(store: Store, task: Task, definitions: To
       limit: 32,
       tool: 'list_children',
     },
-    children: store.scheduling
-      .taskIds(run.id, { parentId: task.id, contractVersion: run.contract.version, limit: 32 })
-      .map((key) => store.require<Task>('tasks', key))
-      .filter((t) => t.contractVersion === run.contract.version)
-      .map((t) => {
-        const child = store.require<Agent>('agents', t.agentId);
-        return {
-          id: t.id,
-          key: t.spec.key,
-          revision: t.revision,
-          agentId: t.agentId,
-          status: t.status,
-          required: t.spec.required,
-          contextPolicy: child.contextPolicy ?? { mode: 'managed' },
-          contextWindowTokens: effectiveContextWindowTokens(child),
-          contextProviderLimit: child.providerBinding.contextLimit,
-        };
-      }),
+    delegation: delegationCapacity(store, run, task, agent, definitions),
+    children: children.map((t, index) => {
+      const child = agents[index]!;
+      return {
+        id: t.id,
+        key: t.spec.key,
+        revision: t.revision,
+        agentId: t.agentId,
+        status: t.status,
+        required: t.spec.required,
+        contextPolicy: child.contextPolicy ?? { mode: 'managed' },
+        contextWindowTokens: effectiveContextWindowTokens(child),
+        contextProviderLimit: child.providerBinding.contextLimit,
+      };
+    }),
     history: store.sessionMessages(run.id, agent.sessionId),
     capturedAt: new Date().toISOString(),
   });

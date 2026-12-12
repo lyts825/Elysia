@@ -91,6 +91,7 @@ export interface KernelStore extends UnitOfWork, EntityRepository, SessionHistor
   latestTaskRequest(
     runId: string,
     taskId: string,
+    includeStream?: boolean,
   ): import('../../contracts/src/index.js').RequestRecord | undefined;
   metadata(key: string): string | undefined;
   setMetadata(key: string, value: string): void;

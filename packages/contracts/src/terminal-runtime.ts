@@ -41,6 +41,8 @@ export type RuntimeQueueReason =
   | 'global-concurrency'
   | 'run-concurrency'
   | 'account-concurrency'
+  | 'account-rate-limit'
+  | 'tool-concurrency'
   | 'resident-memory'
   | 'dependencies'
   | 'execution-preparing'

@@ -380,6 +380,9 @@ export class Store {
           COALESCE(json_extract(data,'$.status'),json_extract(data,'$.readModel.status')));`);
       this.db.exec(`CREATE INDEX IF NOT EXISTS scheduler_inbox_pending ON inbox(run_id)
         WHERE json_extract(data,'$.status') IS NULL OR json_extract(data,'$.status')='PENDING';`);
+      this.db.exec(`CREATE INDEX IF NOT EXISTS request_ledger_reserved_account
+        ON requests(json_extract(data,'$.requestLedger.account'))
+        WHERE json_extract(data,'$.requestLedger.status')='RESERVED';`);
       this.db.exec('CREATE INDEX IF NOT EXISTS tasks_run_page ON tasks(run_id,id)');
       this.db.exec(`CREATE INDEX IF NOT EXISTS task_page_requests_active ON requests(run_id)
         WHERE COALESCE(json_extract(data,'$.status'),json_extract(data,'$.readModel.status')) IN ('UNKNOWN','RESERVED');
@@ -876,17 +879,16 @@ export class Store {
     ).map((row) => ({ ...JSON.parse(row.data).requestLedger, revision: row.revision }));
   }
   /**
-   * 返回任务最近一条非工具审核请求的完整记录；独立审核不应覆盖普通模型请求的显示。
-   * EN: Return the latest full non-tool-review request for a task so independent review does not
-   * replace the ordinary model request in the UI.
+   * 返回任务最近一条非工具审核请求。只比较清单或窗口指标时可跳过流式响应正文。
+   * EN: Return the most recent ordinary request. Omit the response stream for manifest and context comparisons.
    */
-  latestTaskRequest(runId: string, taskId: string): RequestRecord | undefined {
+  latestTaskRequest(runId: string, taskId: string, includeStream = true): RequestRecord | undefined {
     const row = this.db
       .prepare(
         "SELECT data,content FROM requests WHERE run_id=? AND json_extract(data,'$.requestLedger.taskId')=? AND COALESCE(json_extract(data,'$.requestLedger.purpose'),'assistant')!='tool-review' ORDER BY rowid DESC LIMIT 1",
       )
       .get(runId, taskId) as any;
-    return row ? this.decodeRow('requests', row) : undefined;
+    return row ? this.decodeRow('requests', row, includeStream) : undefined;
   }
   /**
    * 限定运行和会话读取完整历史；保留数据库行顺序，由需要严格 ordinal 的调用方排序。
@@ -894,14 +896,77 @@ export class Store {
    * ordinal order sort it themselves.
    */
   sessionMessages(runId: string, sessionId: string): Message[] {
-    return (
-      this.db
-        .prepare(
-          "SELECT data,content FROM messages WHERE run_id=? AND json_extract(data,'$.sessionId')=? ORDER BY rowid",
-        )
-        .all(runId, sessionId) as any[]
-    ).map((row) => this.decodeRow('messages', row));
+    const rows = this.statements
+      .prepare(
+        "SELECT data,content FROM messages WHERE run_id=? AND json_extract(data,'$.sessionId')=? ORDER BY rowid",
+      )
+      .iterate(runId, sessionId) as Iterable<{ data: string; content: Uint8Array }>;
+    return Array.from(rows, (row) => this.decodeRow('messages', row) as Message);
   }
+  /**
+   * 只解码已限定运行与会话的目标消息。切换模型时内核把公开交接写为新会话第一条消息。
+   * EN: Decode only the selected message within its run and session. A public handoff starts a new session.
+   */
+  sessionRecallMessage(runId: string, sessionId: string, messageId?: string): Message | undefined {
+    const target = messageId
+      ? 'id=?'
+      : "json_extract(data,'$.ordinal')=1 AND json_extract(data,'$.role')='user'";
+    const row = this.statements
+      .prepare(
+        `SELECT id,data,content FROM messages WHERE run_id=? AND json_extract(data,'$.sessionId')=? AND ${target}`,
+      )
+      .get(runId, sessionId, ...(messageId ? [messageId] : [])) as
+      | { id: string; data: string; content: Uint8Array }
+      | undefined;
+    if (!row) return;
+    const message = this.decodeRow('messages', row) as Message;
+    if (message.id === row.id && message.runId === runId && message.sessionId === sessionId) return message;
+  }
+
+  /**
+   * 先用上下文事件预览缩小范围，再用权威正文证明引用归属。缺少预览的旧事件与仅保留
+   * 请求清单的历史仍可回查，查询限定当前任务，不展开在途文本。
+   * EN: Narrow by event preview, then prove ownership from the full record. Check legacy events
+   * and request-only histories within this task, without reconstructing the response stream.
+   */
+  ownsContextReference(runId: string, taskId: string, agentId: string, reference: string) {
+    const events = this.statements
+      .prepare(
+        `SELECT seq FROM events WHERE run_id=? AND task_id=? AND type='context.updated'
+       AND CASE WHEN json_valid(payload) AND json_extract(payload,'$.contextPreviewVersion')=1
+         THEN json_extract(payload,'$.metrics.compression.originalRef')=? ELSE 1 END
+       ORDER BY seq DESC`,
+      )
+      .iterate(runId, taskId, reference);
+    for (const row of events) {
+      const event = this.events(runId, Number(row.seq) - 1, { taskId, type: 'context.updated', limit: 1 })[0];
+      const metrics = event?.payload as Partial<ContextRuntimeMetrics> | undefined;
+      if (
+        metrics?.agentId === agentId &&
+        metrics.taskId === taskId &&
+        metrics.compression?.originalRef === reference
+      )
+        return true;
+    }
+    const records = this.statements
+      .prepare(
+        `SELECT data,content FROM requests WHERE run_id=? AND json_extract(data,'$.requestLedger.taskId')=? ORDER BY rowid DESC`,
+      )
+      .iterate(runId, taskId) as Iterable<{ data: string; content: Uint8Array }>;
+    for (const row of records) {
+      const record = this.decodeRow('requests', row, false) as RequestRecord;
+      const metrics = record.manifest?.contextWindow as Partial<ContextRuntimeMetrics> | undefined;
+      if (
+        record.runId === runId &&
+        record.taskId === taskId &&
+        metrics?.agentId === agentId &&
+        metrics.compression?.originalRef === reference
+      )
+        return true;
+    }
+    return false;
+  }
+
   /**
    * 只统计指定会话的消息数量，用于分页或状态判断，不解压消息。
    * EN: Count messages in a session for pagination or state checks without decompressing message

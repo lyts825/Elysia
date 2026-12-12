@@ -1,4 +1,5 @@
 /** 原生命令作业的持久意图、进程所有权、结果核验与一次性上下文交付。 */
+import { ASYNC_TOOL_LIMIT } from '../../contracts/src/async-scheduling.js';
 import {
   AppError,
   invariant,
@@ -134,7 +135,7 @@ export class BackgroundJobs {
             (entry) => entry.account === null || entry.account === agent.providerBinding.account,
           ).length < agent.providerBinding.concurrency) &&
         (run.limits.scheduling === 'async'
-          ? jobs.length < 4 &&
+          ? jobs.length < ASYNC_TOOL_LIMIT &&
             jobs.filter((entry) => entry.runId === run.id).length < run.limits.toolConcurrency
           : jobs.length < run.limits.toolConcurrency),
       'JOB_CAPACITY',

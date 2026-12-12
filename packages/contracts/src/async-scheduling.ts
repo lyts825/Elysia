@@ -40,5 +40,6 @@ export interface SchedulingIndex {
 
 /** 宿主驻留上限与 CPU 核数无关；每任务仍受其冻结并发设置约束。 */
 export const ASYNC_RESIDENT_LIMIT = 32;
+export const ASYNC_TOOL_LIMIT = 4;
 export const ASYNC_QUEUE_BATCH = 64;
 export const ASYNC_CHILD_PAGE = 32;

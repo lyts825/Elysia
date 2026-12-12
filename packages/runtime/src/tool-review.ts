@@ -59,22 +59,11 @@ export class ToolCallReviewer {
       'ACCOUNT_TOKEN_LIMIT',
       '单次审核超过审核连接每分钟 Token 上限，请调整配置后新建任务',
     );
-    const ledger = store.requestLedger({ account: binding.account, since: Date.now() - 60000 });
-    const active = store.requestLedger({ account: binding.account, status: 'RESERVED' });
+    const [usage] = store.scheduling.accountUsage([binding.account], [], Date.now() - 60000, 'tool-review');
     if (
-      active.length >= binding.concurrency ||
-      ledger.length >= binding.rpm ||
-      ledger.reduce(
-        (sum, r) =>
-          sum +
-          (r.status === 'RELEASED'
-            ? 0
-            : (r.usage?.inputTotal ?? r.reservedTokens) + (r.usage?.outputTotal ?? 0)),
-        0,
-      ) +
-        tokens +
-        binding.outputLimit >
-        binding.tpm
+      usage.reserved >= binding.concurrency ||
+      usage.requests >= binding.rpm ||
+      usage.tokens + tokens + binding.outputLimit > binding.tpm
     )
       throw new AppError('TOOL_REVIEW_CAPACITY', '审核模型并发或每分钟额度已满，请稍后重试', true, {
         resumeAt: Date.now() + 1000,

@@ -86,7 +86,7 @@ export class ModelRequestRunner {
       cooldown = task.rateLimit;
     const adapter = this.services.adapterFactory(agent),
       request = adapter.compile(context);
-    const previous = store.latestTaskRequest(run.id, task.id);
+    const previous = store.latestTaskRequest(run.id, task.id, false);
     context.manifest.difference = requestDifference(previous?.manifest, context.manifest);
     /**
      * 恢复限流等待时沿用逻辑请求 ID，并以账本记录防止重启后重置重试次数。
@@ -113,7 +113,9 @@ export class ModelRequestRunner {
     let successfulRequestId: string | null = null;
     for (let retry = firstRetry; retry <= 2; retry++) {
       signal.throwIfAborted();
-      if (store.requestLedger({ account: config.account, status: 'RESERVED' }).length >= config.concurrency) {
+      const since = Date.now() - 60000;
+      const [usage] = store.scheduling.accountUsage([config.account], [], since);
+      if (usage.reserved >= config.concurrency) {
         this.control.waitAtRateLimit(task, {
           resumeAt: Date.now() + 1000,
           source: 'account',
@@ -126,7 +128,6 @@ export class ModelRequestRunner {
        * 用最近一分钟的已结算或预留用量计算 RPM/TPM，缺失用量按预留值计入。
        * EN: Compute RPM and TPM from settled or reserved usage in the last minute; missing receipts retain their reserved amounts.
        */
-      const accountRequests = store.requestLedger({ account: config.account, since: Date.now() - 60000 });
       const requestTokens = context.estimatedTokens + config.outputLimit;
       if (requestTokens > config.tpm) {
         this.control.waitAtLimit(
@@ -136,13 +137,15 @@ export class ModelRequestRunner {
         );
         return;
       }
-      const usedTokens = accountRequests.reduce(
-        (sum, r) => sum + (r.usage?.inputTotal ?? r.reservedTokens) + (r.usage?.outputTotal ?? 0),
-        0,
-      );
-      if (accountRequests.length >= config.rpm || usedTokens + requestTokens > config.tpm) {
+      if (usage.requests >= config.rpm || usage.tokens + requestTokens > config.tpm) {
+        // 仅需计算精确恢复时间时再展开逐笔用量。
+        // EN: Only expand individual entries if a precise resumption time is needed.
+        const accountRequests = store.requestLedger({ account: config.account, since });
         let remainingRequests = accountRequests.length;
-        let remainingTokens = usedTokens;
+        let remainingTokens = accountRequests.reduce(
+          (sum, r) => sum + (r.usage?.inputTotal ?? r.reservedTokens) + (r.usage?.outputTotal ?? 0),
+          0,
+        );
         let resumeAt = Date.now() + 60000;
         for (const record of [...accountRequests].sort((a, b) => a.startedAt - b.startedAt)) {
           remainingRequests--;

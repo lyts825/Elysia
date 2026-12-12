@@ -3,6 +3,7 @@
  * 顺序处理工具意图、保存结果/会话并恢复待决调用；网关掌管授权/动作、内核掌管状态，未知副作用待核验，终态停止后续调用。
  * EN: Executes tool calls and replays pending calls. Orders tools with result/session persistence and pending recovery; gateway owns authority/effects, kernel owns state, unknown effects need verification and terminal states stop remaining calls.
  */
+import { ASYNC_TOOL_LIMIT } from '../../contracts/src/async-scheduling.js';
 import type { Store } from '../../storage/src/index.js';
 import type { Kernel } from '../../kernel/src/index.js';
 import {
@@ -46,15 +47,13 @@ export class ToolExecutionService {
       this.kernel.store.require<Task>('tasks', task.id).status === 'RUNNING' &&
       call.name !== 'job_read' &&
       call.name !== 'job_cancel' &&
-      (this.toolActive + background.length >= 4 || (this.activeByRun.get(task.runId) ?? 0) >= limit)
+      (this.toolActive + background.length >= ASYNC_TOOL_LIMIT ||
+        (this.activeByRun.get(task.runId) ?? 0) >= limit)
     ) {
       this.kernel.store.tx(() => {
         const current = this.kernel.store.require<Task>('tasks', task.id);
         if (current.status !== 'RUNNING') return;
-        const waiting = this.kernel.updateTask(current, 'RUNNING', {
-          rateLimit: { source: 'resource', resumeAt: Date.now() + 100 },
-        });
-        this.kernel.wait(waiting, 'rate_limit');
+        this.kernel.waitAtRateLimit(current, { source: 'resource', resumeAt: Date.now() + 100 });
       });
       throw new AppError('TOOL_CAPACITY', '工具资源已满，当前阶段已持久排队', true);
     }
@@ -85,10 +84,7 @@ export class ToolExecutionService {
         this.kernel.store.tx(() => {
           const current = this.kernel.store.require<Task>('tasks', task.id);
           if (current.status !== 'RUNNING') return;
-          const updated = this.kernel.updateTask(current, 'RUNNING', {
-            rateLimit: { source: 'account', resumeAt: Date.now() + 1000 },
-          });
-          this.kernel.wait(updated, 'rate_limit');
+          this.kernel.waitAtRateLimit(current, { source: 'account', resumeAt: Date.now() + 1000 });
         });
         throw e;
       }

@@ -7,7 +7,7 @@
  */
 import type { Run, Task } from '../../contracts/src/index.js';
 
-export const PROMPT_VERSION = '10';
+export const PROMPT_VERSION = '11';
 export const HARNESS_POLICY_VERSION = 'autonomous-within-scope-v5';
 
 /**

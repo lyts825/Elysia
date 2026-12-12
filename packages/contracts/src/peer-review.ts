@@ -6,7 +6,7 @@
  * Separates candidates, model submissions, and verified results; model claims cannot replace the round gate.
  */
 import { z } from 'zod';
-import type { Evidence, ProviderConfig } from './index.js';
+import type { Evidence, ProviderConfig, Run } from './index.js';
 
 /**
  * 每轮使用 1 至 3 个不同连接；分数阈值和轮数均受校验约束。
@@ -104,4 +104,12 @@ export interface PeerReviewState {
   bindings: ProviderConfig[];
   reviewerTaskIds: string[];
   rounds: PeerReviewRound[];
+}
+
+/**
+ * 计划、动态委派和模型看到的可用名额都扣除尚未创建的独立评审任务。
+ * EN: Planning, delegation and capacity hints all reserve slots for reviewers not yet created.
+ */
+export function peerReviewReservedSlots(run: Pick<Run, 'peerReview'>) {
+  return Math.max(0, (run.peerReview?.bindings.length ?? 0) - (run.peerReview?.reviewerTaskIds.length ?? 0));
 }

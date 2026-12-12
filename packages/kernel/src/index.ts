@@ -154,7 +154,7 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
     const event = this.store.latestEvent(agent.runId, agent.taskId, 'context.updated');
     const candidates = [
       event?.payload,
-      this.store.latestTaskRequest(agent.runId, agent.taskId)?.manifest.contextWindow,
+      this.store.latestTaskRequest(agent.runId, agent.taskId, false)?.manifest.contextWindow,
     ];
     const policy = agent.contextPolicy ?? { mode: 'managed' as const };
     return (
@@ -1207,6 +1207,21 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
    * EN: Validates that wait targets belong to the run and are not self, then records the wait reason.
    */
   wait(task: Task, reason: string, ids: string[] = [], allChildren = false) {
+    return this.enterWait(task, reason, ids, allChildren);
+  }
+
+  /** 同一事务写入等待原因与恢复时间。 EN: Record the cooldown and wait state atomically. */
+  waitAtRateLimit(task: Task, rateLimit: NonNullable<Task['rateLimit']>) {
+    return this.enterWait(task, 'rate_limit', [], false, rateLimit);
+  }
+
+  private enterWait(
+    task: Task,
+    reason: string,
+    ids: string[],
+    allChildren: boolean,
+    rateLimit?: Task['rateLimit'],
+  ) {
     return this.store.tx(() => {
       const current = this.store.require<Task>('tasks', task.id);
       if (reason === 'children') {
@@ -1258,6 +1273,7 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
       }
       this.updateTask(current, 'WAITING', {
         waitReason: reason,
+        ...(reason === 'rate_limit' && rateLimit ? { rateLimit } : {}),
         waitingFor: ids,
         waitAllChildren: reason === 'children' && allChildren,
       });
@@ -1290,7 +1306,15 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
       }
       if (reason !== 'children') {
         const run = this.store.require<Run>('runs', task.runId);
-        if (task.id === run.rootTaskId) this.updateRun(run, { status: 'WAITING', reason });
+        if (task.id === run.rootTaskId) {
+          // 异步主任务等待限流解除时，其他分支仍可执行。
+          // EN: A rate-limited async root must not invalidate other branches that can still run.
+          const branchWait =
+            reason === 'rate_limit' &&
+            run.limits.scheduling === 'async' &&
+            this.store.scheduling.countChildren(task.id, run.contract.version) > 0;
+          if (!branchWait) this.updateRun(run, { status: 'WAITING', reason });
+        }
         this.event(task.runId, 'decision.required', { taskId: task.id, reason }, task.id);
       }
       return { waiting: true, reason };

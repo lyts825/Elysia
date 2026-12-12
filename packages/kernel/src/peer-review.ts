@@ -76,16 +76,7 @@ export function freezePeerReview(
   return { bindings, reviewerTaskIds: [], rounds: [] };
 }
 
-/**
- * 预留的评审名额不能被普通计划或委派任务占用。
- * 尚未创建的评审任务保留代理名额，普通委派不能占用。
- *
- * EN: Reserved review slots cannot be consumed by ordinary plan or delegated tasks.
- * Reserves capacity for review tasks not yet created; ordinary delegation cannot consume those slots.
- */
-export function peerReviewReservedSlots(run: Run) {
-  return Math.max(0, (run.peerReview?.bindings.length ?? 0) - (run.peerReview?.reviewerTaskIds.length ?? 0));
-}
+export { peerReviewReservedSlots } from '../../contracts/src/peer-review.js';
 
 /**
  * 要求变化时使现有轮次失效；评审正在运行时先等待安全检查点。

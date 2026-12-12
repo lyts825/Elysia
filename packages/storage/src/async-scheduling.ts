@@ -27,6 +27,22 @@ const WAIT_EDGE_BATCH_SIZE = 256;
 const contractOf = (task: Task) =>
   Number.isSafeInteger(task.contractVersion) && task.contractVersion > 0 ? task.contractVersion : null;
 
+export interface SchedulingCandidate {
+  taskId: string;
+  stage: NativeStage;
+  dependenciesReady: boolean;
+  downstreamPriority: number;
+}
+
+export interface SchedulingAccountUsage {
+  account: string;
+  reserved: number;
+  activeReservations: number;
+  nextExpiry: number | null;
+  requests: number;
+  tokens: number;
+}
+
 export class AsyncScheduling implements SchedulingIndex {
   private statements: StatementCache;
   private migrating = false;
@@ -586,30 +602,147 @@ export class AsyncScheduling implements SchedulingIndex {
   acknowledgeDependency(taskId: string) {
     this.prepare('DELETE FROM async_dirty_v1 WHERE task_id=?').run(taskId);
   }
-  /** 只加载有限候选；持久轮转也移动受限候选，避免队首被一个账号永久占据。 */
+  /**
+   * 只读取每轮各运行的有限候选，原子轮转扫描位次；被限流或阻塞的队首不会遮住后续候选。
+   * EN: Read a bounded slice per run, and rotate scan positions atomically so blocked heads do not hide later candidates.
+   */
   candidates(limit = 64, runId?: string, rotate = false) {
-    const runs = this.prepare(
-      `SELECT r.run_id FROM async_runs_v1 r WHERE ${runId ? 'r.run_id=? AND ' : ''}
-      EXISTS(SELECT 1 FROM async_work_v1 w WHERE w.run_id=r.run_id AND w.status='READY' AND w.ready_at<=?)
-      AND NOT EXISTS(SELECT 1 FROM execution_holds_v1 h WHERE h.run_id=r.run_id) ORDER BY r.scan_seq,r.run_id LIMIT 16`,
-    ).all(...(runId ? [runId] : []), Date.now()) as any[];
-    const ids: string[] = [];
-    for (const run of runs) {
-      const rows = this.prepare(
-        "SELECT task_id FROM async_work_v1 WHERE run_id=? AND status='READY' AND ready_at<=? ORDER BY queue_seq LIMIT ?",
-      ).all(run.run_id, Date.now(), Math.max(1, Math.floor(limit / Math.max(1, runs.length)))) as any[];
-      ids.push(...rows.map((r) => r.task_id));
-      if (rotate) {
-        this.prepare('UPDATE async_runs_v1 SET scan_seq=? WHERE run_id=?').run(this.sequence(), run.run_id);
-        for (const row of rows)
-          this.prepare('UPDATE async_work_v1 SET queue_seq=? WHERE task_id=?').run(
-            this.sequence(),
-            row.task_id,
-          );
-      }
+    const now = Date.now();
+    const rows = this.prepare(
+      `WITH selected AS MATERIALIZED (
+        SELECT r.run_id FROM async_runs_v1 r WHERE ${runId ? 'r.run_id=? AND ' : ''}
+        EXISTS(SELECT 1 FROM async_work_v1 w WHERE w.run_id=r.run_id AND w.status='READY' AND w.ready_at<=?)
+        AND NOT EXISTS(SELECT 1 FROM execution_holds_v1 h WHERE h.run_id=r.run_id)
+        ORDER BY r.scan_seq,r.run_id LIMIT MIN(16,?)
+      )
+      SELECT run_id runId, (SELECT json_group_array(task_id) FROM (
+        SELECT task_id FROM async_work_v1 w WHERE w.run_id=selected.run_id AND w.status='READY' AND w.ready_at<=?
+        ORDER BY w.queue_seq LIMIT MAX(1,CAST(? AS INTEGER)/(SELECT COUNT(*) FROM selected))
+      )) AS tasks FROM selected`,
+    ).all(...(runId ? [runId] : []), now, limit, now, limit) as { runId: string; tasks: string }[];
+    const ids = rows.flatMap((row) => JSON.parse(row.tasks) as string[]);
+    if (rotate && rows.length) {
+      const total = rows.length + ids.length;
+      const end = Number(
+        this.prepare('UPDATE async_clock_v1 SET seq=seq+? WHERE id=1 RETURNING seq').get(total)?.seq,
+      );
+      this.prepare(
+        'UPDATE async_runs_v1 SET scan_seq=?+CAST(keys.key AS INTEGER) FROM json_each(?) keys WHERE run_id=keys.value',
+      ).run(end - total + 1, JSON.stringify(rows.map((row) => row.runId)));
+      this.prepare(
+        'UPDATE async_work_v1 SET queue_seq=?+CAST(keys.key AS INTEGER) FROM json_each(?) keys WHERE task_id=keys.value',
+      ).run(end - ids.length + 1, JSON.stringify(ids));
     }
     return ids;
   }
+
+  /**
+   * 派发时批查依赖与阶段。优先级只观察两跳有界反向边，合同归属和等待状态均须匹配。
+   * EN: Batch stage and prerequisite state; rank at most two bounded reverse hops, respecting contract scope and waits.
+   */
+  candidateDetails(taskIds: readonly string[]): SchedulingCandidate[] {
+    if (!taskIds.length) return [];
+    const rows = this.prepare(
+      `SELECT w.task_id taskId, w.stage,
+        NOT EXISTS (
+          SELECT 1 FROM task_edges edge LEFT JOIN async_work_v1 prerequisite ON prerequisite.task_id=edge.dependency_id
+          WHERE edge.task_id=w.task_id AND prerequisite.status IS NOT 'DONE'
+        ) dependenciesReady,
+        CASE WHEN run.mode='async' THEN COALESCE((
+          SELECT SUM(weight) FROM (
+            SELECT MAX(
+              CASE
+                WHEN edge.kind='wait' AND g.pending=1 AND g.decisions=0 THEN 4
+                WHEN edge.kind='wait' THEN 2
+                ELSE 1
+              END + EXISTS (
+                SELECT 1 FROM (
+                  SELECT source FROM async_edges_v1
+                  WHERE target=consumer.task_id ORDER BY kind,source LIMIT 4
+                ) next
+                JOIN async_work_v1 downstream ON downstream.task_id=next.source
+                WHERE downstream.run_id=w.run_id AND downstream.contract_version=w.contract_version
+                  AND downstream.needs_decision=0 AND (downstream.status IN ('READY','RUNNING')
+                    OR (downstream.status='WAITING' AND downstream.wait_reason IN ('children','dependency_failed')))
+              )
+            ) weight FROM (
+              SELECT source,kind FROM async_edges_v1 WHERE target=w.task_id ORDER BY kind,source LIMIT 12
+            ) edge
+            JOIN async_work_v1 consumer ON consumer.task_id=edge.source
+            LEFT JOIN async_wait_groups_v1 g ON g.parent_id=consumer.task_id
+            WHERE consumer.run_id=w.run_id AND consumer.contract_version=w.contract_version
+              AND consumer.needs_decision=0
+              AND (
+                (edge.kind='dependency' AND (consumer.status='READY' OR
+                  (consumer.status='WAITING' AND consumer.wait_reason='dependency_failed')))
+                OR (edge.kind='wait' AND consumer.status='WAITING' AND consumer.wait_reason='children'
+                  AND g.decisions=0)
+                OR (edge.kind='required' AND (consumer.status IN ('READY','RUNNING') OR
+                  (consumer.status='WAITING' AND consumer.wait_reason='children')))
+              )
+            GROUP BY consumer.task_id
+          )
+        ),0) * 2 + EXISTS(
+          SELECT 1 FROM task_edges prerequisite WHERE prerequisite.task_id=w.task_id
+        ) ELSE 0 END downstreamPriority
+      FROM json_each(?) keys
+      CROSS JOIN async_work_v1 w ON w.task_id=keys.value
+      CROSS JOIN async_runs_v1 run ON run.run_id=w.run_id`,
+    ).all(JSON.stringify(taskIds)) as unknown as (Omit<SchedulingCandidate, 'dependenciesReady'> & {
+      dependenciesReady: number;
+    })[];
+    return rows.map((row) => ({ ...row, dependenciesReady: !!row.dependenciesReady }));
+  }
+
+  /**
+   * 从轻量账本投影按账号汇总预留数与分钟用量，计算方式与模型请求准入一致。
+   * EN: Aggregate reservations and minute usage per account from ledger projections with model-admission semantics.
+   */
+  accountUsage(
+    accounts: readonly string[],
+    activeTaskIds: readonly string[],
+    since: number,
+    purpose: 'assistant' | 'tool-review' = 'assistant',
+  ): SchedulingAccountUsage[] {
+    if (!accounts.length) return [];
+    // 主请求沿用一分钟内的预留值。工具审核按原策略只释放已确认未执行的用量，次数仍保留。
+    // EN: Keep assistant reservations for the minute. Tool review excludes released tokens but still counts attempts.
+    const tokens = `COALESCE(json_extract(r.data,'$.requestLedger.usage.inputTotal'),
+      json_extract(r.data,'$.requestLedger.reservedTokens'),0) +
+      COALESCE(json_extract(r.data,'$.requestLedger.usage.outputTotal'),0)`;
+    const counted =
+      purpose === 'tool-review'
+        ? `CASE WHEN json_extract(r.data,'$.requestLedger.status')='RELEASED' THEN 0 ELSE ${tokens} END`
+        : tokens;
+    return this.prepare(
+      `WITH selected AS MATERIALIZED (
+        SELECT DISTINCT value account FROM json_each(?)
+      ), reservations AS (
+        SELECT s.account, COUNT(*) reserved,
+          COUNT(DISTINCT CASE WHEN json_extract(r.data,'$.requestLedger.taskId') IN (SELECT value FROM json_each(?))
+            THEN json_extract(r.data,'$.requestLedger.taskId') END) activeReservations
+        FROM selected s
+        CROSS JOIN requests r ON json_extract(r.data,'$.requestLedger.account')=s.account
+        WHERE json_extract(r.data,'$.requestLedger.status')='RESERVED'
+        GROUP BY s.account
+      ), minute AS (
+        SELECT s.account, COUNT(*) requests, SUM(${counted}) tokens,
+          MIN(json_extract(r.data,'$.requestLedger.startedAt')) + 60000 nextExpiry
+        FROM selected s
+        CROSS JOIN requests r ON json_extract(r.data,'$.requestLedger.account')=s.account
+        WHERE json_extract(r.data,'$.requestLedger.startedAt')>?
+        GROUP BY s.account
+      )
+      SELECT s.account, COALESCE(r.reserved,0) reserved, COALESCE(r.activeReservations,0) activeReservations,
+        COALESCE(m.requests,0) requests, COALESCE(m.tokens,0) tokens, m.nextExpiry
+      FROM selected s LEFT JOIN reservations r USING(account) LEFT JOIN minute m USING(account)`,
+    ).all(
+      JSON.stringify(accounts),
+      JSON.stringify(activeTaskIds),
+      since,
+    ) as unknown as SchedulingAccountUsage[];
+  }
+
   countReady(runId?: string) {
     return Number(
       (

@@ -1,4 +1,9 @@
-import { ASYNC_RESIDENT_LIMIT, ASYNC_QUEUE_BATCH } from '../../contracts/src/async-scheduling.js';
+import {
+  ASYNC_RESIDENT_LIMIT,
+  ASYNC_QUEUE_BATCH,
+  ASYNC_TOOL_LIMIT,
+  type NativeStage,
+} from '../../contracts/src/async-scheduling.js';
 /**
  * 调度运行任务并协调执行限制。
  * 按 hold、并发和准备状态领取任务并登记真实宿主工作；提交状态与停止进程分开，显式继续才解除本地停止，WAITING 不证明进程退出。
@@ -26,6 +31,50 @@ import type {
 import type { RunStopCurrentResult } from '../../contracts/src/run-reads.js';
 import { ExecutionPlugins, type ExecutionAdmission } from './execution-plugins.js';
 import { ExecutionAdmissions } from './execution-admission.js';
+import {
+  accountQuotaBlocks,
+  AdaptiveCapacity,
+  MAX_RESIDENT_BYTES,
+  preferDownstream,
+} from './adaptive-capacity.js';
+import type { SchedulingAccountUsage } from '../../storage/src/async-scheduling.js';
+
+interface DispatchCandidate {
+  task: Task;
+  run: Run;
+  agent: Agent;
+  admission?: ExecutionAdmission;
+  asynchronous: boolean;
+  stage: NativeStage;
+  bytes: number;
+  dependenciesReady: boolean;
+  priority: number;
+}
+
+interface ActiveExecution {
+  controller: AbortController;
+  promise: Promise<void>;
+  account: string;
+  runId: string;
+  bytes?: number;
+  nativeModel?: boolean;
+  nativeTool?: boolean;
+  asynchronous?: boolean;
+}
+
+type OccupiedTask = { taskId: string; runId: string; account: string | null };
+
+interface DispatchCapacity {
+  occupied: Map<string, OccupiedTask>;
+  residentsByRun: Map<string, number>;
+  residents: number;
+  residentBytes: number;
+  models: number;
+  tools: number;
+  toolsByRun: Map<string, number>;
+  hasBackground: boolean;
+  accounts: Map<string, SchedulingAccountUsage & { pending: number }>;
+}
 
 export interface SchedulerServices {
   /**
@@ -40,7 +89,7 @@ export interface SchedulerServices {
   step(task: Task, signal: AbortSignal): Promise<void>;
   cancelProcesses(taskIds?: Set<string>): Promise<void>;
   disposeTools(): Promise<void>;
-  backgroundWork?(): { taskId: string; runId: string; account: string | null }[];
+  backgroundWork?(): OccupiedTask[];
   maintainBackgroundWork?(): Promise<void>;
 }
 export interface RunControl {
@@ -53,10 +102,7 @@ export class ExecutionScheduler implements RunControl {
    * active 是当前进程的在途执行事实，持久任务状态不能替代它判断是否还会产生副作用。
    * EN: active records actual in-flight work in this process; persistent task status alone cannot prove that side effects have stopped.
    */
-  readonly active = new Map<
-    string,
-    { controller: AbortController; promise: Promise<void>; account: string; runId: string }
-  >();
+  readonly active = new Map<string, ActiveExecution>();
   private timer?: ReturnType<typeof setInterval>;
   private stopped = false;
   private locallyStopped = new Set<string>();
@@ -67,6 +113,11 @@ export class ExecutionScheduler implements RunControl {
   private runtimeLast = '';
   private readonly dispatchOrder = new Map<string, number>();
   private dispatchSequence = 0;
+  private nativeDispatches = 0;
+  private nativeAtLastLegacy = 0;
+  private legacyTurn?: string;
+  private memoryTurn?: string;
+  private readonly adaptive = new AdaptiveCapacity();
   private capacityController = new AbortController();
   private readonly admissions = new ExecutionAdmissions();
   private closing?: Promise<void>;
@@ -168,88 +219,222 @@ export class ExecutionScheduler implements RunControl {
     }
   }
   /**
-   * 按全局、运行、依赖、通道和账号限制顺序给出第一个排队原因。
-   * EN: Returns the first queue reason in global, run, dependency, channel, and account-limit order.
+   * 本轮批读可执行候选。入口归属和暂停检查先于通道解析。
+   * EN: Read runnable candidates in batches, checking surface ownership and holds before resolving channels.
    */
-  private queueReason(task: Task, run: Run, occupancy = this.occupied()): RuntimeQueueReason {
-    const occupied = occupancy.filter((entry) => entry.taskId !== task.id);
-    const asynchronous = run.limits.scheduling === 'async' && run.execution?.kind !== 'docker-agent';
-    const residents = [...this.active].filter(([key]) => key !== task.id);
-    if (residents.length >= ASYNC_RESIDENT_LIMIT || (!asynchronous && occupied.length >= 4))
+  private loadCandidates(ids: readonly string[]): DispatchCandidate[] {
+    const store = this.kernel.store;
+    const tasks = store.getMany<Task>('tasks', ids);
+    const runIds = [...new Set([...tasks.values()].map((task) => task.runId))];
+    const runs = store.getMany<Run>('runs', runIds);
+    const projects = store.getMany<Project>('projects', [
+      ...new Set([...runs.values()].flatMap((run) => (run.projectId ? [run.projectId] : []))),
+    ]);
+    const holds = store.getExecutionHolds(runIds);
+    const available = new Map(
+      [...runs].filter(
+        ([key, run]) =>
+          this.services.acceptRun(run) &&
+          !this.locallyStopped.has(key) &&
+          !holds.has(key) &&
+          !run.archived &&
+          ['READY', 'RUNNING'].includes(run.status) &&
+          (!run.projectId || projects.get(run.projectId)?.archived === false),
+      ),
+    );
+    const ready = ids.flatMap((key) => {
+      const task = tasks.get(key);
+      if (!task || task.status !== 'READY' || this.active.has(key)) return [];
+      const run = available.get(task.runId);
+      return run ? [{ task, run }] : [];
+    });
+    const agents = store.getMany<Agent>('agents', [...new Set(ready.map(({ task }) => task.agentId))]);
+    const details = new Map(
+      store.scheduling.candidateDetails(ready.map(({ task }) => task.id)).map((item) => [item.taskId, item]),
+    );
+    const candidates = ready.flatMap(({ task, run }) => {
+      const agent = agents.get(task.agentId);
+      const detail = details.get(task.id);
+      if (!agent || !detail) return [];
+      const stage = detail.stage;
+      const asynchronous = run.limits.scheduling === 'async' && run.execution?.kind !== 'docker-agent';
+      return [
+        {
+          task,
+          run,
+          agent,
+          stage,
+          asynchronous,
+          admission: this.executionPlugins.forRun(run).admission,
+          priority: asynchronous ? detail.downstreamPriority : 0,
+          dependenciesReady: detail.dependenciesReady,
+          bytes:
+            stage === 'model'
+              ? (effectiveContextWindowTokens(agent) + agent.providerBinding.outputLimit) * 16 + 1024 * 1024
+              : 256 * 1024,
+        },
+      ];
+    });
+    return candidates.sort(
+      (left, right) =>
+        (this.dispatchOrder.get(left.task.id) ?? 0) - (this.dispatchOrder.get(right.task.id) ?? 0),
+    );
+  }
+
+  /**
+   * 只汇总一次活动事实和账号账本；每次派发同步登记占用，避免同轮多次使用同一容量。
+   * EN: Snapshot active work and account ledgers once per pass; record admissions synchronously to avoid double use.
+   */
+  private dispatchCapacity(
+    candidates: readonly DispatchCandidate[],
+    background: readonly OccupiedTask[],
+  ): DispatchCapacity {
+    const occupied = new Map(background.map((entry) => [entry.taskId, entry]));
+    const modelIds: string[] = [];
+    const modelsByAccount = new Map<string, number>();
+    const residentsByRun = new Map<string, number>();
+    let residentBytes = 0;
+    const toolsByRun = new Map<string, number>();
+    let tools = 0;
+    for (const [key, work] of this.active) {
+      occupied.set(key, { taskId: key, runId: work.runId, account: work.account });
+      residentsByRun.set(work.runId, (residentsByRun.get(work.runId) ?? 0) + 1);
+      residentBytes += work.bytes ?? 0;
+      if (work.nativeTool) {
+        tools++;
+        toolsByRun.set(work.runId, (toolsByRun.get(work.runId) ?? 0) + 1);
+      }
+      if (work.nativeModel) {
+        modelIds.push(key);
+        modelsByAccount.set(work.account, (modelsByAccount.get(work.account) ?? 0) + 1);
+      }
+    }
+    const accounts = new Set<string>();
+    for (const candidate of candidates)
+      if (candidate.asynchronous && candidate.stage === 'model')
+        accounts.add(candidate.agent.providerBinding.account);
+    const usage = this.kernel.store.scheduling.accountUsage([...accounts], modelIds, Date.now() - 60000);
+    const projected = new Map(
+      usage.map((row) => [
+        row.account,
+        { ...row, pending: Math.max(0, (modelsByAccount.get(row.account) ?? 0) - row.activeReservations) },
+      ]),
+    );
+    return {
+      occupied,
+      residentsByRun,
+      residentBytes,
+      residents: this.active.size,
+      models: modelIds.length,
+      tools,
+      toolsByRun,
+      hasBackground: background.length > 0,
+      accounts: projected,
+    };
+  }
+
+  private queueReason(candidate: DispatchCandidate, capacity: DispatchCapacity): RuntimeQueueReason {
+    const { task, run, asynchronous, stage, bytes, admission } = candidate;
+    const binding = candidate.agent.providerBinding;
+    const self = capacity.occupied.has(task.id) ? 1 : 0;
+    if (capacity.residents >= ASYNC_RESIDENT_LIMIT || (!asynchronous && capacity.occupied.size - self >= 4))
       return 'global-concurrency';
-    if (
-      (asynchronous
-        ? residents.filter(([, entry]) => entry.runId === run.id).length
-        : occupied.filter((entry) => entry.runId === run.id).length) >= run.limits.concurrency
-    )
-      return 'run-concurrency';
-    if (
-      !this.kernel
-        .dependencies(task)
-        .every((key) => this.kernel.store.require<Task>('tasks', key).status === 'DONE')
-    )
-      return 'dependencies';
-    const admission = this.executionPlugins.forRun(run).admission;
+    const occupied = asynchronous
+      ? []
+      : [...capacity.occupied.values()].filter((entry) => entry.taskId !== task.id);
+    const runResidents = asynchronous
+      ? (capacity.residentsByRun.get(run.id) ?? 0)
+      : occupied.filter((entry) => entry.runId === run.id).length;
+    if (runResidents >= run.limits.concurrency) return 'run-concurrency';
+    if (!candidate.dependenciesReady) return 'dependencies';
     const preparation = this.admissions.reason(admission);
     if (preparation) return preparation;
     const unavailable = admission?.unavailable(run);
     if (unavailable) return unavailable;
-    const agent = this.kernel.store.require<Agent>('agents', task.agentId);
     if (asynchronous) {
-      const stage = this.kernel.store.scheduling.stage(task.id);
       if (
-        stage === 'model' &&
-        this.kernel.store.requestLedger({ account: agent.providerBinding.account, status: 'RESERVED' })
-          .length >= agent.providerBinding.concurrency
+        capacity.residentBytes + bytes > MAX_RESIDENT_BYTES ||
+        (capacity.residents > 0 && capacity.residentBytes + bytes > this.adaptive.memoryLimit)
       )
-        return 'account-concurrency';
-      const estimate = (key: string) => {
-        if (this.kernel.store.scheduling.stage(key) !== 'model') return 256 * 1024;
-        const t = this.kernel.store.require<Task>('tasks', key);
-        const a = this.kernel.store.require<Agent>('agents', t.agentId);
-        return (effectiveContextWindowTokens(a) + a.providerBinding.outputLimit) * 16 + 1024 * 1024;
-      };
-      const bytes = residents.reduce((sum, [key]) => sum + estimate(key), 0) + estimate(task.id);
-      if (bytes > 512 * 1024 * 1024) return 'resident-memory';
+        return 'resident-memory';
+      // 异步工具阶段每次只运行一个调用。仍有后台作业时保留读取和取消入口，由网关逐项判定。
+      // EN: One call per async tool stage. With background jobs, let the gateway preserve read/cancel access.
+      if (
+        stage === 'tools' &&
+        !capacity.hasBackground &&
+        (capacity.tools >= ASYNC_TOOL_LIMIT ||
+          (capacity.toolsByRun.get(run.id) ?? 0) >= run.limits.toolConcurrency)
+      )
+        return 'tool-concurrency';
+      if (stage === 'model') {
+        const account = capacity.accounts.get(binding.account);
+        if (account) {
+          if (account.reserved + account.pending >= binding.concurrency) return 'account-concurrency';
+          if (accountQuotaBlocks(binding, account, account.pending)) return 'account-rate-limit';
+        }
+        if (capacity.models >= this.adaptive.modelLimit) return 'global-concurrency';
+      }
     } else if (
-      occupied.filter((entry) => entry.account === null || entry.account === agent.providerBinding.account)
-        .length >= agent.providerBinding.concurrency
+      occupied.filter((entry) => entry.account === null || entry.account === binding.account).length >=
+      binding.concurrency
     )
       return 'account-concurrency';
     return admission?.reason(task, run) ?? 'ready';
   }
-  /** 模型步骤与其后台命令合并为同一代理名额，命令独立执行时仍占名额。 */
-  private occupied() {
-    const entries = new Map((this.services.backgroundWork?.() ?? []).map((entry) => [entry.taskId, entry]));
-    for (const [taskId, entry] of this.active)
-      entries.set(taskId, { taskId, runId: entry.runId, account: entry.account });
-    return [...entries.values()];
-  }
+
   /**
-   * 入口、持久停止和归档检查先于通道选择，旧入口不能因加载了某驱动就调度其历史任务。
-   * EN: Checks surface ownership, durable stops, and archival before selecting channels; loading a driver cannot authorize scheduling historical work from another surface.
+   * 原生持续占用时为可准入的旧模式候选让位，等待已有槽位释放。
+   * EN: Yield to eligible legacy work under sustained native occupancy while admitted work drains.
    */
-  private schedulableRun(run: Run) {
-    return (
-      this.services.acceptRun(run) &&
-      !this.isLocallyStopped(run.id) &&
-      !run.archived &&
-      ['READY', 'RUNNING'].includes(run.status) &&
-      (!run.projectId || !this.kernel.store.require<Project>('projects', run.projectId).archived)
-    );
+  private updateLegacyTurn(
+    candidates: readonly DispatchCandidate[],
+    capacity: DispatchCapacity,
+    background: readonly OccupiedTask[],
+  ) {
+    if (this.nativeDispatches - this.nativeAtLastLegacy < 4) return;
+    const legacy = candidates.filter(({ asynchronous }) => !asynchronous);
+    if (!legacy.length) {
+      this.legacyTurn = undefined;
+      return;
+    }
+    const occupied = new Map(background.map((entry) => [entry.taskId, entry]));
+    for (const [taskId, entry] of capacity.occupied)
+      if (this.active.get(taskId)?.asynchronous !== true) occupied.set(taskId, entry);
+    const afterDrain = { ...capacity, occupied, residents: occupied.size };
+    this.legacyTurn = legacy.find(
+      (candidate) => this.queueReason(candidate, afterDrain) === 'ready',
+    )?.task.id;
   }
+
   /**
-   * 以最近派发次序做轮转，避免每步回到 READY 的任务长期挤占一直等待的同级任务。
-   * EN: Rotates by recent dispatch order so a task returning to READY does not repeatedly displace waiting peers.
+   * 旧模式保留原派发位次；原生候选在自己的位次内选择有下游影响的步骤，定期让位给轮转队首。
+   * EN: Preserve legacy positions. Prioritize downstream impact within native positions and regularly yield to rotation.
    */
-  private orderedCandidates(tasks: readonly Task[]) {
-    /**
-     * 原生步骤可能返回READY，重新执行前应先给等待的同级任务机会。
-     * EN: A native step may return to READY. Give waiting peers their turn before it runs again.
-     */
-    return [...tasks].sort(
-      (left, right) => (this.dispatchOrder.get(left.id) ?? 0) - (this.dispatchOrder.get(right.id) ?? 0),
-    );
+  private visitCandidates(
+    candidates: readonly DispatchCandidate[],
+    visit: (candidate: DispatchCandidate, rotationTurn?: boolean) => boolean,
+  ) {
+    const fifo = candidates.filter((candidate) => candidate.asynchronous);
+    const priority = [...fifo].sort((left, right) => right.priority - left.priority);
+    const seen = new Set<string>();
+    let nextFifo = 0;
+    let nextPriority = 0;
+    let nativeDispatches = this.nativeDispatches;
+    for (const candidate of candidates) {
+      if (!candidate.asynchronous) {
+        visit(candidate);
+        continue;
+      }
+      const preferPriority = preferDownstream(nativeDispatches);
+      while (preferPriority ? nextPriority < priority.length : nextFifo < fifo.length) {
+        const next = preferPriority ? priority[nextPriority++]! : fifo[nextFifo++]!;
+        if (seen.has(next.task.id)) continue;
+        seen.add(next.task.id);
+        if (!visit(next, !preferPriority)) continue;
+        nativeDispatches++;
+        break;
+      }
+    }
   }
   /**
    * 返回队列和活动任务快照；可按运行过滤，revision 随整体状态变化递增。
@@ -257,29 +442,30 @@ export class ExecutionScheduler implements RunControl {
    */
   runtimeSnapshot(runId?: string): ExecutorRuntimeSnapshot {
     const queue: RuntimeQueueEntry[] = [];
-    /**
-     * 同一次同步快照中，排队原因和活动任务共用一份后台占用；实际派发仍在检查时读取。
-     * EN: Queue reasons and active tasks share occupancy within each synchronous snapshot. Dispatch reads it at admission time.
-     */
-    let occupancy: ReturnType<ExecutionScheduler['occupied']> | undefined;
-    for (const task of this.orderedCandidates(
-      this.kernel.store.scheduling
-        .candidates(ASYNC_QUEUE_BATCH, runId)
-        .map((key) => this.kernel.store.require<Task>('tasks', key)),
-    )) {
-      if (task.status !== 'READY' || this.active.has(task.id)) continue;
-      const run = this.kernel.store.require<Run>('runs', task.runId);
-      if (this.schedulableRun(run))
-        queue.push({
-          runId: run.id,
-          taskId: task.id,
-          position: queue.length + 1,
-          reason: this.queueReason(task, run, (occupancy ??= this.occupied())),
-          ...this.executionPlugins.forRun(run).queueMetadata?.(run),
-        });
-    }
-    const occupied = occupancy ?? this.occupied();
-    const activeTaskIds = occupied.map((entry) => entry.taskId);
+    const background = this.services.backgroundWork?.() ?? [];
+    const candidates = this.loadCandidates(this.kernel.store.scheduling.candidates(ASYNC_QUEUE_BATCH, runId));
+    const capacity = this.dispatchCapacity(candidates, background);
+    this.visitCandidates(candidates, (candidate) => {
+      const { task, run } = candidate;
+      const reason = this.queueReason(candidate, capacity);
+      queue.push({
+        runId: run.id,
+        taskId: task.id,
+        position: queue.length + 1,
+        reason:
+          candidate.asynchronous && reason === 'ready'
+            ? this.legacyTurn
+              ? 'global-concurrency'
+              : this.memoryTurn && this.memoryTurn !== task.id
+                ? 'resident-memory'
+                : reason
+            : reason,
+        ...this.executionPlugins.forRun(run).queueMetadata?.(run),
+      });
+      return true;
+    });
+    const occupied = [...capacity.occupied.values()];
+    const activeTaskIds = [...capacity.occupied.keys()];
     const queuedTotal = this.kernel.store.scheduling.countReady(runId);
     const serialized = stable({ queue, activeTaskIds, queuedTotal });
     if (serialized !== this.runtimeLast) {
@@ -409,6 +595,7 @@ export class ExecutionScheduler implements RunControl {
     try {
       await this.services.maintainBackgroundWork?.();
       if (this.stopped) return;
+      this.adaptive.observe();
       for (let run of this.kernel.store
         .schedulerRunCandidates(Date.now(), [...this.locallyStopped])
         .filter(
@@ -459,29 +646,32 @@ export class ExecutionScheduler implements RunControl {
           continue;
         }
       }
-      const tasks = this.kernel.store
-        .tx(() => this.kernel.store.scheduling.candidates(ASYNC_QUEUE_BATCH, undefined, true))
-        .map((key) => this.kernel.store.require<Task>('tasks', key));
-      const candidates = new Set(tasks.map((task) => task.id));
+      const reservedTurns = [this.legacyTurn, this.memoryTurn].filter((id): id is string => !!id);
+      const ids = this.kernel.store.tx(() =>
+        this.kernel.store.scheduling.candidates(ASYNC_QUEUE_BATCH - reservedTurns.length, undefined, true),
+      );
+      for (const turn of reservedTurns) if (!ids.includes(turn)) ids.unshift(turn);
+      const candidates = new Set(ids);
       for (const taskId of this.dispatchOrder.keys())
         if (!candidates.has(taskId) && !this.active.has(taskId)) this.dispatchOrder.delete(taskId);
+      const background = this.services.backgroundWork?.() ?? [];
+      const initial = this.loadCandidates(ids);
       const admissions = new Set<ExecutionAdmission>();
-      /**
-       * 多种贡献键可指向同一资源域；按实例去重，使每轮容量检查只执行一次。
-       * EN: Multiple contribution keys may share one resource domain; deduplicate by instance to run one capacity check per round.
-       */
-      for (const task of tasks) {
-        const run = this.kernel.store.require<Run>('runs', task.runId);
-        if (this.active.has(task.id) || !this.schedulableRun(run)) continue;
-        const admission = this.executionPlugins.forRun(run).admission;
-        if (admission) admissions.add(admission);
-      }
+      for (const { admission } of initial) if (admission) admissions.add(admission);
       const dispatched = new Set<string>();
+      if (!admissions.size) {
+        this.dispatchReady(initial, background, dispatched);
+        return;
+      }
       /**
        * 所有准备完成回调共用本轮 dispatched；同一候选不能被多个就绪回调重复启动。
        * EN: All preparation callbacks share dispatched for this round, so multiple ready callbacks cannot launch the same candidate twice.
        */
-      const dispatch = () => this.dispatchReady(tasks, dispatched);
+      const dispatch = () => {
+        const currentBackground = this.services.backgroundWork?.() ?? [];
+        const current = this.loadCandidates(ids.filter((key) => !dispatched.has(key)));
+        this.dispatchReady(current, currentBackground, dispatched);
+      };
       const preparing = this.admissions.prepare(
         admissions,
         this.capacityController.signal,
@@ -507,26 +697,73 @@ export class ExecutionScheduler implements RunControl {
    * 派发前重新读取任务与运行状态，预约通道资源，并在步骤结束后释放。
    * EN: Rereads task and run state before dispatch, reserves channel resources, and releases them after the step.
    */
-  private dispatchReady(tasks: readonly Task[], dispatched: Set<string>) {
-    for (const candidate of this.orderedCandidates(tasks)) {
-      if (this.stopped) break;
-      /**
-       * 每次准备完成都重新核对宿主当前状态，不使用早先快照直接派发。
-       * EN: Every preparation completion rechecks current host state, never its earlier snapshot.
-       */
-      if (dispatched.has(candidate.id) || this.isLocallyStopped(candidate.runId)) continue;
-      const task = this.kernel.store.get<Task>('tasks', candidate.id);
-      if (!task || task.status !== 'READY' || this.active.has(task.id)) continue;
-      const run = this.kernel.store.get<Run>('runs', task.runId);
-      if (!run || !this.schedulableRun(run) || this.queueReason(task, run) !== 'ready') continue;
-      const agent = this.kernel.store.require<Agent>('agents', task.agentId);
+  private dispatchReady(
+    candidates: readonly DispatchCandidate[],
+    background: readonly OccupiedTask[],
+    dispatched: Set<string>,
+  ) {
+    if (this.stopped) return;
+    const capacity = this.dispatchCapacity(candidates, background);
+    this.updateLegacyTurn(candidates, capacity, background);
+    if (this.memoryTurn) {
+      const head = candidates.find(({ task }) => task.id === this.memoryTurn);
+      const reason = head && this.queueReason(head, capacity);
+      if (reason !== 'ready' && reason !== 'resident-memory') this.memoryTurn = undefined;
+    }
+    this.visitCandidates(candidates, (candidate, rotationTurn) => {
+      if (this.stopped) return false;
+      const { task, run, agent, admission, stage, asynchronous, bytes } = candidate;
+      if (
+        dispatched.has(task.id) ||
+        this.active.has(task.id) ||
+        (asynchronous && (this.legacyTurn || (this.memoryTurn && this.memoryTurn !== task.id)))
+      )
+        return false;
+      const reason = this.queueReason(candidate, capacity);
+      const nativeModel = asynchronous && stage === 'model';
+      if (reason !== 'ready') {
+        if (nativeModel && reason === 'account-rate-limit') {
+          const usage = capacity.accounts.get(agent.providerBinding.account);
+          if (usage) this.deferExhaustedAccount(candidate, usage);
+        }
+        // 轮转队首仅因驻留内存受阻时允许它等到现有任务释放，避免反复由轻量任务补位。
+        // EN: Let a rotation head blocked solely by resident memory wait for admitted work to drain.
+        if (
+          rotationTurn &&
+          reason === 'resident-memory' &&
+          bytes <= MAX_RESIDENT_BYTES &&
+          this.queueReason(candidate, { ...capacity, residentBytes: 0, residents: 0 }) === 'ready'
+        )
+          this.memoryTurn = task.id;
+        if (
+          nativeModel &&
+          reason === 'global-concurrency' &&
+          this.active.size < ASYNC_RESIDENT_LIMIT &&
+          capacity.models >= this.adaptive.modelLimit
+        )
+          this.adaptive.limitReached();
+        return false;
+      }
+      if (this.isLocallyStopped(run.id)) return false;
+      if (admission && !admission.acquire(task, run)) {
+        if (this.legacyTurn === task.id) this.legacyTurn = undefined;
+        if (this.memoryTurn === task.id) this.memoryTurn = undefined;
+        return false;
+      }
       const controller = new AbortController();
-      const admission = this.executionPlugins.forRun(run).admission;
-      if (admission && !admission.acquire(task, run)) continue;
+      const account = agent.providerBinding.account;
       dispatched.add(task.id);
+      if (this.memoryTurn === task.id) this.memoryTurn = undefined;
       this.dispatchOrder.set(task.id, ++this.dispatchSequence);
-      const promise = this.services
-        .step(task, controller.signal)
+      if (asynchronous) this.nativeDispatches++;
+      else {
+        this.nativeAtLastLegacy = this.nativeDispatches;
+        this.legacyTurn = undefined;
+      }
+      const promise = Promise.resolve()
+        .then(() => {
+          if (!controller.signal.aborted) return this.services.step(task, controller.signal);
+        })
         .catch((error) => this.fail(task, error))
         .finally(() => {
           this.active.delete(task.id);
@@ -536,10 +773,67 @@ export class ExecutionScheduler implements RunControl {
       this.active.set(task.id, {
         controller,
         promise,
-        account: agent.providerBinding.account,
+        account,
         runId: task.runId,
+        bytes,
+        nativeModel,
+        nativeTool: asynchronous && stage === 'tools',
+        asynchronous,
       });
-    }
+      capacity.residents++;
+      capacity.occupied.set(task.id, { taskId: task.id, runId: task.runId, account });
+      capacity.residentsByRun.set(run.id, (capacity.residentsByRun.get(run.id) ?? 0) + 1);
+      capacity.residentBytes += bytes;
+      if (asynchronous && stage === 'tools') {
+        capacity.tools++;
+        capacity.toolsByRun.set(run.id, (capacity.toolsByRun.get(run.id) ?? 0) + 1);
+      }
+      if (nativeModel) {
+        capacity.models++;
+        const usage = capacity.accounts.get(account);
+        if (usage) usage.pending++;
+      }
+      return true;
+    });
+  }
+  /**
+   * 只有已入账的额度不足才记录倒计时。仍在途的 Token 可能在结算时释放，
+   * 预计用量只影响本轮派发。最近的分钟窗口变化后再核实，不创建请求或消耗重试次数。
+   * EN: Persist only a known deficit. Reservations may shrink at settlement, and projected
+   * usage only affects this pass. Recheck at the first expiry without consuming a request or retry.
+   */
+  private deferExhaustedAccount({ task, run, agent }: DispatchCandidate, usage: SchedulingAccountUsage) {
+    const binding = agent.providerBinding;
+    const resumeAt = usage.nextExpiry;
+    if (
+      !resumeAt ||
+      resumeAt <= Date.now() ||
+      (usage.requests < binding.rpm &&
+        (usage.reserved > 0 || usage.tokens + binding.outputLimit <= binding.tpm))
+    )
+      return;
+    const store = this.kernel.store;
+    store.tx(() => {
+      if (this.isLocallyStopped(run.id)) return;
+      const current = store.get<Task>('tasks', task.id);
+      const latest = store.get<Run>('runs', run.id);
+      if (
+        !current ||
+        current.status !== 'READY' ||
+        current.revision !== task.revision ||
+        !latest ||
+        latest.archived ||
+        !['READY', 'RUNNING'].includes(latest.status) ||
+        current.contractVersion !== latest.contract.version ||
+        store.scheduling.stage(task.id) !== 'model'
+      )
+        return;
+      this.kernel.waitAtRateLimit(current, {
+        ...current.rateLimit,
+        resumeAt,
+        source: 'account',
+      });
+    });
   }
   /**
    * 优先读取结构化限流信息；旧记录仅在没有新字段时使用 result.resumeAt。
@@ -617,8 +911,7 @@ export class ExecutionScheduler implements RunControl {
     this.kernel.store.tx(() => {
       const current = this.kernel.store.require<Task>('tasks', task.id);
       if (current.status !== 'RUNNING') return;
-      const updated = this.kernel.updateTask(current, 'RUNNING', { rateLimit });
-      this.kernel.wait(updated, 'rate_limit');
+      this.kernel.waitAtRateLimit(current, rateLimit);
     });
   }
   /**

@@ -2,11 +2,13 @@
 
 Turn the current objective into verifiable tasks, integrated results, and final delivery. Act according to the current phase; the planMode switch alone does not establish authorization.
 
+When delegation is available, check delegation before planning or spawning. Its shared budget is measured before this request and includes reservations. Allow for coordination, review, and final verification. Split independent work only when it saves time. Adjust later batches to completed work, queue delays, and remaining resources. Keep dependencies explicit and writes separate.
+
 ## planning
 
 Establish the current state and gaps in acceptance, then use propose_plan when you have enough information. Preserve contract.version, permissionProfile, budget, allowSameModelReview, peerReview, toolReview, and commandBackend. Match plan.contractVersion to the contract and increment the plan version by one. Acceptance criteria must be verifiable through actual artifacts or command results.
 
-Arrange the minimum work needed for the acceptance criteria. Simple tasks may have no child tasks. When splitting work, specify objectives, deliverables, acceptance criteria, dependencies, and file boundaries. Avoid overlapping writes; each key must be unique within the run. Follow reviewModels for review model selection, and reserve agent slots and frozen scoring models when scoring is enabled.
+Use the smallest team that can meet acceptance. Work directly on simple tasks. When splitting work, specify objectives, deliverables, acceptance criteria, dependencies, and file boundaries. Avoid overlapping writes; each key must be unique within the run. Follow reviewModels for review model selection, and reserve agent slots and frozen scoring models when scoring is enabled.
 
 ## executing
 
