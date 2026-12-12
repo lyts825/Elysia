@@ -28,6 +28,7 @@ import { SearchWork, searchCancelled } from './search-work.js';
 import { REQUEST_STREAM_FORMAT, RequestStreams } from './request-stream.js';
 import { ReasoningStreams } from './reasoning-stream.js';
 import { StatementCache } from './statement-cache.js';
+import { SchedulingBodyCache } from './scheduling-body-cache.js';
 import {
   completedReasoning,
   reasoningMessagePreview,
@@ -321,6 +322,7 @@ export class Store {
   private streamCleanupQueued = false;
   private searchWork = new SearchWork();
   private statements: StatementCache;
+  private readonly schedulingBodies = new SchedulingBodyCache();
   private requestStreams: RequestStreams;
   private reasoningStreams: ReasoningStreams;
   private artifactDeliveryReads: ArtifactDeliveryMetadataReads;
@@ -330,12 +332,8 @@ export class Store {
   private closed = false;
   /**
    * 创建数据子目录并打开数据库，启用外键和 WAL 后执行迁移与派生索引初始化。
-   * 外键及 WAL 配置之后的迁移或派生索引初始化失败时，catch 关闭数据库句柄并上抛；
-   * 前面的目录创建、打开数据库及 PRAGMA 配置不在该 catch 范围内。
-   * EN: Create data subdirectories, open SQLite, enable foreign keys and WAL, then migrate and
-   * initialize derived indexes. The catch closes the handle and rethrows failures from migration
-   * or derived initialization; preceding directory creation, database opening, and PRAGMA setup
-   * are outside that catch.
+   * 打开后配置或迁移失败时关闭连接，保留原始错误。
+   * EN: Open SQLite with WAL and foreign keys. Close it on setup or migration failure and rethrow.
    */
   constructor(directory = dataDirectory()) {
     mkdirSync(directory, { recursive: true });
@@ -345,16 +343,19 @@ export class Store {
     this.db = new DatabaseSync(path.join(this.directory, 'state.db'));
     this.statements = new StatementCache(this.db);
     this.scheduling = new AsyncScheduling(this);
-    this.db.exec(
-      'PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; PRAGMA secure_delete=ON;',
-    );
     try {
+      this.db.exec(
+        'PRAGMA busy_timeout=3000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;',
+      );
       this.migrate();
       this.db.exec('CREATE TEMP TABLE pending_object_collection(queued INTEGER PRIMARY KEY CHECK(queued=1))');
-      this.artifactDeliveryReads = new ArtifactDeliveryMetadataReads(
-        this.db,
-        (key) => this.require('artifacts', key),
-        (artifact) => this.refreshReadProjection('artifacts', artifact),
+      this.artifactDeliveryReads = this.tx(
+        () =>
+          new ArtifactDeliveryMetadataReads(
+            this.db,
+            (key) => this.require('artifacts', key),
+            (artifact) => this.refreshReadProjection('artifacts', artifact),
+          ),
       );
       this.recovery = new ExecutionRecovery(this);
       this.requestStreams = new RequestStreams(this.db, this.statements);
@@ -411,156 +412,160 @@ export class Store {
    * bypassing new execution constraints.
    */
   migrate() {
-    const version = Number((this.db.prepare('PRAGMA user_version').get() as any).user_version);
-    if (version > STORAGE_SCHEMA_VERSION)
-      throw new AppError('SCHEMA_TOO_NEW', '数据库版本比应用新，请使用相容应用或恢复升级前备份');
-    if (version < 3)
+    const readVersion = () => {
+      const current = Number(this.db.prepare('PRAGMA user_version').get()!.user_version);
+      if (current > STORAGE_SCHEMA_VERSION)
+        throw new AppError('SCHEMA_TOO_NEW', '数据库版本比应用新，请使用相容应用或恢复升级前备份');
+      return current;
+    };
+    const version = readVersion();
+    // 多个进程可能同时打开旧库。取得写锁后重读版本，每步独立提交且只执行一次。
+    // EN: Recheck after acquiring the write lock. Concurrent openers commit each migration only once.
+    const migrateTo = (target: number, apply?: () => void) => {
+      if (version >= target) return;
       this.tx(() => {
-        this.db.exec(
-          `CREATE TABLE compressed_objects(ref TEXT PRIMARY KEY, hash TEXT NOT NULL, raw_size INTEGER NOT NULL, content BLOB NOT NULL); CREATE TABLE storage_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);`,
-        );
-        if (version === 0) {
-          for (const table of tables)
-            this.db.exec(
-              `CREATE TABLE ${table}(id TEXT PRIMARY KEY, run_id TEXT ${unscopedTables.has(table) ? '' : 'REFERENCES runs(id)'}, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data)), content BLOB NOT NULL); CREATE INDEX ${table}_run ON ${table}(run_id);`,
-            );
-          this.db.exec(
-            `CREATE TABLE events(run_id TEXT NOT NULL REFERENCES runs(id),seq INTEGER NOT NULL,event_id TEXT UNIQUE NOT NULL,type TEXT NOT NULL,task_id TEXT,attempt_id TEXT,payload TEXT NOT NULL,occurred_at TEXT NOT NULL,content BLOB NOT NULL,PRIMARY KEY(run_id,seq)); CREATE TABLE task_edges(task_id TEXT NOT NULL REFERENCES tasks(id),dependency_id TEXT NOT NULL REFERENCES tasks(id),PRIMARY KEY(task_id,dependency_id)); CREATE TABLE commands(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,result TEXT NOT NULL,content BLOB NOT NULL,run_refs TEXT NOT NULL); CREATE UNIQUE INDEX attempt_active ON attempts(json_extract(data,'$.taskId')) WHERE json_extract(data,'$.status') IN ('ACTIVE','WAITING'); CREATE UNIQUE INDEX message_order ON messages(json_extract(data,'$.sessionId'),json_extract(data,'$.ordinal'));`,
-          );
-        } else {
-          this.db.exec(
-            `CREATE TABLE project_spaces(id TEXT PRIMARY KEY,run_id TEXT,revision INTEGER NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)),content BLOB NOT NULL); CREATE INDEX project_spaces_run ON project_spaces(run_id); ALTER TABLE events ADD COLUMN content BLOB; ALTER TABLE commands ADD COLUMN content BLOB; ALTER TABLE commands ADD COLUMN run_refs TEXT NOT NULL DEFAULT '[]';`,
-          );
-          for (const table of tables.filter((t) => t !== 'project_spaces'))
-            this.db.exec(`ALTER TABLE ${table} ADD COLUMN content BLOB;`);
-          const imported = new Set<string>();
-          const migratedStreams = new Set<string>();
-          /**
-           * 迁移时递归导入旧文件对象引用，按集合去重并继续追踪JSON对象中的引用。
-           * EN: Recursively import legacy file-object references during migration, deduplicating and traversing references inside JSON objects.
-           */
-          const importRefs = (value: unknown) => {
-            for (const ref of objectRefs(value)) {
-              if (!legacyObjectPattern.test(ref) || imported.has(ref)) continue;
-              const bytes = this.readObject(ref);
-              let parsed: unknown;
-              try {
-                parsed = JSON.parse(bytes.toString('utf8'));
-              } catch {
-                continue;
-              }
-              imported.add(ref);
-              this.db
-                .prepare('INSERT OR IGNORE INTO compressed_objects VALUES(?,?,?,?)')
-                .run(ref, hash(bytes), bytes.length, gzipSync(bytes, { level: 6 }));
-              importRefs(parsed);
-            }
-          };
-          for (const table of tables.filter((t) => t !== 'project_spaces')) {
-            for (const row of this.db.prepare(`SELECT id,data FROM ${table} ORDER BY rowid`).all() as any[]) {
-              const raw = JSON.parse(row.data);
-              importRefs(raw);
-              const entity = this.hydrate(table, raw);
-              if (table === 'messages') {
-                delete entity.contentRef;
-                delete entity.providerNativeRef;
-              }
-              const legacyStream =
-                table === 'requests'
-                  ? typeof entity.manifest?.partialStreamRef === 'string'
-                    ? entity.manifest.partialStreamRef
-                    : /^[a-f0-9-]+$/.test(entity.id)
-                      ? path.join('logs', entity.id + '.stream.jsonl')
-                      : null
-                  : null;
-              if (legacyStream) {
-                const ref = legacyStream as string;
-                const file = existingLegacyFile(this.directory, ref, legacyStreamPattern);
-                if (file) {
-                  const rawStream = readFileSync(file.filename, 'utf8');
-                  const fragments: string[] = [];
-                  for (const line of rawStream.split(/\r?\n/).filter(Boolean)) {
-                    try {
-                      const item = JSON.parse(line);
-                      if (typeof item.text === 'string' && item.completed === false)
-                        fragments.push(item.text);
-                    } catch {
-                      // 在后续迁移对象中完整保留被中断的最后片段原文。
-                      // EN: Preserve the interrupted final fragment verbatim in the migrated representation below.
-                    }
-                  }
-                  entity.manifest ??= {};
-                  entity.manifest.partialText = fragments.join('');
-                  entity.manifest.migratedStream = { format: 'jsonl', content: rawStream };
-                  entity.manifest.partialStreamRef = null;
-                  migratedStreams.add(ref);
-                }
-              }
-              this.db
-                .prepare(`UPDATE ${table} SET data=?,content=? WHERE id=?`)
-                .run(projection(table, entity), compress(entity), row.id);
-            }
-          }
-          for (const row of this.db.prepare('SELECT event_id,payload FROM events').all() as any[]) {
-            importRefs(JSON.parse(row.payload));
-            const payload = this.eventPayload(row.payload);
-            importRefs(payload);
-            this.db
-              .prepare('UPDATE events SET payload=?,content=? WHERE event_id=?')
-              .run('{}', compress(payload), row.event_id);
-          }
-          for (const row of this.db.prepare('SELECT id,result FROM commands').all() as any[]) {
-            const result = JSON.parse(row.result);
-            importRefs(result);
-            this.db
-              .prepare('UPDATE commands SET result=?,content=?,run_refs=? WHERE id=?')
-              .run('{}', compress(result), stable(this.commandRunRefs(undefined, result)), row.id);
-          }
-          this.db
-            .prepare('INSERT INTO storage_meta VALUES(?,?)')
-            .run('migration_cleanup', stable({ objects: [...imported], streams: [...migratedStreams] }));
-        }
-        this.put('project_spaces', { id: 'default', revision: 0, name: '项目', protected: true });
-        if (
-          (this.db.prepare('PRAGMA integrity_check').get() as any).integrity_check !== 'ok' ||
-          this.db.prepare('PRAGMA foreign_key_check').all().length
-        )
-          throw new AppError('DATABASE_CORRUPT', '数据库迁移完整性检查失败');
-        this.db.exec('PRAGMA user_version=3;');
+        if (readVersion() >= target) return;
+        apply?.();
+        this.db.exec(`PRAGMA user_version=${target}`);
       });
-    if (version < 4)
-      this.tx(() => {
-        // 这些分块属于权威正文；格式版本4阻止旧读取器把空兼容字段误认为完整响应。
-        // EN: These chunks are authoritative content. Schema version 4 prevents older readers from treating
-        // an empty compatibility field as the complete response.
-        new RequestStreams(this.db);
-        for (const table of ['requests', 'runs'] as const) {
-          const update = this.db.prepare(`UPDATE ${table} SET data=? WHERE id=?`);
-          for (const row of this.db
-            .prepare(`SELECT id,revision,data,content FROM ${table}`)
-            .iterate() as Iterable<any>) {
-            const entity = row.content ? expand(row.content) : JSON.parse(row.data);
-            entity.revision = row.revision;
-            update.run(projection(table, entity), row.id);
+    };
+    migrateTo(3, () => {
+      this.db.exec(
+        `CREATE TABLE compressed_objects(ref TEXT PRIMARY KEY, hash TEXT NOT NULL, raw_size INTEGER NOT NULL, content BLOB NOT NULL); CREATE TABLE storage_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);`,
+      );
+      if (version === 0) {
+        for (const table of tables)
+          this.db.exec(
+            `CREATE TABLE ${table}(id TEXT PRIMARY KEY, run_id TEXT ${unscopedTables.has(table) ? '' : 'REFERENCES runs(id)'}, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data)), content BLOB NOT NULL); CREATE INDEX ${table}_run ON ${table}(run_id);`,
+          );
+        this.db.exec(
+          `CREATE TABLE events(run_id TEXT NOT NULL REFERENCES runs(id),seq INTEGER NOT NULL,event_id TEXT UNIQUE NOT NULL,type TEXT NOT NULL,task_id TEXT,attempt_id TEXT,payload TEXT NOT NULL,occurred_at TEXT NOT NULL,content BLOB NOT NULL,PRIMARY KEY(run_id,seq)); CREATE TABLE task_edges(task_id TEXT NOT NULL REFERENCES tasks(id),dependency_id TEXT NOT NULL REFERENCES tasks(id),PRIMARY KEY(task_id,dependency_id)); CREATE TABLE commands(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,result TEXT NOT NULL,content BLOB NOT NULL,run_refs TEXT NOT NULL); CREATE UNIQUE INDEX attempt_active ON attempts(json_extract(data,'$.taskId')) WHERE json_extract(data,'$.status') IN ('ACTIVE','WAITING'); CREATE UNIQUE INDEX message_order ON messages(json_extract(data,'$.sessionId'),json_extract(data,'$.ordinal'));`,
+        );
+      } else {
+        this.db.exec(
+          `CREATE TABLE project_spaces(id TEXT PRIMARY KEY,run_id TEXT,revision INTEGER NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)),content BLOB NOT NULL); CREATE INDEX project_spaces_run ON project_spaces(run_id); ALTER TABLE events ADD COLUMN content BLOB; ALTER TABLE commands ADD COLUMN content BLOB; ALTER TABLE commands ADD COLUMN run_refs TEXT NOT NULL DEFAULT '[]';`,
+        );
+        for (const table of tables.filter((t) => t !== 'project_spaces'))
+          this.db.exec(`ALTER TABLE ${table} ADD COLUMN content BLOB;`);
+        const imported = new Set<string>();
+        const migratedStreams = new Set<string>();
+        /**
+         * 迁移时递归导入旧文件对象引用，按集合去重并继续追踪JSON对象中的引用。
+         * EN: Recursively import legacy file-object references during migration, deduplicating and traversing references inside JSON objects.
+         */
+        const importRefs = (value: unknown) => {
+          for (const ref of objectRefs(value)) {
+            if (!legacyObjectPattern.test(ref) || imported.has(ref)) continue;
+            const bytes = this.readObject(ref);
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(bytes.toString('utf8'));
+            } catch {
+              continue;
+            }
+            imported.add(ref);
+            this.db
+              .prepare('INSERT OR IGNORE INTO compressed_objects VALUES(?,?,?,?)')
+              .run(ref, hash(bytes), bytes.length, gzipSync(bytes, { level: 6 }));
+            importRefs(parsed);
+          }
+        };
+        for (const table of tables.filter((t) => t !== 'project_spaces')) {
+          for (const row of this.db.prepare(`SELECT id,data FROM ${table} ORDER BY rowid`).all() as any[]) {
+            const raw = JSON.parse(row.data);
+            importRefs(raw);
+            const entity = this.hydrate(table, raw);
+            if (table === 'messages') {
+              delete entity.contentRef;
+              delete entity.providerNativeRef;
+            }
+            const legacyStream =
+              table === 'requests'
+                ? typeof entity.manifest?.partialStreamRef === 'string'
+                  ? entity.manifest.partialStreamRef
+                  : /^[a-f0-9-]+$/.test(entity.id)
+                    ? path.join('logs', entity.id + '.stream.jsonl')
+                    : null
+                : null;
+            if (legacyStream) {
+              const ref = legacyStream as string;
+              const file = existingLegacyFile(this.directory, ref, legacyStreamPattern);
+              if (file) {
+                const rawStream = readFileSync(file.filename, 'utf8');
+                const fragments: string[] = [];
+                for (const line of rawStream.split(/\r?\n/).filter(Boolean)) {
+                  try {
+                    const item = JSON.parse(line);
+                    if (typeof item.text === 'string' && item.completed === false) fragments.push(item.text);
+                  } catch {
+                    // 在后续迁移对象中完整保留被中断的最后片段原文。
+                    // EN: Preserve the interrupted final fragment verbatim in the migrated representation below.
+                  }
+                }
+                entity.manifest ??= {};
+                entity.manifest.partialText = fragments.join('');
+                entity.manifest.migratedStream = { format: 'jsonl', content: rawStream };
+                entity.manifest.partialStreamRef = null;
+                migratedStreams.add(ref);
+              }
+            }
+            this.db
+              .prepare(`UPDATE ${table} SET data=?,content=? WHERE id=?`)
+              .run(projection(table, entity), compress(entity), row.id);
           }
         }
-        this.db.exec(`
+        for (const row of this.db.prepare('SELECT event_id,payload FROM events').all() as any[]) {
+          importRefs(JSON.parse(row.payload));
+          const payload = this.eventPayload(row.payload);
+          importRefs(payload);
+          this.db
+            .prepare('UPDATE events SET payload=?,content=? WHERE event_id=?')
+            .run('{}', compress(payload), row.event_id);
+        }
+        for (const row of this.db.prepare('SELECT id,result FROM commands').all() as any[]) {
+          const result = JSON.parse(row.result);
+          importRefs(result);
+          this.db
+            .prepare('UPDATE commands SET result=?,content=?,run_refs=? WHERE id=?')
+            .run('{}', compress(result), stable(this.commandRunRefs(undefined, result)), row.id);
+        }
+        this.db
+          .prepare('INSERT INTO storage_meta VALUES(?,?)')
+          .run('migration_cleanup', stable({ objects: [...imported], streams: [...migratedStreams] }));
+      }
+      this.put('project_spaces', { id: 'default', revision: 0, name: '项目', protected: true });
+      if (
+        (this.db.prepare('PRAGMA integrity_check').get() as any).integrity_check !== 'ok' ||
+        this.db.prepare('PRAGMA foreign_key_check').all().length
+      )
+        throw new AppError('DATABASE_CORRUPT', '数据库迁移完整性检查失败');
+    });
+    migrateTo(4, () => {
+      // 这些分块属于权威正文；格式版本4阻止旧读取器把空兼容字段误认为完整响应。
+      // EN: These chunks are authoritative content. Schema version 4 prevents older readers from treating
+      // an empty compatibility field as the complete response.
+      new RequestStreams(this.db);
+      for (const table of ['requests', 'runs'] as const) {
+        const update = this.db.prepare(`UPDATE ${table} SET data=? WHERE id=?`);
+        for (const row of this.db
+          .prepare(`SELECT id,revision,data,content FROM ${table}`)
+          .iterate() as Iterable<any>) {
+          const entity = row.content ? expand(row.content) : JSON.parse(row.data);
+          entity.revision = row.revision;
+          update.run(projection(table, entity), row.id);
+        }
+      }
+      this.db.exec(`
         CREATE INDEX request_ledger_account_time ON requests(json_extract(data,'$.requestLedger.account'),json_extract(data,'$.requestLedger.startedAt'));
         CREATE INDEX request_ledger_task ON requests(run_id,json_extract(data,'$.requestLedger.taskId'));
         CREATE INDEX request_ledger_logical ON requests(run_id,json_extract(data,'$.requestLedger.logicalId'),json_extract(data,'$.requestLedger.attemptId'));
         CREATE INDEX run_source_parent ON runs(json_extract(data,'$.sourceRunId'));
-        PRAGMA user_version=4;
       `);
-      });
-    if (version < 5)
-      this.tx(() => {
-        initializeExecutionRecovery(this.db);
-        this.db.exec('PRAGMA user_version=5;');
-      });
-    if (version < 6)
-      this.tx(() => {
-        this.db
-          .exec(`CREATE TABLE IF NOT EXISTS project_delivery_manifests_v1(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,title TEXT NOT NULL,created_at TEXT NOT NULL,item_count INTEGER NOT NULL,hash TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)));
+    });
+    migrateTo(5, () => initializeExecutionRecovery(this.db));
+    migrateTo(6, () => {
+      this.db
+        .exec(`CREATE TABLE IF NOT EXISTS project_delivery_manifests_v1(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,title TEXT NOT NULL,created_at TEXT NOT NULL,item_count INTEGER NOT NULL,hash TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)));
           CREATE INDEX IF NOT EXISTS project_delivery_manifests_project ON project_delivery_manifests_v1(project_id);
           CREATE TABLE project_delivery_archives_v1(
             manifest_id TEXT PRIMARY KEY REFERENCES project_delivery_manifests_v1(id) ON DELETE CASCADE,
@@ -569,39 +574,29 @@ export class Store {
             size INTEGER NOT NULL CHECK(size >= 22 AND size <= 67108864),
             file_count INTEGER NOT NULL CHECK(file_count >= 1 AND file_count <= 800),saved_at TEXT NOT NULL);
           CREATE INDEX project_delivery_archives_project ON project_delivery_archives_v1(project_id);
-          PRAGMA user_version=6;`);
-      });
+          `);
+    });
     // 版本7强制项目能力约束与已批准上下文检查点，不能让忽略这些边界的旧客户端打开新库。
     // EN: Version 7 makes project capability restrictions and approved context checkpoints mandatory,
     // preventing older clients from opening the store while ignoring these execution boundaries.
-    if (version < 7) this.tx(() => this.db.exec('PRAGMA user_version=7;'));
+    migrateTo(7);
     // 不能让忽略冻结配置的旧客户端重新打开定时执行数据。
     // EN: Scheduled execution must not be reopened by clients that ignore its frozen configuration.
-    if (version < 8) this.tx(() => this.db.exec('PRAGMA user_version=8;'));
+    migrateTo(8);
     // 旧客户端不能因忽略冻结策略而绕过独立评审完成门禁。
     // EN: Older clients must not bypass peer-review completion gates by ignoring the frozen policy.
-    if (version < 9) this.tx(() => this.db.exec('PRAGMA user_version=9;'));
+    migrateTo(9);
     // 旧客户端不能绕过工具审核，或把容器命令静默改成本机执行。
     // EN: Older clients must not bypass tool review or silently run container commands on the host.
-    if (version < 10) this.tx(() => this.db.exec('PRAGMA user_version=10;'));
+    migrateTo(10);
     // 旧客户端不识别后台副作用和来源授权版本，不能继续执行新库中的运行。
     // EN: Older clients cannot safely execute runs without background effects and source revisions.
-    if (version < 11)
-      this.tx(() => {
-        initializeBackgroundJobs(this.db);
-        initializeAutomationSchema(this.db);
-        this.db.exec('PRAGMA user_version=11;');
-      });
-    if (version < 12)
-      this.tx(() => {
-        this.scheduling.initialize(expand);
-        this.db.exec('PRAGMA user_version=12;');
-      });
-    if (version < 13)
-      this.tx(() => {
-        this.scheduling.initializeContractScope(expand);
-        this.db.exec('PRAGMA user_version=13;');
-      });
+    migrateTo(11, () => {
+      initializeBackgroundJobs(this.db);
+      initializeAutomationSchema(this.db);
+    });
+    migrateTo(12, () => this.scheduling.initialize(expand));
+    migrateTo(13, () => this.scheduling.initializeContractScope(expand));
     // 原子迁移提交后再回收旧明文页。待清理标记使COMMIT后中断的清理能够在重开时继续。
     // EN: Reclaim old plaintext pages only after the atomic schema/content migration commits. A pending
     // marker lets reopening finish cleanup after an interruption following COMMIT.
@@ -765,7 +760,7 @@ export class Store {
    */
   get<T>(table: Table, key: string): T | undefined {
     const row = this.statements.prepare(`SELECT data,content FROM ${table} WHERE id=?`).get(key) as any;
-    return row && this.decodeRow(table, row);
+    return row && this.decodeRow(table, row, true, key);
   }
   /**
    * 批量读取调用方选定的主键。同一批只展开一次正文，缺失项不进入结果，解码失败沿用 get 的行为。
@@ -774,14 +769,17 @@ export class Store {
   getMany<T>(table: Table, keys: readonly string[]): Map<string, T> {
     const values = new Map<string, T>();
     if (!keys.length) return values;
+    const distinct = new Set(keys);
+    const previous = this.schedulingBodies.beginBatch(table, distinct);
     const rows = this.statements
       .prepare(`SELECT t.id,t.data,t.content FROM json_each(?) k CROSS JOIN ${table} t ON t.id=k.value`)
-      .iterate(JSON.stringify([...new Set(keys)])) as Iterable<{
+      .iterate(JSON.stringify([...distinct])) as Iterable<{
       id: string;
       data: string;
       content: Uint8Array;
     }>;
-    for (const row of rows) values.set(row.id, this.decodeRow(table, row));
+    for (const row of rows)
+      values.set(row.id, this.decodeRow(table, row, true, previous?.has(row.id) ? row.id : undefined));
     return values;
   }
   /** 与单条读取共用旧任务的解码规则。 EN: Apply the same legacy hydration as an individual task read. */
@@ -1818,9 +1816,18 @@ export class Store {
    * EN: Expand the authoritative body, replace its possibly stale revision with the current SQL
    * metadata revision, and hydrate compatibility fields.
    */
-  private decodeRow(table: Table, row: { data: string; content?: Uint8Array }, includeStream = true) {
+  private decodeRow(
+    table: Table,
+    row: { data: string; content?: Uint8Array },
+    includeStream = true,
+    selectedKey?: string,
+  ) {
     const metadata = JSON.parse(row.data);
-    const entity = row.content ? expand(row.content) : metadata;
+    const entity = !row.content
+      ? metadata
+      : selectedKey && selectedKey.length <= 128 && this.schedulingBodies.accepts(table)
+        ? this.schedulingBodies.read(table + ':' + selectedKey, row.content)
+        : expand(row.content);
     // 流追加只更新SQL元数据版本；所有读取路径都以该版本为准。
     // EN: Stream appends update only the SQL metadata revision, which remains authoritative on every
     // read path.
@@ -2152,6 +2159,7 @@ export class Store {
       throw new AppError('PROJECT_NOT_EMPTY', '请先删除项目内的对话');
     this.tx(() => {
       this.db.prepare(`DELETE FROM ${table} WHERE id=?`).run(key);
+      this.schedulingBodies.clear();
       if (table === 'projects') {
         for (const draftKey of [
           `draft:setup:project:${key}`,
@@ -2218,6 +2226,7 @@ export class Store {
           'DELETE FROM task_edges WHERE task_id IN (SELECT id FROM tasks WHERE run_id=?) OR dependency_id IN (SELECT id FROM tasks WHERE run_id=?)',
         )
         .run(runId, runId);
+      this.schedulingBodies.clear();
       this.db.prepare('DELETE FROM events WHERE run_id=?').run(runId);
       for (const table of tables.filter((t) => !unscopedTables.has(t)))
         this.db.prepare(`DELETE FROM ${table} WHERE run_id=?`).run(runId);
@@ -2442,6 +2451,7 @@ export class Store {
       }
     }
     this.closeHooks.clear();
+    this.schedulingBodies.clear();
     this.requestReadProjectionUpdate = undefined;
     this.statements.clear();
     try {

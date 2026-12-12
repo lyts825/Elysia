@@ -9,6 +9,7 @@ import type {
   DeliveryReviewSummary,
 } from '../../../packages/contracts/src/workflow.js';
 import type { Store } from '../../../packages/storage/src/index.js';
+import { schemaInstaller } from '../../../packages/storage/src/derived-schema.js';
 import { deliveryFingerprint } from './delivery-fingerprint.js';
 
 type Row = {
@@ -78,6 +79,7 @@ export class DeliveryReviewReads {
        */
       const dirty = (query: string) => `INSERT INTO delivery_review_summary_v1(run_id,dirty) ${query}
       ON CONFLICT(run_id) DO UPDATE SET dirty=1;`;
+      const install = schemaInstaller(store.db, 'trigger');
       for (const table of ['runs', 'tasks', 'artifacts']) {
         /**
          * 按触发器表及 NEW/OLD 归属选择受影响运行；任务只关联根任务，产物按 run_id 关联。
@@ -120,13 +122,15 @@ export class DeliveryReviewReads {
         AND d.run_id IN (${query(alias).replace(',1 FROM', ' FROM')}))`;
         store.db.exec(`
         CREATE TRIGGER IF NOT EXISTS delivery_review_${table}_insert AFTER INSERT ON ${table}
-        BEGIN ${dirty(query('NEW'))} END;
-        DROP TRIGGER IF EXISTS delivery_review_${table}_update;
-        CREATE TRIGGER delivery_review_${table}_update AFTER UPDATE ON ${table}
+        BEGIN ${dirty(query('NEW'))} END;`);
+        install(
+          `delivery_review_${table}_update`,
+          `AFTER UPDATE ON ${table}
         WHEN ${changed} OR (NEW.revision IS OLD.revision AND NEW.content IS NOT OLD.content)
           OR ${failed('OLD')} OR ${failed('NEW')}
-        BEGIN ${dirty(query('OLD'))} ${dirty(query('NEW'))} END;
-        CREATE TRIGGER IF NOT EXISTS delivery_review_${table}_delete AFTER DELETE ON ${table}
+        BEGIN ${dirty(query('OLD'))} ${dirty(query('NEW'))} END`,
+        );
+        store.db.exec(`CREATE TRIGGER IF NOT EXISTS delivery_review_${table}_delete AFTER DELETE ON ${table}
         BEGIN ${table === 'runs' ? 'DELETE FROM delivery_review_summary_v1 WHERE run_id=OLD.id;' : dirty(query('OLD'))} END;
       `);
       }

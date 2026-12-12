@@ -4,6 +4,7 @@
  * EN: Displays project request and usage accounting. Browses request detail and usage aggregates under one snapshot version, separating currencies and unknown costs without writing browser summaries as billing settlements.
  */
 import { Pagination } from './Pagination';
+import { ProjectQuality } from './ProjectQuality';
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ProjectUsageSummary, ProjectUsageTotals } from '../../../packages/contracts/src/project-usage';
@@ -188,6 +189,7 @@ export function ProjectUsage({ projectId, openRun }: { projectId: string; openRu
         是已报告部分，未知值不会记作零消耗；费用按请求用量和当时单价估算，只累计已结算且币种明确的记录。USD 与
         CNY 分别展示，订阅未知成本保持未知。
       </p>
+      <ProjectQuality projectId={projectId} openRun={openRun} />
       {loading && (
         <div className="project-usage-read-state">
           <p>正在读取项目用量…</p>

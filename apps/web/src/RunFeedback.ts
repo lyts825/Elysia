@@ -311,13 +311,14 @@ export function getRunFeedback(detail: FeedbackDetail, archived: boolean, now = 
   const unverified = !!taskPage && !!(requests.unknown || operations.uncertainActive);
   if (run.reason === 'peer_review_limit' || waitingCounts.peer_review_limit)
     return { text: '评审轮次已用完，查看意见并新建任务继续；恢复不会重置轮次', action: 'tasks' };
-  if (detail.localExecutionStopped) {
+  if (detail.localExecutionStopped || detail.executionHold) {
     if (requests.unknown || operations.uncertain)
       return { text: '本机调度已停止；请先核验未确定的请求或操作，再恢复执行', action: 'artifacts' };
     if (run.reason === 'plan') return { text: '本机调度已停止；请先核对待接受的计划', action: 'plan' };
     if (blocked.local)
       return {
-        text: '本机调度已停止；请先处理阻塞分支，再明确恢复',
+        text: '本机调度已停止。恢复后将按已有授权继续可恢复的分支，累计预算保持。',
+        control: 'resume',
         action: 'tasks',
         blockedTaskId: blocked.local.title ? blocked.local.id : undefined,
       };

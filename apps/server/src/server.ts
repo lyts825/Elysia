@@ -3,7 +3,7 @@
  * 装配单数据目录/入口的认证、路由、内核和执行器，限制原生/终端能力及资源生命周期；只创建服务对象，实际监听由调用方管理。
  * EN: Creates the server and composes routes and dependencies. Composes auth/routes/kernel/executor per directory/surface with native/terminal and resource-lifecycle boundaries; callers own actual listening.
  */
-import { RunApplicationService } from './run-application.js';
+import { continuesExecution, RunApplicationService } from './run-application.js';
 import { RunStopCommands } from './run-stop-commands.js';
 import Fastify, { type FastifyRequest, type FastifyReply, type FastifyInstance } from 'fastify';
 import staticFiles from '@fastify/static';
@@ -89,6 +89,7 @@ import { RunSourceSelection, RunDeliveryItems } from '../../../packages/contract
 import { attachRunSource, captureRunSource, registerWorkflow } from './workflow.js';
 import { ProjectDeliveryBinding } from '../../../packages/contracts/src/project-delivery.js';
 import { attachProjectDeliveryRun, registerProjectDelivery } from './project-delivery.js';
+import { registerProjectQuality } from './project-quality.js';
 import { registerProjectUsage } from './project-usage.js';
 import { registerRuntimeDiagnostics } from './runtime-diagnostics.js';
 import { registerNativeInboxReceipts } from './inbox-receipts.js';
@@ -1757,6 +1758,7 @@ export function createServer(
       revision(body, run);
       management.assertMutable(run.id, run.projectId);
       invariant(body.taskId && body.providerId, 'MODEL_SWITCH_CHOICE', '切换模型需要指定代理和模型配置');
+      runService.assertResumeScope(run.id, body);
       binding = await resolveModelChoice(
         store,
         subscription,
@@ -1771,8 +1773,7 @@ export function createServer(
     }
     let releasedFinishedHold = false;
     const result = executionCommand(request.params.id, body, request.url, () => {
-      if (['start', 'resume', 'resume_task'].includes(body.action) || body.switchMode === 'resume')
-        stopCommands.assertCanContinue(request.params.id, body.taskId);
+      if (continuesExecution(body)) stopCommands.assertCanContinue(request.params.id, body.taskId);
       const applied = runService.apply(request.params.id, body, binding);
       releasedFinishedHold = applied.releasedFinishedHold;
       return applied.result;
@@ -1907,7 +1908,10 @@ export function createServer(
       runReads.assertExecutionReadable(runId),
     );
   if (options.surface !== 'terminal') registerProjectDelivery(app, store, management.assertMutable);
-  if (options.surface !== 'terminal') registerProjectUsage(app, store);
+  if (options.surface !== 'terminal') {
+    registerProjectUsage(app, store);
+    registerProjectQuality(app, store);
+  }
   const scheduler =
     options.surface === 'terminal'
       ? undefined

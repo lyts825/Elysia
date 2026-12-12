@@ -41,7 +41,12 @@ export function toolRecovery(code: string, tool: string, toolNames: string[]): T
   if (code === 'TOOL_CALL_CONFLICT')
     return advice(
       'arguments',
-      'A recorded tool call cannot change its name or arguments. Inspect its actual result first, then issue a complete call in the next model response if a correction is needed. An old result does not prove completion of a new action.',
+      'A recorded tool call cannot change its name or arguments. Check the original receipt and its effects first. If the original call is confirmed failed and an authorized correction is still needed, issue a new complete call in the next model response. Preserve completed effects and leave unknown outcomes for verification.',
+    );
+  if (['TOOL_PAIR_INCOMPLETE', 'TOOL_PAIR_DUPLICATE', 'TOOL_PAIR_INVALID'].includes(code))
+    return advice(
+      'verification',
+      'Check the recorded assistant response and its matching tool receipts. Continue from a confirmed receipt or have the operator verify unmatched effects. Preserve the original call identity and avoid issuing the same action under a new call.',
     );
   if (['FILE_CONFLICT', 'PATCH_AMBIGUOUS'].includes(code))
     return advice(
@@ -123,6 +128,11 @@ export function toolRecovery(code: string, tool: string, toolNames: string[]): T
     return advice(
       'state',
       'The task is stopped or archived. Preserve existing artifacts and error records, and wait for the user to explicitly resume it through the appropriate interface. Execution guidance and follow-up messages do not authorize resumption.',
+    );
+  if (code === 'TASK_CONTRACT_STALE')
+    return advice(
+      'scope',
+      'This branch belongs to an earlier task contract. Keep its records and evidence for review and use only branches authorized by the current contract for further execution.',
     );
   return advice(
     'inspect',

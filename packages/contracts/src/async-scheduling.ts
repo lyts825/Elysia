@@ -18,6 +18,7 @@ export interface SchedulingIndex {
   countChildren(taskId: string, contractVersion?: number): number;
   waitSummary(taskId: string): { total: number; complete: boolean; needsDecision: boolean; ids: string[] };
   recover(runId?: string): void;
+  stage(taskId: string): NativeStage;
   operationIds(taskId: string, options?: { name?: string; attemptId?: string; pending?: boolean }): string[];
   hasReviewers(runId: string): boolean;
   findTask(runId: string, key: string): string | undefined;

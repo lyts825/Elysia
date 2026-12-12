@@ -9,6 +9,7 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import type { Artifact } from '../../contracts/src/index.js';
 import type { DeliveryArtifactMetadata } from '../../contracts/src/workflow.js';
 import { hash } from './index.js';
+import { schemaInstaller } from './derived-schema.js';
 
 export type DeliveryArtifactRead = DeliveryArtifactMetadata & { runId: string };
 export type ArtifactDeliveryWarmBatchResult = {
@@ -162,24 +163,20 @@ export class ArtifactDeliveryMetadataReads {
         UPDATE artifact_delivery_dirty_counts_v1 SET remaining=remaining-1 WHERE run_id=OLD.run_id;
         UPDATE artifact_delivery_dirty_counts_v1 SET remaining=remaining+1 WHERE run_id=NEW.run_id;
       END;
-      DROP TRIGGER IF EXISTS artifact_delivery_dirty_insert;
-      DROP TRIGGER IF EXISTS artifact_delivery_dirty_update;
-      DROP TRIGGER IF EXISTS artifact_delivery_projection_dirty_insert;
-      DROP TRIGGER IF EXISTS artifact_delivery_projection_dirty_update;
-      DROP TRIGGER IF EXISTS artifact_delivery_projection_dirty_delete;
-      CREATE TRIGGER artifact_delivery_dirty_insert AFTER INSERT ON artifacts
-      BEGIN ${dirty('NEW.id')} END;
-      CREATE TRIGGER artifact_delivery_dirty_update AFTER UPDATE ON artifacts
-      BEGIN ${dirty('NEW.id')} END;
       CREATE TRIGGER IF NOT EXISTS artifact_delivery_dirty_delete AFTER DELETE ON artifacts
       BEGIN DELETE FROM artifact_delivery_metadata_dirty_v1 WHERE id=OLD.id; END;
-      CREATE TRIGGER artifact_delivery_projection_dirty_insert AFTER INSERT ON artifact_delivery_metadata_v1
-      BEGIN ${dirty('NEW.id')} END;
-      CREATE TRIGGER artifact_delivery_projection_dirty_update AFTER UPDATE ON artifact_delivery_metadata_v1
-      BEGIN ${dirty('NEW.id')} END;
-      CREATE TRIGGER artifact_delivery_projection_dirty_delete AFTER DELETE ON artifact_delivery_metadata_v1
-      BEGIN ${dirty('OLD.id')} END;
     `);
+    const install = schemaInstaller(db, 'trigger');
+    for (const operation of ['INSERT', 'UPDATE'] as const)
+      install(
+        `artifact_delivery_dirty_${operation.toLowerCase()}`,
+        `AFTER ${operation} ON artifacts BEGIN ${dirty('NEW.id')} END`,
+      );
+    for (const operation of ['INSERT', 'UPDATE', 'DELETE'] as const)
+      install(
+        `artifact_delivery_projection_dirty_${operation.toLowerCase()}`,
+        `AFTER ${operation} ON artifact_delivery_metadata_v1 BEGIN ${dirty(operation === 'DELETE' ? 'OLD.id' : 'NEW.id')} END`,
+      );
     if (!queueExists)
       db.exec(`INSERT OR IGNORE INTO artifact_delivery_metadata_dirty_v1
       SELECT a.id,a.run_id FROM artifacts a LEFT JOIN artifact_delivery_metadata_v1 p ON p.id=a.id

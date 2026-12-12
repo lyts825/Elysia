@@ -134,12 +134,20 @@ export class ExecutionRecovery {
     return this.get(runId)!;
   }
   /**
-   * 先重新核验未完成执行记录，再解除暂停。
-   * EN: Recheck unresolved execution records before releasing the durable hold.
+   * 在同一写锁内重新核验并解除暂停，核验失败时保留已登记的隔离信息。
+   * EN: Recheck and release the hold under the same write lock, retaining quarantine records on validation failure.
    */
   release(runId: string) {
-    this.assertReadable(runId);
-    this.store.db.prepare('DELETE FROM execution_holds_v1 WHERE run_id=?').run(runId);
+    const failure = this.store.tx(() => {
+      try {
+        this.assertReadable(runId);
+      } catch (error) {
+        if (error instanceof AppError && error.code === 'RECOVERY_UNREADABLE') return error;
+        throw error;
+      }
+      this.store.db.prepare('DELETE FROM execution_holds_v1 WHERE run_id=?').run(runId);
+    });
+    if (failure) throw failure;
   }
   /**
    * 按 SQL 归属定位运行，在同事务登记问题与持久暂停；孤立或缺失行返回 false。
@@ -367,7 +375,7 @@ export class ExecutionRecovery {
     const pending: Partial<Record<RecoveryTable, readonly string[]>> = {
       tasks: ['READY', 'RUNNING', 'VERIFYING', 'WAITING'],
       attempts: ['ACTIVE', 'WAITING'],
-      requests: ['RESERVED'],
+      requests: ['RESERVED', 'UNKNOWN'],
       tool_operations: ['INTENT', 'UNCERTAIN'],
     };
     for (const [table, statuses] of Object.entries(pending) as [RecoveryTable, readonly string[]][])

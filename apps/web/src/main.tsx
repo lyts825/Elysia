@@ -5269,6 +5269,7 @@ function App({
                         : modelSwitchReason(detail, archived, switchTask.id)
                     }
                     close={() => setModal('')}
+                    resumeDisabledReason={taskResumeReason(detail, archived, switchTask.id)}
                     submit={(choice, switchMode) =>
                       act(async () => {
                         await mutation('/runs/' + detail.run.id + '/actions', {

@@ -11,7 +11,7 @@ import {
   type TaskPageSummary,
 } from '../../../packages/contracts/src/task-pages.js';
 import type { Store } from '../../../packages/storage/src/index.js';
-import { StatementCache } from '../../../packages/storage/src/statement-cache.js';
+import { statements } from './read-support.js';
 import type { RunReads } from './run-reads.js';
 
 const MAX_ANCESTORS = 128;
@@ -35,15 +35,6 @@ type TaskRow = {
 type EdgeRow = { taskId: string; dependencyId: string | null };
 
 const statusNames = new Set<string>(Status.options);
-const statementCaches = new WeakMap<Store, StatementCache>();
-function statements(store: Store) {
-  let cache = statementCaches.get(store);
-  if (!cache) {
-    cache = new StatementCache(store.db);
-    statementCaches.set(store, cache);
-  }
-  return cache;
-}
 
 const taskIssue = (alias: string) =>
   `EXISTS (SELECT 1 FROM projection_read_issues_v1 WHERE table_name='tasks' AND record_id=${alias}.id)`;

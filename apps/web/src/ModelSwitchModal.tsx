@@ -27,6 +27,7 @@ export function ModelSwitchModal({
   chat,
   busy,
   disabledReason,
+  resumeDisabledReason,
   close,
   submit,
 }: {
@@ -36,6 +37,7 @@ export function ModelSwitchModal({
   chat: boolean;
   busy: boolean;
   disabledReason: string;
+  resumeDisabledReason?: string;
   close: () => void;
   submit: (choice: ModelChoice, switchMode: 'apply' | 'resume') => void;
 }) {
@@ -212,7 +214,9 @@ export function ModelSwitchModal({
             {canResume && (
               <p id={id + '-resume-help'}>
                 <strong>应用并继续</strong>
-                <span>{chat ? '更新模型并立即继续回复。' : '更新模型并立即继续任务。'}</span>
+                <span>
+                  {resumeDisabledReason || (chat ? '更新模型并立即继续回复。' : '更新模型并立即继续任务。')}
+                </span>
               </p>
             )}
           </div>
@@ -237,7 +241,7 @@ export function ModelSwitchModal({
             <button
               type="button"
               className="secondary"
-              disabled={!canSubmit}
+              disabled={!canSubmit || !!resumeDisabledReason}
               aria-describedby={`${id}-selection-state ${id}-resume-help`}
               onClick={() => submit(choice, 'resume')}
             >

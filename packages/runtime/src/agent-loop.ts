@@ -163,6 +163,16 @@ export class NativeAgentLoop {
       attempt: this.kernel.claim(task.id),
       lease: store.scheduling.claim(task.id),
     }));
+    let released = false;
+    // 仅在成功提交阶段和检查点后省去单独的写事务。回滚或中断仍由 finally 释放原租约。
+    // EN: Release with the stage and checkpoint. A rollback or interrupt still reaches the fallback release.
+    const commitStage = (commit: () => void) => {
+      store.tx(() => {
+        commit();
+        store.scheduling.release(lease);
+      });
+      released = true;
+    };
     const live = () =>
       !signal.aborted &&
       store.scheduling.owns(lease) &&
@@ -172,7 +182,7 @@ export class NativeAgentLoop {
     try {
       if (!live()) return;
       if (lease.stage === 'finish') {
-        store.tx(() => {
+        commitStage(() => {
           if (!live()) return;
           this.kernel.flushRuntimeNotices(task);
           const message = lease.messageId ? store.require<Message>('messages', lease.messageId) : undefined;
@@ -208,7 +218,7 @@ export class NativeAgentLoop {
       if (!live()) return;
       if (lease.stage === 'tools') {
         await this.tools.replayPending(task, attempt, signal, 1);
-        store.tx(() => {
+        commitStage(() => {
           if (!store.scheduling.owns(lease) || signal.aborted || store.getExecutionHold(task.runId)) return;
           const pending = inspectToolCalls(this.kernel.history(task));
           if (pending.error) throw new AppError(pending.error.code, pending.error.message);
@@ -246,9 +256,9 @@ export class NativeAgentLoop {
         ContextRuntimeMetrics.parse(context.manifest.contextWindow),
       );
       const response = await this.requests.run(task, attempt, agent, context, metrics, signal, lease);
-      if (response && live()) store.tx(() => this.finishStage(task.id, attempt.id));
+      if (response && live()) commitStage(() => this.finishStage(task.id, attempt.id));
     } finally {
-      store.scheduling.release(lease);
+      if (!released) store.scheduling.release(lease);
     }
   }
   private finishStage(taskId: string, attemptId: string) {

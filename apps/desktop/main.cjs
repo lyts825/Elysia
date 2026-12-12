@@ -37,6 +37,7 @@ app.setAppUserModelId('local.elysia.desktop');
 app.enableSandbox();
 let window,
   backend,
+  stoppableBackend,
   diagnostics,
   uiOrigin,
   buildLease,
@@ -70,8 +71,13 @@ async function shutdown() {
     await new Promise((resolve) => {
       child.once('exit', resolve);
       try {
-        if (child.connected) child.send({ type: 'shutdown' }, (error) => error && resolve());
-        else resolve();
+        // 就绪前的消息可能早于监听器。断开通道后，后端启动时也能读到停止状态。
+        // EN: A message can arrive before the listener is installed. A closed channel is observable on startup.
+        if (child.connected && child === stoppableBackend) {
+          child.send({ type: 'shutdown' }, (error) => {
+            if (error && child.connected) child.disconnect();
+          });
+        } else if (child.connected) child.disconnect();
       } catch {
         resolve();
       }
@@ -282,6 +288,7 @@ if (!app.requestSingleInstanceLock()) {
           { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], env: backendEnvironment },
         );
         backend = child;
+        stoppableBackend = undefined;
         supervisor.attach(child);
         if (child.pid) buildLease?.backend(child.pid);
         let receivedReady = false,
@@ -323,6 +330,7 @@ if (!app.requestSingleInstanceLock()) {
           receivedReady = true;
           try {
             const location = backendReadyLocation(message, packaged ? prepared.manifest.version : undefined);
+            stoppableBackend = child;
             diagnostics.mark('backend-ready');
             const bootstrap = new URL(location.bootstrapUrl);
             // 同窗口、同端口优先保留已有草稿存储和入口；仅携带已识别的入口参数。

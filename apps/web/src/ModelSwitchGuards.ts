@@ -39,6 +39,8 @@ export function modelSwitchReason(detail: SwitchDetail, archived: boolean, taskI
  */
 export function taskResumeReason(detail: SwitchDetail, archived: boolean, taskId: string) {
   if (detailReadReason(detail)) return detailReadReason(detail);
+  if (detail.localExecutionStopped || detail.executionHold)
+    return '本机调度已停止。请先点击“恢复本机调度”，再继续单个代理。';
   const page = detail.taskPage;
   if (page && (!page.summary || page.summary.complete === false))
     return '完整任务状态暂不可确认，请重试读取。';

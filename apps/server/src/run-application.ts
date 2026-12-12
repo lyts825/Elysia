@@ -21,6 +21,22 @@ export interface RunAction {
   providerId?: string;
   switchMode?: 'apply' | 'resume';
 }
+export function continuesExecution(body: RunAction) {
+  return (
+    body.action === 'start' ||
+    body.action === 'resume' ||
+    body.action === 'resume_task' ||
+    (body.action === 'switch_model' && body.switchMode === 'resume')
+  );
+}
+
+function wholeRun(body: RunAction) {
+  return (
+    (body.action === 'resume' || body.action === 'start') &&
+    body.taskId === undefined &&
+    body.providerId === undefined
+  );
+}
 /**
  * 协调领域修改和运行时边界；命令事务由调用方提供。 协调运行控制命令、内核状态和执行器操作。
  * EN: Coordinates domain mutations and runtime boundaries; callers provide the command transaction. Coordinates run control commands, kernel state and executor actions.
@@ -55,6 +71,16 @@ export class RunApplicationService {
     );
     store.recovery.hold(run.id, 'user_stop');
   }
+  // 模型查询前快速拒绝，写事务内再次检查查询期间新增的整轮停止。
+  // EN: Check both before resolving a model and inside the write transaction, since a stop can race the lookup.
+  assertResumeScope(runId: string, body: RunAction) {
+    if (continuesExecution(body) && !wholeRun(body))
+      invariant(
+        !this.executor.isLocallyStopped(runId),
+        'STOPPED',
+        '本机调度已停止，请先恢复本机调度，再继续单个代理',
+      );
+  }
   /**
    * 在调用方命令事务内校验版本、归档和活动边界并修改领域状态。 显式恢复把持久停止解除与状态动作一同提交；结束运行的恢复只解除 hold，不重新执行任务。 模型切换只能发生在该代理没有活动请求时，避免旧模型响应写入新会话。
    * EN: Validates revision, archival and activity boundaries within the caller's command transaction. Explicit resume releases a persistent hold atomically with the action; finished runs only release the hold. Model changes require no active request so old responses cannot enter the new session.
@@ -62,7 +88,6 @@ export class RunApplicationService {
   apply(runId: string, body: RunAction, binding?: ProviderConfig) {
     const { kernel, executor } = this,
       store = kernel.store;
-    const switching = body.action === 'switch_model' || body.providerId !== undefined;
     let releasedFinishedHold = false;
     const result = (() => {
       const run = store.require<Run>('runs', runId);
@@ -75,8 +100,7 @@ export class RunApplicationService {
       );
       if (
         body.action === 'resume' &&
-        !switching &&
-        !body.taskId &&
+        wholeRun(body) &&
         ['DONE', 'CANCELLED'].includes(run.status) &&
         store.getExecutionHold(run.id)
       ) {
@@ -85,7 +109,8 @@ export class RunApplicationService {
         releasedFinishedHold = true;
         return run;
       }
-      if (['start', 'resume', 'resume_task'].includes(body.action) || body.switchMode === 'resume') {
+      this.assertResumeScope(run.id, body);
+      if (continuesExecution(body)) {
         invariant(
           !executor.gateway.backgroundJobs.hasUnsettled(run.id),
           'BACKGROUND_JOB_UNSETTLED',
@@ -99,7 +124,7 @@ export class RunApplicationService {
          * 解除 hold 与获准动作必须一同提交或一同回滚。
          * EN: The hold release and the authorized action commit together, or both roll back.
          */
-        executor.releaseLocalStop(run.id);
+        if (wholeRun(body)) executor.releaseLocalStop(run.id);
       }
       if (body.action === 'resume_task') {
         invariant(
@@ -146,7 +171,6 @@ export class RunApplicationService {
     const switching = body.action === 'switch_model' || body.providerId !== undefined;
     if (!switching && ['pause', 'cancel'].includes(body.action))
       await this.executor.interrupt(runId, body.taskId);
-    if (!releasedFinishedHold && (!switching || body.action === 'resume' || body.switchMode === 'resume'))
-      this.executor.resume(runId);
+    if (!releasedFinishedHold && (!switching || continuesExecution(body))) this.executor.resume(runId);
   }
 }

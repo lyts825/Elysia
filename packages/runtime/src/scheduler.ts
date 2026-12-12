@@ -110,6 +110,7 @@ export class ExecutionScheduler implements RunControl {
   private ticking?: Promise<void>;
   private runtimeRevision = 0;
   private tickAgain = false;
+  private pendingTick?: ReturnType<typeof setImmediate>;
   private runtimeLast = '';
   private readonly dispatchOrder = new Map<string, number>();
   private dispatchSequence = 0;
@@ -516,6 +517,7 @@ export class ExecutionScheduler implements RunControl {
     this.stopped = true;
     this.capacityController.abort();
     if (this.timer) clearInterval(this.timer);
+    this.clearPendingTick();
     return (this.closing = Promise.resolve().then(() => this.close()));
   }
   /**
@@ -566,12 +568,30 @@ export class ExecutionScheduler implements RunControl {
     await settle([Promise.resolve().then(() => this.services.disposeTools())]);
     if (errors.length) throw new AggregateError(errors, '执行器退出未完全成功');
   }
+  private clearPendingTick() {
+    if (this.pendingTick) clearImmediate(this.pendingTick);
+    this.pendingTick = undefined;
+  }
+  // 同一轮事件循环中完成的步骤只触发一次补位，显式操作仍可立即调度。
+  // EN: Coalesce completed steps until the next check phase. Explicit controls still dispatch immediately.
+  private requestTick() {
+    if (this.stopped || this.pendingTick) return;
+    if (this.ticking) {
+      this.tickAgain = true;
+      return;
+    }
+    this.pendingTick = setImmediate(() => {
+      this.pendingTick = undefined;
+      void this.tick();
+    });
+  }
   /**
    * 合并重叠的调度请求；一轮完成后允许下一轮重新读取状态。
    * EN: Coalesces overlapping scheduling requests; a completed round allows the next round to reread state.
    */
   tick(): Promise<void> {
     if (this.stopped) return Promise.resolve();
+    this.clearPendingTick();
     if (this.ticking) {
       this.tickAgain = true;
       return this.ticking;
@@ -582,7 +602,7 @@ export class ExecutionScheduler implements RunControl {
         this.ticking = undefined;
         if (this.tickAgain && !this.stopped) {
           this.tickAgain = false;
-          setTimeout(() => void this.tick(), 0);
+          this.requestTick();
         }
       }));
   }
@@ -768,7 +788,7 @@ export class ExecutionScheduler implements RunControl {
         .finally(() => {
           this.active.delete(task.id);
           admission?.release(task.id);
-          void this.tick();
+          this.requestTick();
         });
       this.active.set(task.id, {
         controller,

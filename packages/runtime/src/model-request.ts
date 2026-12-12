@@ -159,19 +159,20 @@ export class ModelRequestRunner {
         this.control.waitAtRateLimit(task, { resumeAt, source: 'account', logicalId, retry });
         return;
       }
-      const record = this.kernel.reserve(
-        task,
-        attempt,
-        config,
-        context.manifest,
-        context.estimatedTokens,
-        logicalId,
-      );
-      /**
-       * 先预留预算和请求身份再发网络请求，中断后才能保守保留未知用量并回查原始片段。
-       * EN: Reserve budget and request identity before network I/O, so interruption can retain unknown usage and preserve original fragments.
-       */
-      store.startRequestStream(record.id);
+      // 预留、空流和请求身份一起提交，再允许适配器发出请求。
+      // EN: Commit the reservation, stream and request identity together before any provider I/O.
+      const record = store.tx(() => {
+        const reserved = this.kernel.reserve(
+          task,
+          attempt,
+          config,
+          context.manifest,
+          context.estimatedTokens,
+          logicalId,
+        );
+        store.startRequestStream(reserved.id);
+        return reserved;
+      });
       let partial = '';
       let reasoningOffset = 0,
         reasoningCacheFailed = false;

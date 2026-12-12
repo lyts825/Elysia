@@ -1,0 +1,208 @@
+/*
+ * 项目质量评估使用宿主主题。分组按可用宽度并排或堆叠，证据可按需展开。
+ * EN: Project quality uses the host theme. Cohorts sit side by side or stack as space allows, and evidence is expandable.
+ */
+.project-quality {
+  min-width: 0;
+  margin-block: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.project-quality :is(summary, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.project-quality summary {
+  padding: var(--space-2) var(--space-4);
+  min-height: var(--control-md);
+  cursor: pointer;
+  line-height: var(--leading-body);
+}
+
+.project-quality > summary {
+  color: var(--text);
+  border-radius: var(--radius-card);
+}
+
+.project-quality[open] > summary {
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+}
+
+.project-quality > summary .project-quality-title {
+  display: inline;
+  margin: 0;
+  font-size: var(--font-lg);
+  font-weight: 650;
+}
+
+.project-quality summary:hover {
+  background: var(--surface-hover);
+}
+
+.project-quality-body {
+  padding: var(--space-4);
+}
+
+.project-quality-body p,
+.project-quality-section h4 {
+  margin: 0;
+}
+
+.project-quality-body > * + *,
+.project-quality-evidence > * + * {
+  margin-top: var(--space-3);
+}
+
+.project-quality-status:not(:has(> p:not(.project-quality-announcement))) {
+  margin-top: 0;
+}
+
+.project-quality-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.project-quality-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.project-quality-toolbar > p {
+  flex: 1 1 17rem;
+}
+
+.project-quality-toolbar > button[aria-disabled='true'] {
+  cursor: default;
+}
+
+.project-quality-toolbar > *,
+.project-quality-field select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.project-quality-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--secondary);
+  font-size: var(--font-sm);
+}
+
+.project-quality-coverage {
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 2px solid var(--warning);
+  background: var(--warning-bg);
+}
+
+.project-quality-section {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.project-quality-cohorts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: var(--space-3);
+}
+
+.project-quality-cohort {
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-soft);
+}
+
+.project-quality-cohort > h5 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-md);
+}
+
+.project-quality-cohort > h5 > small {
+  margin-inline-start: var(--space-2);
+  color: var(--muted);
+  font-size: var(--font-sm);
+  font-weight: 400;
+}
+
+.project-quality-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: var(--space-2) var(--space-3);
+  margin: var(--space-2) 0 0;
+}
+
+.project-quality-cohort .project-quality-metrics {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.project-quality-metrics > div {
+  min-width: 0;
+  padding-block: var(--space-2);
+  border-block-start: 1px solid var(--border);
+}
+
+.project-quality-metrics dt {
+  color: var(--muted);
+  font-size: var(--font-sm);
+}
+
+.project-quality-metrics dd {
+  margin: var(--space-1) 0 0;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.project-quality-metrics dd :is(small, span) {
+  display: block;
+}
+
+.project-quality-metrics dd small {
+  color: var(--muted);
+}
+
+.project-quality :is(.project-quality-evidence, .project-quality-method, .project-quality-run) {
+  padding-inline: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+
+.project-quality :is(.project-quality-evidence, .project-quality-method, .project-quality-run) > summary {
+  margin-inline: calc(-1 * var(--space-3));
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-control);
+}
+
+.project-quality :is(.project-quality-evidence, .project-quality-method, .project-quality-run)[open] {
+  padding-bottom: var(--space-3);
+}
+
+.project-quality-run > button {
+  margin-top: var(--space-2);
+}
+
+.project-quality-method ul {
+  margin-block: var(--space-2) 0;
+  padding-inline-start: var(--space-5);
+}
+
+@media (pointer: coarse) {
+  .project-quality summary {
+    min-height: var(--control-lg);
+  }
+}

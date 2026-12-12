@@ -12,6 +12,7 @@ import type {
   TaskCenterChanges,
 } from '../../../packages/contracts/src/task-center.js';
 import type { Store } from '../../../packages/storage/src/index.js';
+import { schemaInstaller } from '../../../packages/storage/src/derived-schema.js';
 import type {
   DeliveryReviewStatus,
   DeliveryReviewSummary,
@@ -143,7 +144,8 @@ export class TaskCenterReads {
     const paused = `(${status}='WAITING' AND ${runReason} IN ('paused','interrupted')) OR ${tasks(`${taskWaiting} AND ${waitReason('t')} IN ('paused','interrupted')`)}`;
     const held = 'EXISTS(SELECT 1 FROM execution_holds_v1 h WHERE h.run_id=r.id)';
     const waiting = `${status}='WAITING' OR ${tasks(`${taskWaiting} AND COALESCE(${waitReason('t')},'')<>'children'`)}`;
-    this.store.db.exec(`
+    this.store.tx(() => {
+      this.store.db.exec(`
       CREATE TABLE IF NOT EXISTS task_center_changes_v1(
         seq INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT NOT NULL UNIQUE,
         position INTEGER,title TEXT,project_id TEXT,kind TEXT,status TEXT,revision INTEGER,
@@ -157,8 +159,11 @@ export class TaskCenterReads {
       CREATE INDEX IF NOT EXISTS task_center_tombstones ON task_center_changes_v1(deleted,seq);
       INSERT OR IGNORE INTO storage_meta(key,value) VALUES('task-center-floor:v1','0');
       INSERT OR IGNORE INTO storage_meta(key,value) VALUES('task-center-warm:v1','1');
-      DROP VIEW IF EXISTS task_center_source_v1;
-      CREATE VIEW task_center_source_v1 AS SELECT
+    `);
+      const install = schemaInstaller(this.store.db, 'view');
+      const changed = install(
+        'task_center_source_v1',
+        `AS SELECT
         r.id run_id,r.rowid position,
         COALESCE(json_extract(r.data,'$.readModel.title'),json_extract(r.data,'$.title'),json_extract(r.data,'$.objective'),r.id) title,
         COALESCE(json_extract(r.data,'$.readModel.projectId'),json_extract(r.data,'$.projectId')) project_id,
@@ -174,14 +179,18 @@ export class TaskCenterReads {
         COALESCE(${runReason},(SELECT ${waitReason('t')} FROM tasks t WHERE t.run_id=r.id
           AND ${taskWaiting} AND COALESCE(${waitReason('t')},'')<>'children' ORDER BY t.rowid LIMIT 1)) reason,
         COALESCE(json_extract(r.data,'$.readModel.archived'),json_extract(r.data,'$.archived'),0) archived
-      FROM runs r;
-      CREATE TRIGGER IF NOT EXISTS task_center_initial_notification AFTER INSERT ON task_center_changes_v1
+      FROM runs r`,
+      );
+      if (changed) this.store.db.exec("UPDATE storage_meta SET value='1' WHERE key='task-center-warm:v1'");
+      this.store.db
+        .exec(`CREATE TRIGGER IF NOT EXISTS task_center_initial_notification AFTER INSERT ON task_center_changes_v1
       WHEN NEW.notification_status IS NOT NULL
       BEGIN UPDATE task_center_changes_v1 SET notification_revision=NEW.seq WHERE run_id=NEW.run_id; END;
       CREATE TRIGGER IF NOT EXISTS task_center_current_delete AFTER DELETE ON task_center_changes_v1
       WHEN OLD.deleted=0 AND EXISTS(SELECT 1 FROM runs WHERE id=OLD.run_id)
       BEGIN UPDATE storage_meta SET value='1' WHERE key='task-center-warm:v1'; END;
     `);
+    });
     for (const table of ['tasks', 'requests', 'tool_operations'] as const)
       this.store.db.exec(
         `CREATE INDEX IF NOT EXISTS task_center_${table}_state ON ${table}(run_id,${state('')});`,
@@ -224,19 +233,21 @@ export class TaskCenterReads {
         BEGIN UPDATE storage_meta SET value='1' WHERE key='task-center-warm:v1'; END;
       `);
     }
-    this.store.tx(() =>
-      this.store.db.exec(`
-      DROP TRIGGER IF EXISTS task_center_delivery_review_update;
-      CREATE TRIGGER task_center_delivery_review_update
-      AFTER UPDATE OF review_status,reviewed_at,issue_code ON delivery_review_summary_v1
+    this.store.tx(() => {
+      const install = schemaInstaller(this.store.db, 'trigger');
+      install(
+        'task_center_delivery_review_update',
+        `AFTER UPDATE OF review_status,reviewed_at,issue_code ON delivery_review_summary_v1
       WHEN NEW.review_status IS NOT OLD.review_status OR NEW.reviewed_at IS NOT OLD.reviewed_at OR NEW.issue_code IS NOT OLD.issue_code
-      BEGIN ${this.refreshSql('NEW.run_id')} END;
-      CREATE TRIGGER IF NOT EXISTS task_center_projection_issue_insert AFTER INSERT ON projection_read_issues_v1
+      BEGIN ${this.refreshSql('NEW.run_id')} END`,
+      );
+      this.store.db
+        .exec(`CREATE TRIGGER IF NOT EXISTS task_center_projection_issue_insert AFTER INSERT ON projection_read_issues_v1
       BEGIN ${this.refreshSql('NEW.run_id')} END;
       CREATE TRIGGER IF NOT EXISTS task_center_projection_issue_delete AFTER DELETE ON projection_read_issues_v1
       BEGIN ${this.refreshSql('OLD.run_id')} END;
-    `),
-    );
+    `);
+    });
     for (const table of ['execution_holds_v1', 'execution_recovery_issues_v1'] as const) {
       const changed =
         table === 'execution_holds_v1'

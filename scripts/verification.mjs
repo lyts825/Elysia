@@ -10,6 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import { captureBuildInputs } from './launch-build.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -275,10 +276,26 @@ function binary(directory, packageName, key) {
     typeof manifest.bin === 'string' ? manifest.bin : manifest.bin[key],
   );
 }
-function atomicReport(filename, report) {
+async function atomicReport(filename, report) {
   const temporary = filename + '.' + randomUUID() + '.tmp';
   fs.writeFileSync(temporary, JSON.stringify(report, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-  fs.renameSync(temporary, filename);
+  // Windows 上读者可能短暂禁止替换。重试同一个完整文件，始终保留上次已发布的报告。
+  // EN: A reader can temporarily deny replacement on Windows. Retry only the atomic rename of the same complete file.
+  const retries = [20, 40, 80, 160, 320, 640];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(temporary, filename);
+      return;
+    } catch (error) {
+      if (
+        process.platform !== 'win32' ||
+        !['EBUSY', 'EPERM', 'EACCES'].includes(error.code) ||
+        attempt >= retries.length
+      )
+        throw error;
+      await delay(retries[attempt]);
+    }
+  }
 }
 
 function verificationCommands(directory, bundledSuites) {
@@ -367,7 +384,7 @@ export async function runBundle(bundle, output, directory = root) {
   };
   const filename = path.join(output, 'verification.json');
   createOutputDirectory(output, '验收报告目录已存在，拒绝覆盖');
-  atomicReport(filename, report);
+  await atomicReport(filename, report);
   try {
     const commands = verificationCommands(directory, manifest.suites);
     fs.mkdirSync(path.join(directory, '.local-qa'), { recursive: true });
@@ -387,7 +404,7 @@ export async function runBundle(bundle, output, directory = root) {
       );
       report.checks.push({ id: command.id, ...result });
       console.log(`${command.id}: ${result.status}`);
-      atomicReport(filename, report);
+      await atomicReport(filename, report);
       assert(result.status === 'passed', '验收失败：' + command.id);
     }
     assert(inspectBundle(bundle, directory).manifestHash === manifestHash, '验收期间清单发生变化');
@@ -399,7 +416,7 @@ export async function runBundle(bundle, output, directory = root) {
     report.error = error.message;
   }
   report.finishedAt = new Date().toISOString();
-  atomicReport(filename, report);
+  await atomicReport(filename, report);
   return report;
 }
 

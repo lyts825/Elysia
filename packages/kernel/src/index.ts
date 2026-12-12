@@ -20,6 +20,7 @@ import {
   CONTEXT_MAX_WINDOW_TOKENS,
   CONTEXT_TOKEN_UNIT,
   invariant,
+  inspectToolCalls,
   toolCallsClosed,
   type Run,
   type Task,
@@ -1455,12 +1456,12 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
     );
   }
   /**
-   * 恢复/切换模型的共同检查点：记录必须属于当前运行，执行、未知计费及工具配对均已收束。
+   * 恢复/切换模型的共同检查点：记录必须属于当前运行，执行和未知计费须先收束。
    * restartable 只描述可恢复的状态原因；不能代替计划、用户问题或验收所需的专门决定。
    *
-   * EN: Shared recovery/model-switch checkpoint: records must belong to the run, active work and unknown accounting must be resolved, and tool pairing must close. restartable describes eligible wait reasons only; it cannot replace decisions for plans, questions, or acceptance.
+   * EN: Shared recovery/model-switch checkpoint: records must belong to the run, and active work and unknown accounting must be resolved. restartable describes eligible wait reasons only; it cannot replace decisions for plans, questions, or acceptance.
    */
-  private taskControlBoundary(runId: string, taskId: string) {
+  private taskControlBoundary(runId: string, taskId: string, allowReceiptReplay = false) {
     const run = this.store.require<Run>('runs', runId),
       task = this.store.require<Task>('tasks', taskId);
     invariant(!run.archived, 'RUN_ARCHIVED', '对话已归档，请先恢复');
@@ -1485,8 +1486,11 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
       '请先核验该代理的请求用量或操作结果，再切换模型',
     );
     const history = this.history(task);
+    const pairing = inspectToolCalls(history);
     invariant(
-      toolCallsClosed(history),
+      !pairing.error &&
+        (!pairing.pending.length ||
+          (allowReceiptReplay && this.canReplayReceipts(run, task, pairing.pending, operations))),
       'MODEL_SWITCH_PAIR',
       '该代理的工具结果尚未完整返回，请先完成或核验当前操作',
     );
@@ -1505,13 +1509,61 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
     return { run, task, history, restartable };
   }
   /**
+   * 仅放行能绑定到唯一终态账本记录的尾部工具回执；原生网关负责复核参数并重放回执。
+   * EN: Permit only trailing tool receipts bound to a unique terminal ledger entry. The native
+   * gateway revalidates arguments and replays the receipt.
+   */
+  private canReplayReceipts(
+    run: Run,
+    task: Task,
+    pending: ReturnType<typeof inspectToolCalls>['pending'],
+    operations: Operation[],
+  ) {
+    if (
+      run.execution?.kind === 'docker-agent' ||
+      (run.limits.scheduling === 'async' && this.store.scheduling.stage(task.id) !== 'tools')
+    )
+      return false;
+    return pending.every(({ message, call }) => {
+      const candidates = operations.filter(
+        (operation) =>
+          operation.toolCallId === call.id &&
+          (!operation.assistantMessageId || operation.assistantMessageId === message.id),
+      );
+      const receipt = candidates[0];
+      const attempt =
+        candidates.length === 1 ? this.store.get<Attempt>('attempts', receipt.attemptId) : undefined;
+      return (
+        attempt?.runId === run.id &&
+        attempt.taskId === task.id &&
+        attempt.agentId === task.agentId &&
+        receipt.runId === run.id &&
+        receipt.taskId === task.id &&
+        receipt.assistantMessageId === message.id &&
+        receipt.name === call.name &&
+        ['DONE', 'FAILED'].includes(receipt.status)
+      );
+    });
+  }
+  /**
    * 从可控的等待或失败检查点恢复任务；边界校验阻止跳过未知请求或操作。
    *
    * EN: Resumes a task from a controlled wait/failure checkpoint; boundary checks prevent bypassing unknown requests or operations.
    */
   resumeTask(runId: string, taskId: string) {
     return this.store.tx(() => {
-      const { run, task, restartable } = this.taskControlBoundary(runId, taskId);
+      invariant(!this.store.getExecutionHold(runId), 'STOPPED', '运行已持久停止，请先恢复整个运行');
+      const { run, task, restartable } = this.taskControlBoundary(runId, taskId, true);
+      invariant(
+        !run.projectId || !this.store.require<Project>('projects', run.projectId).archived,
+        'RUN_ARCHIVED',
+        '项目已归档，请先恢复',
+      );
+      invariant(
+        run.peerReview?.rounds.at(-1)?.status !== 'limit_reached',
+        'PEER_REVIEW_LIMIT',
+        '评审轮次已用完，请保留评审意见并新建任务继续；恢复操作不会重置评审轮次',
+      );
       invariant(
         !['terminal_review', 'terminal_verification'].includes(task.waitReason ?? ''),
         'TERMINAL_DECISION_REQUIRED',
@@ -1538,6 +1590,8 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
    */
   switchModel(runId: string, taskId: string, provider: ProviderConfig, mode: 'apply' | 'resume') {
     return this.store.tx(() => {
+      if (mode === 'resume')
+        invariant(!this.store.getExecutionHold(runId), 'STOPPED', '运行已持久停止，请先恢复整个运行');
       let { run, task, history, restartable } = this.taskControlBoundary(runId, taskId);
       invariant(!task.peerReview, 'PEER_REVIEW_MODEL_FROZEN', '评审模型在任务创建时冻结，不能单独切换');
       invariant(
@@ -1756,6 +1810,8 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
         '对话已归档，请先恢复',
       );
       invariant(!['DONE', 'CANCELLED'].includes(run.status), 'INVALID_STATE', '运行已结束');
+      if (taskId !== undefined && (action === 'resume' || action === 'start'))
+        invariant(!this.store.getExecutionHold(runId), 'STOPPED', '运行已持久停止，请先恢复整个运行');
       const root = this.store.require<Task>('tasks', taskId ?? run.rootTaskId);
       invariant(root.runId === runId, 'TASK_SCOPE', '任务不属于此运行');
       const tasks = this.descendants(root);
@@ -2228,7 +2284,9 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
    *
    * EN: Propagates failure causes along explicit dependencies to schedulable tasks and retains the path for display. Removal of a cause does not imply completion: every dependency must be DONE before READY, and unknown side effects go to verification.
    */
-  private reconcileDependencies(runId: string, contractVersion: number) {
+  private reconcileDependencies(run: Run) {
+    const runId = run.id;
+    const contractVersion = run.contract.version;
     const tasks = this.store.scheduling
       .dirtyDependencies(runId)
       .map((key) => this.store.require<Task>('tasks', key));
@@ -2287,7 +2345,10 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
     };
     for (const task of tasks) {
       this.store.scheduling.acknowledgeDependency(task.id);
-      if (task.status !== 'READY' && !(task.status === 'WAITING' && task.waitReason === 'dependency_failed'))
+      if (
+        task.contractVersion !== contractVersion ||
+        (task.status !== 'READY' && !(task.status === 'WAITING' && task.waitReason === 'dependency_failed'))
+      )
         continue;
       const dependencies = this.dependencies(task);
       const causes = causesFor(task, dependencies);
@@ -2310,6 +2371,13 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
               waitingFor: [],
               dependencyBlock: undefined,
             });
+            if (
+              task.id === run.rootTaskId &&
+              run.status === 'WAITING' &&
+              run.reason === 'dependency_failed' &&
+              (run.authorized || task.phase === 'planning')
+            )
+              this.updateRun(run, { status: 'READY', reason: undefined });
           }
         } else if (task.dependencyBlock?.causes.length) {
           this.updateTask(task, 'WAITING', { dependencyBlock: { causes: [] } });
@@ -2325,8 +2393,15 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
   wakeChildren(runId: string) {
     this.store.tx(() => {
       if (this.store.getExecutionHold(runId)) return;
-      const contractVersion = this.store.require<Run>('runs', runId).contract.version;
-      this.reconcileDependencies(runId, contractVersion);
+      const run = this.store.require<Run>('runs', runId);
+      if (
+        run.archived ||
+        ['DONE', 'CANCELLED'].includes(run.status) ||
+        (run.projectId && this.store.require<Project>('projects', run.projectId).archived)
+      )
+        return;
+      const contractVersion = run.contract.version;
+      this.reconcileDependencies(run);
       for (let task of this.store.scheduling
         .waitingParents(runId, undefined, contractVersion)
         .map((key) => this.store.require<Task>('tasks', key))) {

@@ -3,7 +3,7 @@
  * 对完整项目请求账本统计并维护派生 epoch/快照，批次可取消且隔离坏记录；预留量不冒充实测，币种和未知费用分别保留。
  * EN: Aggregates project usage and registers read endpoints. Aggregates complete project ledgers with derived epochs/snapshots, cancellable batches and damage isolation; reservations are not observations and currencies/unknown costs remain separate.
  */
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AppError, Status, type Project, type RequestRecord } from '../../../packages/contracts/src/index.js';
 import type {
@@ -14,8 +14,10 @@ import type {
 } from '../../../packages/contracts/src/project-usage.js';
 import { hash, id, type Store } from '../../../packages/storage/src/index.js';
 import { projectionReads } from '../../../packages/storage/src/projection-reads.js';
+import { schemaInstaller } from '../../../packages/storage/src/derived-schema.js';
 import { ProjectUsageCache, usageSnapshotPage, type UsageSnapshot } from './project-usage-cache.js';
 import { runProjectId, runProjectKnown } from './project-ownership.js';
+import { readSignal } from './read-support.js';
 
 type Ledger = {
   id: string;
@@ -150,26 +152,43 @@ export class ProjectUsageReads {
    */
   constructor(private store: Store) {
     this.projections = projectionReads(store);
+    store.tx(() => this.initialize(store));
+    this.removeCloseHook = store.onClose(() => this.close());
+  }
+  private initialize(store: Store) {
+    const install = schemaInstaller(store.db, 'trigger');
+    const legacy = `CASE WHEN json_valid(data) THEN COALESCE(json_extract(data,'$.requestLedgerVersion'),0)<>2 ELSE 1 END`;
     /**
      * 同版本原始记录修复后，不得继续使用旧的冻结账本。
      * EN: Same-revision raw repairs must not continue using an old frozen ledger.
      */
-    store.db.exec(`CREATE TABLE IF NOT EXISTS project_usage_dirty_v1(record_id TEXT PRIMARY KEY);
-      CREATE TRIGGER IF NOT EXISTS project_usage_request_insert AFTER INSERT ON requests
+    store.db.exec('CREATE TABLE IF NOT EXISTS project_usage_dirty_v1(record_id TEXT PRIMARY KEY)');
+    install(
+      'project_usage_request_insert',
+      `AFTER INSERT ON requests
       WHEN CASE WHEN json_valid(NEW.data) THEN COALESCE(json_extract(NEW.data,'$.requestLedgerVersion'),0)<>2 ELSE 1 END
-      BEGIN INSERT OR IGNORE INTO project_usage_dirty_v1 VALUES(NEW.id); END;
-      DROP TRIGGER IF EXISTS project_usage_request_update;
-      CREATE TRIGGER project_usage_request_update AFTER UPDATE ON requests
+      BEGIN INSERT OR IGNORE INTO project_usage_dirty_v1 VALUES(NEW.id); END`,
+    );
+    install(
+      'project_usage_request_update',
+      `AFTER UPDATE ON requests
       BEGIN DELETE FROM project_usage_dirty_v1 WHERE record_id=NEW.id;
         INSERT OR IGNORE INTO project_usage_dirty_v1 SELECT NEW.id WHERE
         (NEW.content IS NOT OLD.content AND (NEW.data IS OLD.data OR NEW.revision IS OLD.revision)) OR
         CASE WHEN json_valid(NEW.data) THEN COALESCE(json_extract(NEW.data,'$.requestLedgerVersion'),0)<>2
           OR json_extract(NEW.data,'$.revision') IS NOT NEW.revision ELSE 1 END;
-      END;
-      CREATE TRIGGER IF NOT EXISTS project_usage_request_delete AFTER DELETE ON requests
-      BEGIN DELETE FROM project_usage_dirty_v1 WHERE record_id=OLD.id; END;
-      INSERT OR IGNORE INTO project_usage_dirty_v1
-        SELECT id FROM requests WHERE CASE WHEN json_valid(data) THEN COALESCE(json_extract(data,'$.requestLedgerVersion'),0)<>2 ELSE 1 END;`);
+      END`,
+    );
+    install(
+      'project_usage_request_delete',
+      `AFTER DELETE ON requests
+      BEGIN DELETE FROM project_usage_dirty_v1 WHERE record_id=OLD.id; END`,
+    );
+    // 缺少账本的旧请求可早于待处理队列。仅扫描这部分索引，重开时也能补回漏项。
+    // EN: Legacy requests may predate the dirty queue. Scan just their partial index to repair gaps on reopen.
+    store.db
+      .exec(`CREATE INDEX IF NOT EXISTS project_usage_legacy_requests_v1 ON requests(id) WHERE ${legacy};
+      INSERT OR IGNORE INTO project_usage_dirty_v1 SELECT id FROM requests WHERE ${legacy};`);
     store.db
       .exec(`CREATE TABLE IF NOT EXISTS project_usage_epochs_v1(project_id TEXT PRIMARY KEY,token TEXT NOT NULL);
       INSERT OR IGNORE INTO project_usage_epochs_v1 SELECT id,lower(hex(randomblob(16))) FROM projects;
@@ -204,10 +223,9 @@ export class ProjectUsageReads {
       'scopeKnown',${scopeKnown(alias)}) END`;
     for (const operation of ['INSERT', 'UPDATE', 'DELETE']) {
       const aliases = operation === 'UPDATE' ? ['OLD', 'NEW'] : [operation === 'DELETE' ? 'OLD' : 'NEW'];
-      store.db.exec(`DROP TRIGGER IF EXISTS project_usage_epoch_request_${operation.toLowerCase()};
-        DROP TRIGGER IF EXISTS project_usage_epoch_run_${operation.toLowerCase()};
-        CREATE TRIGGER project_usage_epoch_request_${operation.toLowerCase()}
-        AFTER ${operation} ON requests
+      install(
+        `project_usage_epoch_request_${operation.toLowerCase()}`,
+        `AFTER ${operation} ON requests
         ${
           operation === 'UPDATE'
             ? `WHEN NEW.run_id IS NOT OLD.run_id OR ${ledgerValue('NEW')} IS NOT ${ledgerValue('OLD')}
@@ -216,9 +234,11 @@ export class ProjectUsageReads {
             OR json_extract(NEW.data,'$.requestLedgerVersion') IS NOT json_extract(OLD.data,'$.requestLedgerVersion') ELSE 1 END`
             : ''
         }
-        BEGIN ${aliases.map((alias) => touch(requestProject(alias))).join('\n')} END;
-        CREATE TRIGGER project_usage_epoch_run_${operation.toLowerCase()}
-        AFTER ${operation} ON runs ${operation === 'UPDATE' ? `WHEN ${runValue('NEW')} IS NOT ${runValue('OLD')}` : ''}
+        BEGIN ${aliases.map((alias) => touch(requestProject(alias))).join('\n')} END`,
+      );
+      install(
+        `project_usage_epoch_run_${operation.toLowerCase()}`,
+        `AFTER ${operation} ON runs ${operation === 'UPDATE' ? `WHEN ${runValue('NEW')} IS NOT ${runValue('OLD')}` : ''}
         BEGIN ${aliases.map((alias) => touch(scope(alias))).join('\n')}
         ${
           operation === 'UPDATE'
@@ -227,24 +247,26 @@ export class ProjectUsageReads {
             : `UPDATE project_usage_epochs_v1 SET token=lower(hex(randomblob(16))) WHERE project_id='__membership__'
                 AND NOT (${scopeKnown(aliases[0])});`
         }
-        END;`);
+        END`,
+      );
       /**
        * 把不可读请求索引关联回项目，供损坏状态变化推进正确的项目 epoch。
        * EN: Links unreadable request issues back to their project so damage changes advance the correct epoch.
        */
       const issueProject = (alias: string) =>
         `(SELECT ${scope()} FROM requests q JOIN runs r ON r.id=q.run_id WHERE q.id=${alias}.record_id)`;
-      store.db.exec(`DROP TRIGGER IF EXISTS project_usage_epoch_issue_${operation.toLowerCase()};
-        CREATE TRIGGER project_usage_epoch_issue_${operation.toLowerCase()} AFTER ${operation} ON projection_read_issues_v1
+      install(
+        `project_usage_epoch_issue_${operation.toLowerCase()}`,
+        `AFTER ${operation} ON projection_read_issues_v1
         BEGIN ${aliases
           .map(
             (alias) => `INSERT INTO project_usage_epochs_v1(project_id,token)
           SELECT ${issueProject(alias)},lower(hex(randomblob(16))) WHERE ${alias}.table_name='requests' AND ${issueProject(alias)} IS NOT NULL
           ON CONFLICT(project_id) DO UPDATE SET token=excluded.token;`,
           )
-          .join('\n')} END;`);
+          .join('\n')} END`,
+      );
     }
-    this.removeCloseHook = store.onClose(() => this.close());
   }
   /**
    * 标记读取器关闭、清空快照并移除 Store 关闭钩子，后续读取明确失败。
@@ -534,38 +556,6 @@ export class ProjectUsageReads {
     }
     throw new AppError('PROJECT_USAGE_CHANGED', '项目用量持续变化，请稍后刷新', true, null, 409);
   }
-}
-/**
- * 将请求中断和未写完响应的断连绑定到统计取消，并提供移除监听器的收尾函数。
- * EN: Binds aborted requests and prematurely closed responses to accounting cancellation and returns listener cleanup.
- */
-function readSignal(request: FastifyRequest, reply: FastifyReply) {
-  const controller = new AbortController();
-  /**
-   * 中止当前用量统计 HTTP 请求的读取信号。
-   * EN: Aborts the read signal for this usage HTTP request.
-   */
-  const abort = () => controller.abort();
-  /**
-   * 响应提前关闭才取消统计，正常完成的响应不触发中止。
-   * EN: Cancels accounting only on premature response closure, not normal completion.
-   */
-  const close = () => {
-    if (!reply.raw.writableEnded) abort();
-  };
-  request.raw.once('aborted', abort);
-  reply.raw.once('close', close);
-  return {
-    signal: controller.signal,
-    /**
-     * 移除用量请求的中断/关闭监听器，结束后不再持有控制器。
-     * EN: Removes usage request abort/close listeners after completion.
-     */
-    detach: () => {
-      request.raw.off('aborted', abort);
-      reply.raw.off('close', close);
-    },
-  };
 }
 /**
  * 注册项目用量查询，并在服务关闭时释放读取器。
