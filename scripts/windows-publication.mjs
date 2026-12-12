@@ -276,7 +276,9 @@ export function publishWindows({ output, archive, identity, trustedFiles, buildP
     let privateProof;
     if (archive) {
       const file = path.join(stage, zip);
-      archiveCommand(['-a', '-cf', file, '-C', stage, name]);
+      // Windows 默认代码页会把部分文件名写成问号。明确写入 UTF-8 名称及 ZIP 编码标记。
+      // EN: Write UTF-8 names and the ZIP language flag so the Windows code page cannot replace characters.
+      archiveCommand(['-a', '-cf', file, '-C', stage, '--options', 'zip:hdrcharset=UTF-8', name]);
       const sum = sha256File(file);
       verifyArchive(file, name, verified.archivePlan);
       if (sha256File(file) !== sum) throw new Error('ZIP 在核验期间发生变化');
