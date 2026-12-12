@@ -615,26 +615,24 @@ export class RunReads {
         query.includeRunId,
         ...(query.pinned ?? []).slice(0, 40),
         ...(query.retained ?? []).slice(0, RUN_LIST_RETAINED_LIMIT),
-      ].filter(Boolean),
+      ].filter((value): value is string => Boolean(value)),
     );
     /**
-     * 复用本批候选随行读取的小投影，搜索候选仍按 ID 读取。旧行回填可能触发其他投影更新，
-     * 此后本批剩余行重新读取；补页让出执行权后也会重新查询，不跨批复用快照。
-     * EN: Reuses compact projections fetched with this batch; search candidates still read by ID.
-     * Legacy hydration may trigger other projection changes, so remaining rows are reread afterward.
-     * Refill queries also fetch fresh projections after yielding; snapshots never cross batches.
+     * 查询候选时一并排除已登记的坏记录。若在同批中回填了旧记录，以后各行须重新查验。
+     * EN: Filter known issues with the page query. After a legacy refresh, recheck subsequent rows.
      */
-    type ListRow = { id: string; model?: string | null };
+    type ListRow = { id: string; model: string | null };
+    const matches = result && new Set([...result.ids, ...result.matchedIncluded]);
     const read = (rows: ListRow[]): RunListItem[] => {
       let refreshed = false;
       return rows.flatMap((row) => {
-        if (this.projections.has('runs', row.id)) return [];
-        const projection =
-          !refreshed && row.model !== undefined
-            ? row
-            : (this.store.db
-                .prepare("SELECT json_extract(data,'$.readModel') model FROM runs WHERE id=?")
-                .get(row.id) as { model: string | null });
+        const projection = refreshed
+          ? (this.store.db
+              .prepare(
+                `SELECT json_extract(data,'$.readModel') model FROM runs WHERE id=? AND ${this.projections.available('runs')}`,
+              )
+              .get(row.id) as { model: string | null } | undefined)
+          : row;
         let value: RunListItem;
         if (!projection) return [];
         if (projection.model) value = JSON.parse(projection.model) as RunListItem;
@@ -645,21 +643,20 @@ export class RunReads {
           this.store.refreshReadProjection('runs', run);
           value = sidebarRun(run);
         }
-        return [
-          search
-            ? {
-                ...value,
-                matchesQuery: result!.ids.includes(row.id) || result!.matchedIncluded.includes(row.id),
-              }
-            : value,
-        ];
+        return [matches ? { ...value, matchesQuery: matches.has(row.id) } : value];
       });
     };
     let selected: ListRow[], runs: RunListItem[];
     for (;;) {
       signal?.throwIfAborted();
       selected = result
-        ? result.ids.map((id) => ({ id }))
+        ? (this.store.db
+            .prepare(
+              `SELECT r.id,json_extract(r.data,'$.readModel') model
+               FROM json_each(?) k CROSS JOIN runs r ON r.id=k.value
+               WHERE ${this.projections.available('runs', 'r')} ORDER BY k.key`,
+            )
+            .all(JSON.stringify(result.ids)) as ListRow[])
         : (this.store.db
             .prepare(
               `SELECT id,json_extract(data,'$.readModel') model FROM runs WHERE ${pageConditions.join(' AND ')} ORDER BY rowid DESC LIMIT ?`,
@@ -677,12 +674,26 @@ export class RunReads {
     selected.splice(query.limit);
     runs.splice(query.limit);
     for (const row of selected) included.delete(row.id);
-    const extra = this.store.db
-      .prepare(
-        `SELECT id,json_extract(data,'$.readModel') model FROM runs WHERE id IN (SELECT value FROM json_each(?)) AND ${this.projections.available('runs')} ORDER BY rowid DESC`,
-      )
-      .all(JSON.stringify([...included])) as ListRow[];
+    const retained = JSON.stringify([...included]);
+    const extra = included.size
+      ? (this.store.db
+          .prepare(
+            `SELECT id,json_extract(data,'$.readModel') model FROM runs WHERE id IN (SELECT value FROM json_each(?)) AND ${this.projections.available('runs')} ORDER BY rowid DESC`,
+          )
+          .all(retained) as ListRow[])
+      : [];
     const includedRuns = read(extra);
+    // 旧正文读取可能刚刚发现新的问题。只回传不可读的保留项，已删除的记录不计入损坏。
+    // EN: Hydration may have discovered new issues. Report only unreadable retained IDs, not deletions.
+    const unavailableIds = included.size
+      ? this.store.db
+          .prepare(
+            `SELECT k.value id FROM json_each(?) k CROSS JOIN projection_read_issues_v1 p
+             ON p.table_name='runs' AND p.record_id=k.value ORDER BY k.key`,
+          )
+          .all(retained)
+          .map((row) => String(row.id))
+      : [];
     const total =
       result?.total ??
       Number(
@@ -708,9 +719,7 @@ export class RunReads {
       runs,
       included: includedRuns,
       readCoverage: this.projections.coverage('runs'),
-      unavailableIds: [...included].filter(
-        (key): key is string => typeof key === 'string' && this.projections.has('runs', key),
-      ),
+      unavailableIds,
       page,
       ...(query.summary === 'deferred' ? { summaryDeferred: true as const } : { projectCounts }),
     };

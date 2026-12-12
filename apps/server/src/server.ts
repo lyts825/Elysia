@@ -71,6 +71,7 @@ import { registerTerminalLogSearchRoutes } from './terminal-log-search.js';
 import { TerminalControlService, registerTerminalControl, terminalAppCatalog } from './terminal-control.js';
 import { registerCliManagement } from './cli-management.js';
 import { RunReads, registerRunRecordRoutes } from './run-reads.js';
+import { registerWorkbenchSync } from './workbench-sync.js';
 import { readTaskPage, assertTaskPageTarget } from './task-pages.js';
 import { TASK_PAGE_LIMIT } from '../../../packages/contracts/src/task-pages.js';
 import { RUN_LIST_RETAINED_LIMIT } from '../../../packages/contracts/src/run-reads.js';
@@ -969,6 +970,7 @@ export function createServer(
     return promise;
   });
   const runReads = new RunReads(store);
+  registerWorkbenchSync(app, store);
   const assertExecutionReadable = (runId: string) => {
     store.recovery.assertReadable(runId);
     runReads.assertExecutionReadable(runId);

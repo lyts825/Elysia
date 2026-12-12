@@ -183,6 +183,7 @@ import {
   messageHistoryPageSize,
   messageHistoryWindowLimit,
 } from './HistoryWindow';
+import { WorkbenchListSync } from './WorkbenchListSync';
 import { StartupTransition } from './StartupTransition';
 import { loadStartupPreferences } from './StartupPreferences';
 import { ToolActivity } from './ToolActivity';
@@ -244,7 +245,7 @@ import { getTaskReadIndex, taskProgress } from './TaskReadIndex';
 import { detailReadReason, type RunDetail as Detail } from './DetailReadState';
 import { DetailReadNotice } from './DetailReadNotice';
 import type { RunStopCurrentResult } from '../../../packages/contracts/src/run-reads';
-import { ContractModal } from './ContractModal';
+const ContractModal = deferredModal(() => import('./ContractModal').then((m) => m.ContractModal), '任务约定');
 import { MotionContent, Presence, usePositionMotion } from './Motion';
 import { useDrawerFocus, useViewportMatch } from './ResponsiveLayout';
 type Provider = ProviderConfig & { keyConfigured: boolean };
@@ -821,6 +822,7 @@ function App({
   };
   const listRequest = useRef(0);
   const listReads = useRef(new ReadCoordinator());
+  const [listSync] = useState(() => new WorkbenchListSync());
   const detailReads = useRef(new ReadCoordinator());
   const configurationReads = useRef(new ReadCoordinator());
   const configurationRequest = useRef(0);
@@ -828,6 +830,7 @@ function App({
   const listData = useRef({
     projects: [] as Project[],
     spaces: [] as ProjectSpace[],
+    runs: [] as RunListItem[],
     projectsRead: false,
     spacesRead: false,
   });
@@ -1105,19 +1108,13 @@ function App({
    * EN: Coordinate project/space/paged-run lists with shared reads for equal query keys and bounded retained windows. Reset bad cursor only if still on original navigation. Late lists may update data but cannot restore/change selection after explicit navigation. Config reads are independent of list success.
    */
   const refresh = useCallback(
-    async (forceConfiguration = false, trailing = false) => {
+    async (forceConfiguration = false, trailing = false, forceLists = false) => {
       void refreshConfiguration(forceConfiguration);
       const position = runListPosition.current;
       const epoch = navigationEpoch.current;
       const listQuery = new URLSearchParams({ limit: String(runHistoryPageSize) });
       if (!runListFullSummary.current) listQuery.set('summary', 'deferred');
       const filter = JSON.stringify([position.query, position.archived]);
-      if (
-        runListWindow.current.filter === filter &&
-        runListWindow.current.rows.length &&
-        (runListWindow.current.before === position.before || runListAppend.current)
-      )
-        listQuery.set('retained', runListWindow.current.rows.map((row) => row.id).join(','));
       if (position.before) listQuery.set('before', position.before);
       if (position.query) listQuery.set('query', position.query);
       if (position.archived !== undefined) listQuery.set('archived', String(position.archived));
@@ -1128,11 +1125,24 @@ function App({
         .map(([key]) => key.slice('pinned:run:'.length))
         .slice(0, 40);
       if (pinned.length) listQuery.set('pinned', pinned.join(','));
+      // 保留窗口放在查询末尾。首次读取或追加成功后，复用键对应已发布的新窗口。
+      // EN: Keep retained IDs last. After a first read or append, key reuse to the published window.
+      if (
+        runListWindow.current.filter === filter &&
+        runListWindow.current.rows.length &&
+        (runListWindow.current.before === position.before || runListAppend.current)
+      )
+        listQuery.set('retained', runListWindow.current.rows.map((row) => row.id).join(','));
       const key = listQuery.toString();
       return listReads.current.run(
         key,
         async (signal) => {
           const request = ++listRequest.current;
+          const current = () => !signal.aborted && request === listRequest.current;
+          const changes = await listSync.check(api, signal, key, forceLists);
+          if (!current()) return;
+          if (!changes.projects && !changes.runs && !changes.spaces && navigationInitialized.current)
+            return true;
           type Listing = {
             runs: RunListItem[];
             included: RunListItem[];
@@ -1169,11 +1179,6 @@ function App({
             }
           };
           /**
-           * 核对列表请求的取消状态与序号，只有最新有效请求可以更新列表状态。
-           * EN: Check list-request cancellation and sequence so only the latest active request can update list state.
-           */
-          const current = () => !signal.aborted && request === listRequest.current;
-          /**
            * 先发布成功列表；后续其他接口失败时，保留这些已核验的新记录。
            * EN: Publish successful lists before later endpoint errors, retaining verified records.
            */
@@ -1198,7 +1203,12 @@ function App({
             setRunListReadCoverage(listing.readCoverage);
             setProjectCounts(listing.projectCounts);
             setRunWindowCount(rows.length);
+            listData.current.runs = runs;
             setRuns(runs);
+            const published = new URLSearchParams(listQuery);
+            if (rows.length) published.set('retained', rows.map((row) => row.id).join(','));
+            else published.delete('retained');
+            changes.confirm('runs', published.toString());
             listedEntities.current.runs = new Set(runs.map((run) => run.id));
             if (!startupMeasured.current.lists) {
               startupMeasured.current.lists = true;
@@ -1211,23 +1221,29 @@ function App({
              * 互不依赖的列表并行读取；部分失败不会丢弃已成功更新的内容。
              * EN: Read independent lists in parallel and retain successful updates after partial failure.
              */
-            api<Project[]>('/projects', undefined, undefined, signal).then((value) => {
-              if (current()) {
-                listData.current.projects = value;
-                listData.current.projectsRead = true;
-                setProjects(value);
-              }
-              return value;
-            }),
-            readListing().then(publishListing),
-            api<ProjectSpace[]>('/spaces', undefined, undefined, signal).then((value) => {
-              if (current()) {
-                listData.current.spaces = value;
-                listData.current.spacesRead = true;
-                setSpaces(value);
-              }
-              return value;
-            }),
+            changes.projects
+              ? api<Project[]>('/projects', undefined, undefined, signal).then((value) => {
+                  if (current()) {
+                    listData.current.projects = value;
+                    listData.current.projectsRead = true;
+                    setProjects(value);
+                    changes.confirm('projects');
+                  }
+                  return value;
+                })
+              : listData.current.projects,
+            changes.runs ? readListing().then(publishListing) : listData.current.runs,
+            changes.spaces
+              ? api<ProjectSpace[]>('/spaces', undefined, undefined, signal).then((value) => {
+                  if (current()) {
+                    listData.current.spaces = value;
+                    listData.current.spacesRead = true;
+                    setSpaces(value);
+                    changes.confirm('spaces');
+                  }
+                  return value;
+                })
+              : listData.current.spaces,
           ] as const);
           if (!current()) return;
           const failure = [projectResult, listingResult, spaceResult].find(
@@ -1276,10 +1292,10 @@ function App({
           navigate(next);
           return true;
         },
-        trailing || forceConfiguration,
+        trailing || forceConfiguration || forceLists,
       );
     },
-    [navigate, clearReadIssue, cache, refreshConfiguration],
+    [navigate, clearReadIssue, cache, refreshConfiguration, api, listSync],
   );
   /**
    * 切换会话列表页；较早页可追加到有界窗口，失败时恢复游标和追加方式。
@@ -1689,7 +1705,7 @@ function App({
         } else if (source === 'configuration') {
           await refreshConfiguration(true);
         } else {
-          await refresh();
+          await refresh(false, retry, retry);
           if (retry && refreshCurrentDetail) await refreshDetail();
         }
       } finally {
@@ -2650,7 +2666,7 @@ function App({
       if (deleted.kind === 'project') selectProject('', undefined, { bypass: true });
       else newRun(true);
     } else if (runId) await refreshDetail();
-    const refreshed = await refresh();
+    const refreshed = await refresh(false, true);
     if (deleted?.kind === 'run')
       setAssignmentDrafts((old) =>
         Object.fromEntries(Object.entries(old).filter(([key]) => !key.startsWith(deleted.id + ':'))),
