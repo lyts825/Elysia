@@ -237,8 +237,10 @@ import {
   currentQuestions,
   currentQuestionsReadNotice,
   getRunFeedback,
+  hasRunRateWait,
   rateWaitText,
 } from './RunFeedback';
+import { getTaskReadIndex, taskProgress } from './TaskReadIndex';
 import { detailReadReason, type RunDetail as Detail } from './DetailReadState';
 import { DetailReadNotice } from './DetailReadNotice';
 import type { RunStopCurrentResult } from '../../../packages/contracts/src/run-reads';
@@ -340,10 +342,9 @@ function App({
     [streaming, setStreaming] = useState<Record<string, string>>({});
   const modal = modalInstance.route;
   const providers = providerCatalog ?? emptyProviders;
-  const agentPagePosition = useRef<{ runId: string; after: string; trail: string[] }>({
+  const agentPagePosition = useRef<{ runId: string; after: string; around?: string }>({
     runId: '',
     after: '',
-    trail: [],
   });
   const [agentPaging, setAgentPaging] = useState(false);
   const [streamingReasoning, setStreamingReasoning] = useState<Record<string, LiveReasoning>>({});
@@ -625,12 +626,7 @@ function App({
   const [retryingDetailRun, setRetryingDetailRun] = useState('');
   const detailRetryRun = useRef('');
   const [feedbackTime, setFeedbackTime] = useState(Date.now);
-  const hasRateWait =
-    !!detail &&
-    !archived &&
-    (['READY', 'RUNNING'].includes(detail.run.status) || detail.run.reason === 'rate_limit') &&
-    (detail.run.reason === 'rate_limit' ||
-      detail.tasks.some((task) => task.status === 'WAITING' && task.waitReason === 'rate_limit'));
+  const hasRateWait = !!detail && !archived && hasRunRateWait(detail);
   useEffect(() => {
     if (!hasRateWait || archived) return;
     setFeedbackTime(Date.now());
@@ -645,7 +641,7 @@ function App({
     detail && !terminalSurface && !legacyTerminal ? currentQuestionsReadNotice(detail) : '';
   const resumeTask = detail?.tasks.find((task) => task.id === feedback?.resumeTaskId);
   const taskDetailRefs = useRef(new Map<string, HTMLDivElement>());
-  const pendingTaskFocus = useRef<string | undefined>(undefined);
+  const pendingTaskFocus = useRef<{ runId: string; taskId: string; epoch: number } | undefined>(undefined);
   const resumeTaskReason = legacyTerminal
     ? '旧终端记录仅供查看。'
     : detail && resumeTask
@@ -973,7 +969,8 @@ function App({
         savedNavigation.current = undefined;
       }
       if (navigation.current.runId !== next.runId) {
-        agentPagePosition.current = { runId: next.runId, after: '', trail: [] };
+        agentPagePosition.current = { runId: next.runId, after: '' };
+        pendingTaskFocus.current = undefined;
         setAgentPaging(false);
         const reading = conversationHistory.get(next.runId);
         const anchor = reading?.following === false ? reading.anchor : undefined;
@@ -1371,9 +1368,11 @@ function App({
         append && detailSnapshot.current?.run.id === wanted
           ? detailSnapshot.current.messages.map((message) => message.id)
           : [];
-      const taskAfter = agentPagePosition.current.runId === wanted ? agentPagePosition.current.after : '';
+      const taskPosition = agentPagePosition.current;
+      const taskAfter = taskPosition.runId === wanted ? taskPosition.after : '';
+      const aroundTask = taskPosition.runId === wanted ? taskPosition.around : undefined;
       return detailReads.current.run(
-        `${wanted}:${before}:${around || ''}:${full}:${retained.join(',')}:${retryProjections}:${taskAfter}`,
+        `${wanted}:${before}:${around || ''}:${full}:${retained.join(',')}:${retryProjections}:${taskAfter}:${aroundTask || ''}`,
         async (signal) => {
           const request = ++detailRequest.current;
           let result: Detail;
@@ -1397,7 +1396,11 @@ function App({
                       ? '&beforeMessage=' + encodeURIComponent(cursor)
                       : '') +
                   (retained.length ? '&retainedMessages=' + encodeURIComponent(retained.join(',')) : '') +
-                  (taskAfter ? '&taskAfter=' + encodeURIComponent(taskAfter) : '') +
+                  (aroundTask
+                    ? '&aroundTask=' + encodeURIComponent(aroundTask)
+                    : taskAfter
+                      ? '&taskAfter=' + encodeURIComponent(taskAfter)
+                      : '') +
                   retryQuery,
                 undefined,
                 undefined,
@@ -1432,12 +1435,26 @@ function App({
                 historyAppend.current = pending.priorAppend;
                 historyPending.current = undefined;
               }
+              if (aroundTask && error instanceof ApiError && error.code === 'TASK_NOT_FOUND') {
+                setError('要定位的任务已不可用，请刷新后重试。');
+                return false;
+              }
               setReadIssues((old) => ({ ...old, detail: readIssueFor(error, request, wanted) }));
               return false;
             }
             return;
           }
           if (!signal.aborted && activeRunId.current === wanted && detailRequest.current === request) {
+            if (agentPagePosition.current === taskPosition) {
+              // 只在定位成功后沿用服务端游标，后续刷新不再重复查找锚点。
+              // EN: Reuse the confirmed cursor after a jump, avoiding repeated anchor lookups.
+              taskPosition.after = result.taskPage?.after ?? '';
+              taskPosition.around = undefined;
+              if (aroundTask && !result.tasks.some((task) => task.id === aroundTask)) {
+                pendingTaskFocus.current = undefined;
+                setError('目标任务记录暂不可读，请检查任务详情。');
+              }
+            }
             if (!startupMeasured.current.messages) {
               startupMeasured.current.messages = true;
               markStartupStage('messages-ready', { surface: localSurface });
@@ -1502,24 +1519,31 @@ function App({
     [clearReadIssue, conversationHistory],
   );
   /**
-   * 请求消息历史窗口。向前读且容量允许时追加，否则替换并重新定位；pending 保存旧位置，
-   * 由 refreshDetail 在结果确认后提交，防止读取失败后界面游标与正文不一致。
-   * EN: Request a history window, appending older pages only within capacity; otherwise replace/relocate. pending retains prior position until refreshDetail confirms success, keeping cursor and body aligned on failure.
+   * 翻页和按任务定位共用详情读取。读取失败时保留原页，过时的请求不能改变新选择。
+   * EN: Share a detail read for page turns and jumps. Preserve the prior page on failure and guard newer selections.
    */
-  async function changeAgentPage(after: string, trail: string[]) {
-    if (!detail || agentPaging) return;
-    const previous = agentPagePosition.current;
-    const position = { runId: detail.run.id, after, trail };
+  async function changeAgentPage(after: string, around?: string) {
+    if (!detail || activeRunId.current !== detail.run.id) return;
+    if (!around) pendingTaskFocus.current = undefined;
+    const previous = { runId: detail.run.id, after: detail.taskPage?.after ?? '' };
+    const position = { runId: detail.run.id, after, around };
     agentPagePosition.current = position;
     setAgentPaging(true);
     try {
       const ok = await refreshDetail();
-      if (!ok && agentPagePosition.current === position) agentPagePosition.current = previous;
+      if (ok === false && agentPagePosition.current === position) {
+        agentPagePosition.current = previous;
+        pendingTaskFocus.current = undefined;
+      }
     } finally {
       if (agentPagePosition.current === position || agentPagePosition.current === previous)
         setAgentPaging(false);
     }
   }
+  /**
+   * 只有详情请求成功后才提交消息窗口的阅读位置。
+   * EN: Commit the requested message window only after a successful detail read.
+   */
   async function changeHistory(before: string, trail: string[], around?: string) {
     if (historyMoving.current) return;
     const wanted = activeRunId.current;
@@ -2494,23 +2518,43 @@ function App({
     }
   };
   /**
-   * 展开任务详情并请求完整统计；任务 DOM 尚未出现时保留 pendingTaskFocus 供后续定位。
-   * EN: Expand task detail and request full summary; retain pendingTaskFocus until its DOM appears.
+   * 任务跳转不需要展开全部用量。目标在页外时向同一运行请求其所在页，挂载后再聚焦。
+   * EN: A task jump needs no usage expansion. Resolve off-page targets within the run and focus after mount.
    */
+  const focusPendingTask = (taskId: string, element: HTMLDivElement) => {
+    const target = pendingTaskFocus.current;
+    if (
+      target?.taskId !== taskId ||
+      target.runId !== activeRunId.current ||
+      target.epoch !== navigationEpoch.current ||
+      modalCurrent.current
+    )
+      return;
+    pendingTaskFocus.current = undefined;
+    element.scrollIntoView({ block: 'start' });
+    element.focus({ preventScroll: true });
+  };
   const openTaskDetails = (taskId?: string) => {
-    pendingTaskFocus.current = taskId;
+    if (!detail || detail.run.id !== activeRunId.current) return;
+    pendingTaskFocus.current = taskId
+      ? { runId: detail.run.id, taskId, epoch: navigationEpoch.current }
+      : undefined;
     setPreviewOpen(false);
     setDetailsCollapsed(false);
     setDetailsDrawerOpen(true);
     setTab('tasks');
-    void loadDetailedSummary();
-    requestAnimationFrame(() => {
-      const target = taskId ? taskDetailRefs.current.get(taskId) : undefined;
-      if (target) {
-        target.scrollIntoView({ block: 'start' });
-        target.focus({ preventScroll: true });
+    if (!taskId) return;
+    if (!detail.tasks.some((task) => task.id === taskId)) {
+      if (detail.taskPage) void changeAgentPage('', taskId);
+      else {
         pendingTaskFocus.current = undefined;
+        setError('当前运行中找不到目标任务。');
       }
+      return;
+    }
+    requestAnimationFrame(() => {
+      const target = taskDetailRefs.current.get(taskId);
+      if (target) focusPendingTask(taskId, target);
     });
   };
   /**
@@ -4445,6 +4489,7 @@ function App({
                       ),
                     }))}
                     onChange={(key) => {
+                      if (key !== 'tasks') pendingTaskFocus.current = undefined;
                       setTab(key);
                       if (['agents', 'artifacts', 'usage'].includes(key) && detail.summaryDeferred)
                         void loadDetailedSummary();
@@ -4464,26 +4509,14 @@ function App({
                         <button
                           className="secondary"
                           disabled={agentPaging || !detail.taskPage.after}
-                          onClick={() =>
-                            void changeAgentPage(
-                              agentPagePosition.current.trail.at(-1) ?? '',
-                              agentPagePosition.current.trail.slice(0, -1),
-                            )
-                          }
+                          onClick={() => void changeAgentPage(detail.taskPage!.previousCursor ?? '')}
                         >
                           上一页
                         </button>
                         <button
                           className="secondary"
                           disabled={agentPaging || !detail.taskPage.nextCursor}
-                          onClick={() =>
-                            void changeAgentPage(detail.taskPage!.nextCursor!, [
-                              ...(agentPagePosition.current.runId === detail.run.id
-                                ? agentPagePosition.current.trail
-                                : []),
-                              detail.taskPage!.after ?? '',
-                            ])
-                          }
+                          onClick={() => void changeAgentPage(detail.taskPage!.nextCursor!)}
                         >
                           下一页
                         </button>
@@ -4495,11 +4528,7 @@ function App({
                         <ToolReviewPanel run={detail.run} events={detail.events} />
                         <div className="panel-heading">
                           <h3>执行拓扑</h3>
-                          <span>
-                            {detail.detailCoverage?.tasks.complete === false
-                              ? `已读 ${detail.tasks.length} 条 · 完整进度未知`
-                              : `${detail.taskPage ? '本页 ' : ''}${detail.tasks.filter((t) => t.status === 'DONE').length}/${detail.tasks.length} 完成`}
-                          </span>
+                          <span>{taskProgress(detail)}</span>
                         </div>
                         <TaskGraph
                           detail={detail}
@@ -4519,11 +4548,7 @@ function App({
                               if (!element) taskDetailRefs.current.delete(t.id);
                               else {
                                 taskDetailRefs.current.set(t.id, element);
-                                if (pendingTaskFocus.current === t.id) {
-                                  element.scrollIntoView({ block: 'start' });
-                                  element.focus({ preventScroll: true });
-                                  pendingTaskFocus.current = undefined;
-                                }
+                                focusPendingTask(t.id, element);
                               }
                             }}
                           >
@@ -4539,18 +4564,12 @@ function App({
                                 ? rateWaitText(
                                     t,
                                     !archived &&
+                                      (detail.run.limits.scheduling !== 'async' ||
+                                        t.contractVersion === detail.run.contract.version) &&
                                       (['READY', 'RUNNING'].includes(detail.run.status) ||
                                         detail.run.reason === 'rate_limit'),
                                     feedbackTime,
-                                    detail.edges
-                                      .filter((edge) => edge.taskId === t.id)
-                                      .every((edge) =>
-                                        detail.tasks.some(
-                                          (dependency) =>
-                                            dependency.id === edge.dependencyId &&
-                                            dependency.status === 'DONE',
-                                        ),
-                                      ),
+                                    getTaskReadIndex(detail).dependencyReadiness(t.id),
                                   )
                                 : t.waitReason
                                   ? reasons[t.waitReason] || t.waitReason

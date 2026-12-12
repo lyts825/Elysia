@@ -10,6 +10,7 @@ import type {
   ExecutionHold,
   EventPreviewCoverage,
 } from '../../../packages/contracts/src/run-reads';
+import type { TaskPage } from '../../../packages/contracts/src/task-pages';
 import type {
   Agent,
   Artifact,
@@ -29,6 +30,8 @@ import type {
  * 服务端投影读取覆盖与持久执行暂停分别记录；事件预览缺口不等同于业务实体不可读。
  * EN: Track server projection coverage and durable execution holds separately; an event-preview gap does not mean business entities are unreadable.
  */
+type LegacyTaskPageFields = 'total' | 'limit' | 'after' | 'nextCursor';
+
 export type DetailReadState = {
   readOnly?: boolean;
   readOnlyReason?: string | null;
@@ -36,13 +39,13 @@ export type DetailReadState = {
   executionHold?: ExecutionHold | null;
   detailCoverage?: RunDetailCoverage;
   eventPreviewCoverage?: EventPreviewCoverage;
+  taskPage?: Pick<TaskPage, LegacyTaskPageFields> & Partial<Omit<TaskPage, LegacyTaskPageFields>>;
 };
 
 export type RunDetail = DetailReadState & {
   run: Run;
   tasks: Task[];
   agents: Agent[];
-  taskPage?: { total: number; limit: number; after: string | null; nextCursor: string | null };
   messages: Message[];
   messagePage?: {
     hasMore: boolean;

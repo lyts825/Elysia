@@ -14,6 +14,7 @@
   font-size: var(--font-md);
   font-weight: 600;
   line-height: var(--leading-heading);
+  overflow-wrap: anywhere;
 }
 .task-recovery-sources,
 .task-recovery-failures {

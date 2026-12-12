@@ -139,13 +139,10 @@ export class RunReads {
    * EN: Reads run tasks through projection readers with damaged-row isolation.
    */
   selectedTasks(ids: string[]) {
-    return ids.flatMap((key) => {
-      const task = this.projections.read<Task>('tasks', key);
-      return task ? [task] : [];
-    });
+    return this.projections.tasks(ids);
   }
   tasks(runId: string) {
-    return this.projections.collection<Task>('tasks', runId);
+    return this.projections.tasks(runId);
   }
   /**
    * 委托存储详情事件入口返回有界运行事件预览，不扫描完整历史。
@@ -196,15 +193,47 @@ export class RunReads {
    * 同时传入不可读任务 ID，使“当前没有问题”和“问题无法读取”在界面中可区分。
    * EN: Includes unreadable task IDs to distinguish no current question from an unreadable question.
    */
-  currentQuestions(run: Run, tasks?: readonly Task[]) {
+  currentQuestions(run: Run, tasks?: readonly Task[], knownTasks?: ReadonlyMap<string, Task | undefined>) {
+    const version = run.limits?.scheduling === 'async' ? run.contract.version : undefined;
+    const questionScope = `FROM async_work_v1 w JOIN tasks t ON t.id=w.task_id AND t.run_id=w.run_id
+      WHERE w.run_id=? AND w.status='WAITING' AND w.wait_reason='user'${
+        version === undefined ? '' : ' AND w.contract_version=?'
+      }`;
+    const args = version === undefined ? [run.id] : [run.id, version];
+    const limit = CURRENT_QUESTION_LIMITS.tasks + 1;
     const ids = tasks
-      ? undefined
-      : this.store.scheduling.questionTaskIds(run.id, CURRENT_QUESTION_LIMITS.tasks + 1);
-    const selected = tasks ?? this.selectedTasks(ids!);
-    const omitted = tasks ? 0 : Math.max(0, this.store.scheduling.questionCount(run.id) - ids!.length);
+      ? []
+      : this.store.db
+          .prepare(`SELECT w.task_id ${questionScope} ORDER BY w.task_id LIMIT ?`)
+          .all(...args, limit)
+          .map((row) => String(row.task_id));
+    // 跨页合并后恢复索引顺序，避免页面位置改变待答问题的读取预算。
+    // EN: Preserve index order so changing pages never changes which questions fit the read budget.
+    const missing = ids.filter((id) => !knownTasks?.has(id));
+    const loaded = new Map(
+      (missing.length ? this.selectedTasks(missing) : []).map((task) => [task.id, task]),
+    );
+    const selected = (
+      tasks ??
+      ids.flatMap((id) => {
+        const task = knownTasks?.get(id) ?? loaded.get(id);
+        return task ? [task] : [];
+      })
+    ).filter((task) => task.runId === run.id && (version === undefined || task.contractVersion === version));
+    const omitted =
+      ids.length === limit
+        ? Math.max(
+            0,
+            Number(this.store.db.prepare(`SELECT COUNT(*) n ${questionScope}`).get(...args)?.n) - limit,
+          )
+        : 0;
     const unavailable = this.store.db
-      .prepare("SELECT record_id FROM projection_read_issues_v1 WHERE table_name='tasks' AND run_id=?")
-      .all(run.id) as { record_id: string }[];
+      .prepare(
+        `SELECT p.record_id FROM projection_read_issues_v1 p
+        LEFT JOIN async_work_v1 w ON w.task_id=p.record_id AND w.run_id=p.run_id
+        WHERE p.table_name='tasks' AND p.run_id=?${version === undefined ? '' : ' AND (w.contract_version IS NULL OR w.contract_version=?)'}`,
+      )
+      .all(...args) as { record_id: string }[];
     const result = readCurrentQuestions(
       this.store,
       run,
@@ -233,7 +262,11 @@ export class RunReads {
    * 标注详情各分区的读取范围和覆盖率，选中的一页不能被描述为全部请求/操作。
    * EN: Annotates partition scope and coverage so a selected page is never presented as all requests or operations.
    */
-  detailCoverage(runId: string, scope: 'all' | 'selected'): RunDetailCoverage {
+  detailCoverage(
+    runId: string,
+    scope: 'all' | 'selected',
+    taskScope: 'all' | 'selected' = 'all',
+  ): RunDetailCoverage {
     /**
      * 为一个详情分区组合真实总量、坏记录覆盖率及 all/selected 范围标记，避免分页误报完整。
      * EN: Combines partition totals, unreadable coverage and all/selected scope so pages cannot be misreported complete.
@@ -244,7 +277,7 @@ export class RunReads {
       scope: selectedScope,
     });
     return {
-      tasks: section('tasks', 'all'),
+      tasks: section('tasks', taskScope),
       requests: section('requests', scope),
       operations: section('tool_operations', scope),
     };

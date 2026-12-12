@@ -39,9 +39,13 @@ export function modelSwitchReason(detail: SwitchDetail, archived: boolean, taskI
  */
 export function taskResumeReason(detail: SwitchDetail, archived: boolean, taskId: string) {
   if (detailReadReason(detail)) return detailReadReason(detail);
+  const page = detail.taskPage;
+  if (page && (!page.summary || page.summary.complete === false))
+    return '完整任务状态暂不可确认，请重试读取。';
   const task = detail.tasks.find((item) => item.id === taskId);
   if (task?.waitReason === 'dependency_failed')
     return '请先定位并恢复依赖源，等待它完成；此任务不能直接恢复。';
+  if (page?.dependencyStates?.[taskId] === 'unknown') return '前置任务状态暂不可确认，请重试读取。';
   return taskBoundaryReason(detail, archived, taskId, true);
 }
 /**
@@ -70,6 +74,7 @@ function taskBoundaryReason(detail: SwitchDetail, archived: boolean, taskId: str
   if (
     task.status === 'VERIFYING' ||
     task.waitReason === 'verification' ||
+    detail.taskPage?.summary?.requests.unknownTaskIds?.includes(taskId) ||
     detail.requests.some((item) => item.taskId === taskId && item.status === 'UNKNOWN') ||
     detail.operations.some((item) => item.taskId === taskId && item.status === 'UNCERTAIN')
   )

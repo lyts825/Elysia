@@ -82,7 +82,7 @@ export function registerTaskWorkingStateRoutes(
       revision: record.revision + 1,
       capturedAt: new Date().toISOString(),
     });
-    const projection = kernel.contextSnapshot(run.id).agents.find((item) => item.agentId === agent.id);
+    const projection = kernel.contextForAgents(run, [agent], [task]).agents[0];
     let reason = projection?.safeToConfigure
       ? null
       : (projection?.configureReason ?? '无法确认任务的安全操作边界');

@@ -149,6 +149,16 @@
 .graph-dependency-reading li + li {
   margin-top: var(--space-3);
 }
+.graph-dependency-link {
+  display: inline;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.graph-dependency-site {
+  color: var(--muted);
+  font-size: var(--font-xs);
+}
 .graph-node > button {
   justify-self: start;
   text-align: start;

@@ -181,8 +181,15 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
    * EN: Window changes are disallowed while requests/operations are active, billing is unknown, or tool pairing is incomplete.
    */
   contextConfigureReason(run: Run, task: Task): string | null {
-    if (run.archived || (run.projectId && this.store.require<Project>('projects', run.projectId).archived))
-      return '请先恢复归档的对话或项目';
+    return this.contextBlock(run, task, this.contextArchived(run));
+  }
+  private contextArchived(run: Run) {
+    return (
+      !!run.archived || (!!run.projectId && !!this.store.require<Project>('projects', run.projectId).archived)
+    );
+  }
+  private contextBlock(run: Run, task: Task, archived: boolean, agent?: Agent): string | null {
+    if (archived) return '请先恢复归档的对话或项目';
     if (['DONE', 'CANCELLED'].includes(run.status) || ['DONE', 'CANCELLED'].includes(task.status))
       return '任务已结束，上下文配置仅供查看';
     if (['RUNNING', 'VERIFYING'].includes(task.status)) return '请先暂停代理并等待当前请求和操作结束';
@@ -194,7 +201,8 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
       return '该代理仍在执行，请等待当前请求和操作结束';
     if (requests.some((r) => r.status === 'UNKNOWN') || operations.some((o) => o.status === 'UNCERTAIN'))
       return '请先核验该代理的请求用量或操作结果';
-    if (!toolCallsClosed(this.history(task))) return '该代理的工具结果尚未完整返回，请先完成或核验当前操作';
+    const history = agent ? this.store.sessionMessages(run.id, agent.sessionId) : this.history(task);
+    if (!toolCallsClosed(history)) return '该代理的工具结果尚未完整返回，请先完成或核验当前操作';
     return null;
   }
   /**
@@ -205,18 +213,31 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
    */
   contextSnapshot(runId: string, agentIds?: string[]): ContextSnapshot {
     const run = this.store.require<Run>('runs', runId);
-    const agents: ContextProjection[] = (
-      agentIds
-        ? agentIds.map((key) => this.store.require<Agent>('agents', key))
-        : this.store.all<Agent>('agents', runId)
-    ).map((agent) => {
-      const task = this.store.require<Task>('tasks', agent.taskId);
+    const agents = agentIds
+      ? agentIds.map((key) => this.store.require<Agent>('agents', key))
+      : this.store.all<Agent>('agents', runId);
+    return this.contextForAgents(run, agents);
+  }
+  /**
+   * 在同一次只读请求内复用已核验的记录。修改窗口时仍从库中重新检查授权和执行边界。
+   * EN: Reuse validated records within one read. Policy writes still recheck permissions and execution state.
+   */
+  contextForAgents(run: Run, selected: readonly Agent[], tasks: readonly Task[] = []): ContextSnapshot {
+    const byId = new Map(tasks.map((task) => [task.id, task]));
+    const archived = this.contextArchived(run);
+    const agents: ContextProjection[] = selected.map((agent) => {
+      const task = byId.get(agent.taskId) ?? this.store.require<Task>('tasks', agent.taskId);
+      invariant(
+        agent.runId === run.id && task.runId === run.id && task.agentId === agent.id,
+        'CONTEXT_AGENT_MISMATCH',
+        '代理与任务归属不一致，请核对运行记录',
+      );
       const metrics = this.contextMetrics(agent);
       const provider = agent.providerBinding;
       const windowTokens = effectiveContextWindowTokens(agent);
       const inputBudgetTokens = Math.max(0, windowTokens - provider.outputLimit - CONTEXT_SAFETY_TOKENS);
       const estimatedInputTokens = metrics?.estimatedInputTokens ?? null;
-      const configureReason = this.contextConfigureReason(run, task);
+      const configureReason = this.contextBlock(run, task, archived, agent);
       return {
         agentId: agent.id,
         taskId: task.id,
@@ -251,7 +272,7 @@ export class Kernel<Storage extends KernelStore = KernelStore> {
         assignedByAgentId: agent.contextAssignedByAgentId ?? null,
       };
     });
-    return { runId, runRevision: run.revision, agents };
+    return { runId: run.id, runRevision: run.revision, agents };
   }
   /**
    * 校验窗口策略：窗口不得超过冻结的模型上限，也必须容纳输出、安全预留及 minimum。

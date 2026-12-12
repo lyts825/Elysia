@@ -5,7 +5,7 @@
  * 投影读取保留原记录的身份与失败信息，以有界正文支持列表和详情；异常记录不能被无提示地压成正常空值。
  * EN: Provide bounded list/detail payloads while retaining record identity and failure information instead of silently turning invalid records into normal empty values.
  */
-import { AppError, Status, type Entity } from '../../contracts/src/index.js';
+import { AppError, Status, type Entity, type Task } from '../../contracts/src/index.js';
 import type { ProjectionReadCoverage, ProjectionReadIssue } from '../../contracts/src/run-reads.js';
 import type { Store } from './index.js';
 
@@ -22,6 +22,20 @@ const states: Record<ProjectionTable, readonly string[]> = {
   requests: ['RESERVED', 'SETTLED', 'UNKNOWN', 'RELEASED'],
   tool_operations: ['INTENT', 'DONE', 'FAILED', 'UNCERTAIN'],
 };
+
+type ReadMetadata = { revision: number; run_id: string | null };
+function readable(table: ProjectionTable, id: string, value: any, metadata?: ReadMetadata) {
+  return (
+    value?.id === id &&
+    value.revision === metadata?.revision &&
+    (value.runId ?? null) === metadata?.run_id &&
+    states[table].includes(value.status) &&
+    (table !== 'tasks' || (value.spec && typeof value.spec === 'object' && !Array.isArray(value.spec))) &&
+    (table !== 'requests' ||
+      (value.manifest && typeof value.manifest === 'object' && !Array.isArray(value.manifest))) &&
+    (table !== 'runs' || (typeof value.objective === 'string' && typeof value.title === 'string'))
+  );
+}
 
 /**
  * 记录投影读取问题，同时保留原始业务正文，供修复后重试。
@@ -73,7 +87,7 @@ export class ProjectionReads {
    * EN: Build SQL excluding known bad rows. table comes from the fixed table enum, and alias is for
    * internal query composition only.
    */
-  available(table: ProjectionTable, alias = table) {
+  available(table: ProjectionTable, alias: string = table) {
     return `NOT EXISTS(SELECT 1 FROM projection_read_issues_v1 p WHERE p.table_name='${table}' AND p.record_id=${alias}.id)`;
   }
   /**
@@ -108,22 +122,10 @@ export class ProjectionReads {
     try {
       const entity = this.store.get<T>(table, id);
       if (entity) {
-        const value = entity as any;
         const metadata = this.store.db.prepare(`SELECT revision,run_id FROM ${table} WHERE id=?`).get(id) as
-          | { revision: number; run_id: string | null }
+          | ReadMetadata
           | undefined;
-        if (
-          value.id !== id ||
-          value.revision !== metadata?.revision ||
-          (value.runId ?? null) !== metadata?.run_id ||
-          !states[table].includes(value.status) ||
-          (table === 'tasks' &&
-            (!value.spec || typeof value.spec !== 'object' || Array.isArray(value.spec))) ||
-          (table === 'requests' &&
-            (!value.manifest || typeof value.manifest !== 'object' || Array.isArray(value.manifest))) ||
-          (table === 'runs' && (typeof value.objective !== 'string' || typeof value.title !== 'string'))
-        )
-          throw new Error('Invalid legacy read fields');
+        if (!readable(table, id, entity, metadata)) throw new Error('Invalid legacy read fields');
         if (refresh) this.store.refreshReadProjection(table, entity);
       }
       if (retry)
@@ -143,6 +145,43 @@ export class ProjectionReads {
         .run(table, id);
       return;
     }
+  }
+  /**
+   * 按运行或指定顺序读取任务。正文、版本与归属来自同一行，读完游标后才逐项复核坏记录，
+   * 以免隔离已由其他连接修复的旧数据，也避免在迭代期间写入。
+   * EN: Read bodies and identities together in run or requested order. Recheck failures after closing
+   * the cursor, avoiding writes during iteration and stale diagnostics for concurrently repaired rows.
+   */
+  tasks(source: string | readonly string[]): Task[] {
+    const rows = this.store.db
+      .prepare(
+        `SELECT t.id,t.run_id,t.revision,t.data,t.content FROM ${
+          typeof source === 'string'
+            ? 'tasks t WHERE t.run_id=?'
+            : 'json_each(?) k CROSS JOIN tasks t ON t.id=k.value WHERE 1'
+        } AND ${this.available('tasks', 't')}${typeof source === 'string' ? ' ORDER BY t.rowid' : ''}`,
+      )
+      .iterate(typeof source === 'string' ? source : JSON.stringify(source)) as Iterable<
+      ReadMetadata & { id: string; data: string; content?: Uint8Array }
+    >;
+    const tasks: (Task | string)[] = [];
+    for (const row of rows) {
+      try {
+        const task = this.store.decodeTask(row);
+        if (readable('tasks', row.id, task, row)) {
+          tasks.push(task);
+          continue;
+        }
+      } catch (error) {
+        if ((error as { code?: string })?.code === 'ERR_SQLITE_ERROR') throw error;
+      }
+      tasks.push(row.id);
+    }
+    return tasks.flatMap((item) => {
+      if (typeof item !== 'string') return [item];
+      const current = this.read<Task>('tasks', item);
+      return current && (typeof source !== 'string' || current.runId === source) ? [current] : [];
+    });
   }
   /**
    * 区分记录不存在与记录存在但当前不可读取。

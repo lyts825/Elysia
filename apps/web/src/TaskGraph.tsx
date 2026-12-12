@@ -12,6 +12,7 @@ import { useId } from 'react';
 import type { Run, Task } from '../../../packages/contracts/src/index';
 import { Icon } from './Icon';
 import type { DetailReadState } from './DetailReadState';
+import { getTaskReadIndex } from './TaskReadIndex';
 import './task-graph.css';
 
 export type TaskGraphDetail = DetailReadState & {
@@ -64,6 +65,7 @@ export function TaskGraph({
    * EN: Incomplete task coverage prevents treating visible branches as a complete dependency graph.
    */
   const incomplete = detail.detailCoverage?.tasks.complete === false;
+  const edgesIncomplete = detail.taskPage?.edgesComplete === false;
   const pendingPlan =
     detail.run.plan && (!detail.run.authorized || detail.run.acceptedPlanVersion !== detail.run.plan.version)
       ? detail.run.plan
@@ -72,42 +74,15 @@ export function TaskGraph({
   const ended = ['DONE', 'CANCELLED'].includes(detail.run.status);
   const awaitingPlan =
     pendingPlan && !readOnly && detail.run.status === 'WAITING' && detail.run.reason === 'plan';
-  /**
-   * 兼容计划 key 与持久任务 ID 的引用，但所有展示名称仍来自本次实际读取的任务。
-   *
-   * EN: Supports plan keys and durable task IDs, but display names still come from actual tasks read now.
-   */
-  const findTask = (reference: string) =>
-    detail.tasks.find((task) => task.id === reference) ||
-    detail.tasks.find((task) => task.spec.key === reference);
-  /**
-   * 从当前边集合解析一个任务的直接前置任务，无法解析的引用忽略；返回值只用于图层级计算。
-   * EN: Resolves direct dependencies from the current edges, omitting unread references; the result serves display ranking only.
-   */
-  const dependencies = (taskId: string) =>
-    detail.edges
-      .filter((edge) => edge.taskId === taskId)
-      .map((edge) => findTask(edge.dependencyId))
-      .filter((task): task is TaskGraphDetail['tasks'][number] => !!task);
-  const ranks = new Map<string, number>();
-  const visiting = new Set<string>();
-  /**
-   * 用最长依赖路径确定显示层；缓存已求层级，遇到环只中断本次递归，不把图显示当作业务校验。
-   *
-   * EN: Uses the longest dependency path for display rank and memoizes results; cycles stop recursion only, not replace domain graph validation.
-   */
-  const rankOf = (task: TaskGraphDetail['tasks'][number]): number => {
-    const known = ranks.get(task.id);
-    if (known !== undefined) return known;
-    if (visiting.has(task.id)) return 0;
-    visiting.add(task.id);
-    const deps = dependencies(task.id);
-    const rank = deps.length ? Math.max(...deps.map(rankOf)) + 1 : 0;
-    visiting.delete(task.id);
-    ranks.set(task.id, rank);
-    return rank;
-  };
-  for (const task of tasks) rankOf(task);
+  const taskIndex = getTaskReadIndex(detail);
+  const groups = new Map<number | null, typeof tasks>();
+  for (const task of tasks) {
+    const phase = taskIndex.phase(task.id);
+    const group = groups.get(phase);
+    if (group) group.push(task);
+    else groups.set(phase, [task]);
+  }
+  const phases = [...groups.keys()].sort((a, b) => (a ?? Infinity) - (b ?? Infinity));
   const rootLabel =
     detail.run.execution?.kind === 'docker-agent'
       ? 'Agent 终端 · 执行与验收'
@@ -129,6 +104,7 @@ export function TaskGraph({
       {incomplete && (
         <p className="field-help">仅显示已读任务。记录不完整，全部依赖关系和已完成数量仍未知。</p>
       )}
+      {edgesIncomplete && <p className="field-help">部分依赖关系暂不可读，阶段按已核实记录显示。</p>}
       {pendingPlan && !incomplete && (
         <div className="graph-single">
           {awaitingPlan
@@ -145,97 +121,116 @@ export function TaskGraph({
             <div className="graph-single">
               {incomplete
                 ? '当前未能读取子任务，不能判断是否存在或已完成。'
-                : readOnly
-                  ? '已归档，未创建子任务。'
-                  : ended
-                    ? '任务已结束，未创建子任务。'
-                    : root?.phase === 'planning'
-                      ? ['READY', 'RUNNING'].includes(detail.run.status) &&
-                        ['READY', 'RUNNING'].includes(root.status)
-                        ? '正在制定计划，子任务尚未创建。'
-                        : '尚未创建子任务。'
-                      : detail.run.execution?.kind === 'docker-agent'
-                        ? '内部调度由 Agent 终端管理'
-                        : '单 Agent 执行'}
+                : detail.taskPage
+                  ? '本页没有可显示的子任务，请切换到其他页查看。'
+                  : readOnly
+                    ? '已归档，未创建子任务。'
+                    : ended
+                      ? '任务已结束，未创建子任务。'
+                      : root?.phase === 'planning'
+                        ? ['READY', 'RUNNING'].includes(detail.run.status) &&
+                          ['READY', 'RUNNING'].includes(root.status)
+                          ? '正在制定计划，子任务尚未创建。'
+                          : '尚未创建子任务。'
+                        : detail.run.execution?.kind === 'docker-agent'
+                          ? '内部调度由 Agent 终端管理'
+                          : '单 Agent 执行'}
             </div>
           )
-        : [...new Set(tasks.map((task) => ranks.get(task.id) || 0))]
-            .sort((a, b) => a - b)
-            .map((rank) => (
-              <section
-                className="graph-level"
-                key={rank}
-                aria-label={incomplete ? `已读任务分组 ${rank + 1}` : `阶段 ${rank + 1}`}
-              >
-                <h4 className="graph-rank">{incomplete ? '已读任务' : `阶段 ${rank + 1}`}</h4>
+        : phases.map((phase) => {
+            const label = incomplete ? '已读任务' : phase === null ? '阶段未知' : `阶段 ${phase}`;
+            return (
+              <section className="graph-level" key={phase ?? 'unknown'} aria-label={label}>
+                <h4 className="graph-rank">{label}</h4>
                 <ul className="graph-tasks">
-                  {tasks
-                    .filter((task) => ranks.get(task.id) === rank)
-                    .map((task) => {
-                      const names = dependencies(task.id).map((dependency) => dependency.spec.title);
-                      const status = taskStatus(task);
-                      return (
-                        <li className="graph-node" key={task.id}>
-                          <span className="graph-status" data-status={task.status.toLowerCase()}>
-                            <span className={'status-dot ' + task.status.toLowerCase()} aria-hidden="true" />
-                            {status}
-                          </span>
-                          <p
-                            className="graph-task-title"
-                            id={`${id}-${task.id}`}
-                            role="region"
-                            aria-label="任务完整名称"
-                            ref={observeReadingOverflow}
-                          >
-                            {task.spec.title}
-                          </p>
-                          {names.length > 0 && (
-                            <details className="graph-dependencies">
-                              <summary>
-                                {incomplete ? '已读依赖' : '依赖'} {names.length} 项
-                              </summary>
-                              <div
-                                className="graph-dependency-reading"
-                                role="region"
-                                aria-label="依赖任务完整名称"
-                                ref={observeReadingOverflow}
-                              >
-                                <ul>
-                                  {names.map((name, index) => (
-                                    <li key={index}>{name}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                            </details>
-                          )}
-                          {(selectTask && ['FAILED', 'CANCELLED'].includes(task.status)) ||
-                          (selectTask &&
-                            ['dependency_failed', 'no_progress'].includes(task.waitReason || '')) ? (
+                  {groups.get(phase)?.map((task) => {
+                    const dependencies = taskIndex.dependencies(task.id);
+                    return (
+                      <li className="graph-node" key={task.id}>
+                        <span className="graph-status" data-status={task.status.toLowerCase()}>
+                          <span className={'status-dot ' + task.status.toLowerCase()} aria-hidden="true" />
+                          {taskStatus(task)}
+                        </span>
+                        <p
+                          className="graph-task-title"
+                          id={`${id}-${task.id}`}
+                          role="region"
+                          aria-label="任务完整名称"
+                          ref={observeReadingOverflow}
+                        >
+                          {task.spec.title}
+                        </p>
+                        {dependencies.length > 0 && (
+                          <details className="graph-dependencies">
+                            <summary>
+                              {incomplete || edgesIncomplete ? '已列依赖' : '依赖'} {dependencies.length} 项
+                            </summary>
+                            <div
+                              className="graph-dependency-reading"
+                              role="region"
+                              aria-label="依赖任务完整名称"
+                              ref={observeReadingOverflow}
+                            >
+                              <ul>
+                                {dependencies.map(({ reference, task: dependency }) => (
+                                  <li key={reference}>
+                                    {!dependency?.title ? (
+                                      '依赖记录暂不可读'
+                                    ) : selectTask && !dependency.onPage ? (
+                                      <button
+                                        type="button"
+                                        className="text-button graph-dependency-link"
+                                        onClick={() => selectTask(dependency.id)}
+                                      >
+                                        {dependency.title}
+                                      </button>
+                                    ) : (
+                                      dependency.title
+                                    )}
+                                    {dependency?.title && !dependency.onPage && (
+                                      <span className="graph-dependency-site">
+                                        {dependency.status
+                                          ? `（其他页 · ${runStatusLabels[dependency.status]}）`
+                                          : '（其他页 · 状态未知）'}
+                                      </span>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          </details>
+                        )}
+                        {selectTask &&
+                          (['FAILED', 'CANCELLED'].includes(task.status) ||
+                            ['dependency_failed', 'no_progress'].includes(task.waitReason || '')) && (
                             <button
                               type="button"
                               className="text-button"
                               aria-describedby={`${id}-${task.id}`}
-                              onClick={() => selectTask?.(task.id)}
+                              onClick={() => selectTask(task.id)}
                             >
                               查看原因与恢复
                             </button>
-                          ) : null}
-                        </li>
-                      );
-                    })}
+                          )}
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
-            ))}
+            );
+          })}
       <small className="graph-caption">
         {incomplete
           ? '修复后重试读取，原任务与运行状态保持不变'
-          : awaitingPlan
-            ? '接受计划后按依赖顺序创建并执行子任务'
-            : pendingPlan
-              ? '保留计划供查看，子任务尚未创建'
-              : readOnly || ended
-                ? '已保存任务依赖与状态记录'
-                : '任务按依赖顺序推进'}
+          : edgesIncomplete
+            ? '根据已核实的依赖显示任务阶段'
+            : awaitingPlan
+              ? '接受计划后按依赖顺序创建并执行子任务'
+              : pendingPlan
+                ? '保留计划供查看，子任务尚未创建'
+                : readOnly || ended
+                  ? '已保存任务依赖与状态记录'
+                  : '任务按依赖顺序推进'}
       </small>
     </section>
   );

@@ -187,6 +187,14 @@ function projection(table: Table, entity: any) {
                 ? entity.dependencyBlock?.causes.length !== 0
                 : undefined,
             rateResumeAt: rateResumeAt(entity),
+            taskPageVersion: 1,
+            title: typeof entity.spec?.title === 'string' ? entity.spec.title.slice(0, 240) : undefined,
+            staleDependency:
+              Array.isArray(entity.dependencyBlock?.causes) &&
+              entity.dependencyBlock.causes.some(
+                (cause: { reason?: string } | null) => cause?.reason === 'stale_contract',
+              ),
+            rateSource: entity.rateLimit?.source,
           }
         : table === 'tool_operations'
           ? { taskId: entity.taskId, toolCallId: entity.toolCallId, name: entity.name, status: entity.status }
@@ -372,6 +380,11 @@ export class Store {
           COALESCE(json_extract(data,'$.status'),json_extract(data,'$.readModel.status')));`);
       this.db.exec(`CREATE INDEX IF NOT EXISTS scheduler_inbox_pending ON inbox(run_id)
         WHERE json_extract(data,'$.status') IS NULL OR json_extract(data,'$.status')='PENDING';`);
+      this.db.exec('CREATE INDEX IF NOT EXISTS tasks_run_page ON tasks(run_id,id)');
+      this.db.exec(`CREATE INDEX IF NOT EXISTS task_page_requests_active ON requests(run_id)
+        WHERE COALESCE(json_extract(data,'$.status'),json_extract(data,'$.readModel.status')) IN ('UNKNOWN','RESERVED');
+        CREATE INDEX IF NOT EXISTS task_page_operations_active ON tool_operations(run_id)
+        WHERE COALESCE(json_extract(data,'$.status'),json_extract(data,'$.readModel.status')) IN ('UNCERTAIN','INTENT');`);
       this.db.exec(
         'CREATE INDEX IF NOT EXISTS context_event_preview ON events(run_id,task_id,type,seq DESC);',
       );
@@ -750,6 +763,27 @@ export class Store {
   get<T>(table: Table, key: string): T | undefined {
     const row = this.statements.prepare(`SELECT data,content FROM ${table} WHERE id=?`).get(key) as any;
     return row && this.decodeRow(table, row);
+  }
+  /**
+   * 批量读取调用方选定的主键。同一批只展开一次正文，缺失项不进入结果，解码失败沿用 get 的行为。
+   * EN: Hydrate each selected key once. Missing rows are absent and decoding failures propagate as in get.
+   */
+  getMany<T>(table: Table, keys: readonly string[]): Map<string, T> {
+    const values = new Map<string, T>();
+    if (!keys.length) return values;
+    const rows = this.statements
+      .prepare(`SELECT t.id,t.data,t.content FROM json_each(?) k CROSS JOIN ${table} t ON t.id=k.value`)
+      .iterate(JSON.stringify([...new Set(keys)])) as Iterable<{
+      id: string;
+      data: string;
+      content: Uint8Array;
+    }>;
+    for (const row of rows) values.set(row.id, this.decodeRow(table, row));
+    return values;
+  }
+  /** 与单条读取共用旧任务的解码规则。 EN: Apply the same legacy hydration as an individual task read. */
+  decodeTask(row: { data: string; content?: Uint8Array }): Task {
+    return this.decodeRow('tasks', row);
   }
   /**
    * 返回跨重启保留的运行暂停原因；与实体当前 status 分开保存。

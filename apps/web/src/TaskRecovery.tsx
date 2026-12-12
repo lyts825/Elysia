@@ -9,7 +9,9 @@
 import { observeReadingOverflow } from './useOverflowFocusable';
 import { useId } from 'react';
 import type { Operation, RequestRecord, Run, Task } from '../../../packages/contracts/src/index';
+import type { DetailReadState } from './DetailReadState';
 import { modelTaskCanContinue, taskResumeReason } from './ModelSwitchGuards';
+import { getTaskReadIndex } from './TaskReadIndex';
 import { runStatusLabels } from './StatusBadge';
 import './workflow.css';
 import './task-recovery.css';
@@ -30,7 +32,7 @@ export function TaskRecovery({
   resume,
 }: {
   task: Task;
-  detail: { run: Run; tasks: Task[]; requests: RequestRecord[]; operations: Operation[] };
+  detail: DetailReadState & { run: Run; tasks: Task[]; requests: RequestRecord[]; operations: Operation[] };
   archived: boolean;
   busy: boolean;
   locate: (id: string) => void;
@@ -47,6 +49,7 @@ export function TaskRecovery({
     taskResumeReason(detail, archived, task.id) ||
     (!detail.run.authorized && task.phase !== 'planning' ? '当前任务尚未授权执行，请先完成执行确认。' : '');
   if (!canContinue && !['dependency_failed', 'no_progress'].includes(task.waitReason || '')) return null;
+  const taskIndex = getTaskReadIndex(detail);
   return (
     <section className="task-recovery" aria-label="任务恢复与依赖">
       <h4>恢复与依赖</h4>
@@ -58,44 +61,53 @@ export function TaskRecovery({
               : '依赖恢复中，等待完成；此任务无需手动恢复。'}
           </p>
           <ol className="task-recovery-sources">
-            {task.dependencyBlock?.causes.map((cause, index) => (
-              <li className="task-recovery-source" key={cause.taskId}>
-                <h5>依赖来源 {index + 1}</h5>
-                <p className="task-recovery-state" data-status={cause.status}>
-                  {cause.reason === 'stale_contract'
-                    ? `旧版约定的分支仍为「${runStatusLabels[cause.status]}」。请在当前约定下重新规划这项依赖。`
-                    : cause.waitReason === 'no_progress'
-                      ? '重复错误暂停'
-                      : runStatusLabels[cause.status]}
-                </p>
-                <details open>
-                  <summary>依赖路径 · {cause.chain.length} 项</summary>
-                  <div
-                    className="task-recovery-reading"
-                    role="region"
-                    aria-label={`依赖路径 ${index + 1}`}
-                    ref={observeReadingOverflow}
-                  >
-                    <ol>
-                      {cause.chain.map((id, chainIndex) => (
-                        <li key={`${id}:${chainIndex}`}>
-                          {detail.tasks.find((item) => item.id === id)?.spec.title || id}
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
-                </details>
-                <button type="button" className="text-button" onClick={() => locate(cause.taskId)}>
-                  定位
-                  {cause.reason === 'stale_contract'
-                    ? '旧版约定'
-                    : cause.waitReason === 'no_progress'
-                      ? '重复错误'
-                      : runStatusLabels[cause.status]}
-                  分支
-                </button>
-              </li>
-            ))}
+            {task.dependencyBlock?.causes.map((cause, index) => {
+              const source = taskIndex.anchor(cause.taskId);
+              return (
+                <li className="task-recovery-source" key={cause.taskId}>
+                  <h5>{source?.title || '依赖来源暂不可读'}</h5>
+                  <p className="task-recovery-state" data-status={cause.status}>
+                    {cause.reason === 'stale_contract'
+                      ? `旧版约定的分支仍为「${runStatusLabels[cause.status]}」。请在当前约定下重新规划这项依赖。`
+                      : cause.waitReason === 'no_progress'
+                        ? '重复错误暂停'
+                        : runStatusLabels[cause.status]}
+                  </p>
+                  <details open>
+                    <summary>依赖路径 · {cause.chain.length} 项</summary>
+                    <div
+                      className="task-recovery-reading"
+                      role="region"
+                      aria-label={`依赖路径 ${index + 1}`}
+                      ref={observeReadingOverflow}
+                    >
+                      <ol>
+                        {cause.chain.map((id, chainIndex) => {
+                          const step = taskIndex.anchor(id);
+                          return (
+                            <li key={`${id}:${chainIndex}`}>
+                              {step?.title || '路径任务记录暂不可读'}
+                              {step?.title && !step.onPage && '（其他页）'}
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    </div>
+                  </details>
+                  {source?.title && (
+                    <button type="button" className="text-button" onClick={() => locate(source.id)}>
+                      定位
+                      {cause.reason === 'stale_contract'
+                        ? '旧版约定'
+                        : cause.waitReason === 'no_progress'
+                          ? '重复错误'
+                          : runStatusLabels[cause.status]}
+                      分支
+                    </button>
+                  )}
+                </li>
+              );
+            })}
           </ol>
         </>
       )}
