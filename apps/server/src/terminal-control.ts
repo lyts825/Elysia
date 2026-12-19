@@ -25,7 +25,6 @@ import {
   TerminalConnectionHealth,
   TerminalConnectionHealthResult,
   TerminalProfileDiagnostics,
-  type TerminalAppCatalogEntry,
   type TerminalConnectionView,
   type TerminalControlOverview,
 } from '../../../packages/contracts/src/terminal-control.js';

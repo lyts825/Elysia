@@ -7,7 +7,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import path from 'node:path';
 import { AgentTerminalProfile, AppError, invariant } from '../../contracts/src/index.js';
 import { TerminalAppId, type TerminalCliInstallationPhase } from '../../contracts/src/terminal-control.js';
-import type { DockerCommandOptions, DockerCommandResult, DockerTransport } from './docker-agent.js';
+import type { DockerCommandOptions, DockerCommandResult, DockerTransport } from './docker-transport.js';
 import { TerminalResourcePool } from './terminal-resources.js';
 import type { TerminalCliCapability } from '../../contracts/src/terminal-runtime.js';
 import type { Store } from '../../storage/src/index.js';
@@ -494,8 +494,8 @@ export class DockerCliManager {
     signal?: AbortSignal,
     sponsorId?: string,
   ): Promise<TerminalCliStatus> {
-    const appId = TerminalAppId.parse(rawAppId),
-      profile = AgentTerminalProfile.parse(rawProfile);
+    TerminalAppId.parse(rawAppId);
+    const profile = AgentTerminalProfile.parse(rawProfile);
     let imageAvailable = false,
       engineAvailable = false;
     try {

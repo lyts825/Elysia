@@ -4,22 +4,12 @@
  * EN: Manages Docker-agent execution, terminal sessions, and runtime projections. Coordinates frozen settings/resources/CLI I/O/checkpoints/verification; kernel commits state and host injects bound credentials, preserving interrupted/unknown effects explicitly.
  */
 import type { Store } from '../../storage/src/index.js';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { internalGitArgs } from '../../tools/src/internal-git.js';
 import { internalGitProtection } from '../../tools/src/git-policy.js';
 import { createHash } from 'node:crypto';
-import {
-  closeSync,
-  createReadStream,
-  lstatSync,
-  openSync,
-  readSync,
-  readdirSync,
-  realpathSync,
-  promises as fs,
-} from 'node:fs';
+import { closeSync, lstatSync, openSync, readSync, readdirSync, realpathSync, promises as fs } from 'node:fs';
 import path from 'node:path';
-import { StringDecoder } from 'node:string_decoder';
 import {
   AgentTerminalProfile,
   AppError,
@@ -33,7 +23,6 @@ import {
   type TerminalConnectionBinding,
 } from '../../contracts/src/index.js';
 import { Kernel } from '../../kernel/src/index.js';
-import { antigravityTerminalCommand, claudeTerminalCommand } from '../../contracts/src/terminal-presets.js';
 import { terminalHarnessPrompt } from '../../context/src/harness.js';
 import { hash, id, now, stable } from '../../storage/src/index.js';
 import { cleanEnv, ToolGateway } from '../../tools/src/index.js';
@@ -60,386 +49,22 @@ import {
 } from './terminal-session.js';
 export type { TerminalSessionView, TerminalContinuationMode } from './terminal-session.js';
 
-export interface DockerCommandOptions {
-  /**
-   * Docker CLI 本机工作目录；容器工作目录由 create 参数单独指定。
-   * EN: Local working directory for the Docker CLI; container working directory is specified separately in create arguments.
-   */
-  cwd: string;
-  /**
-   * 通过标准输入传入 CLI，不拼接到宿主 shell 命令。
-   * EN: Passed through standard input to the CLI, never concatenated into a host shell command.
-   */
-  input?: string;
-  timeoutMs?: number;
-  outputLimit?: number;
-  signal?: AbortSignal;
-  onStdout?: (text: string) => void;
-}
-export interface DockerCommandResult {
-  exitCode: number | null;
-  stdout: string;
-  stderr: string;
-  truncated: boolean;
-  timedOut: boolean;
-}
-/**
- * 可注入的argv传输层，不使用宿主shell或继承的凭据环境。
- * EN: Injectable argv transport. No host shell or inherited credential environment.
- */
-export interface DockerTransport {
-  run(args: string[], options: DockerCommandOptions): Promise<DockerCommandResult>;
-}
-/**
- * 通过子进程执行 Docker 命令，传入明确参数和受控环境。
- * EN: Runs Docker commands as child processes using explicit arguments and a controlled environment.
- */
-export class DockerCliTransport implements DockerTransport {
-  /**
-   * 保存Docker可执行程序入口；实际命令到run时才启动，便于宿主注入受控传输。
-   * EN: Stores the Docker executable entry; commands start only in run, allowing a controlled transport to be injected.
-   */
-  constructor(private binary = 'docker') {}
-  /**
-   * 启动 Docker CLI 并收集有界输出。onStdout 接收完整的 UTF-8 流，返回值 stdout/stderr 共用原始字节预算；取消只终止本次 CLI，容器本身仍由上层按归属标签单独停止。
-   * EN: Starts the Docker CLI and captures bounded output. onStdout receives the full UTF-8 stream; returned stdout and stderr share a raw-byte budget. Abort stops only this CLI process; the owning layer separately stops the container after checking ownership labels.
-   */
-  run(args: string[], options: DockerCommandOptions): Promise<DockerCommandResult> {
-    return new Promise((resolve, reject) => {
-      options.signal?.throwIfAborted();
-      const child = spawn(this.binary, args, {
-        cwd: options.cwd,
-        env: cleanEnv(),
-        shell: false,
-        windowsHide: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
-      const decoder = new StringDecoder('utf8');
-      let stdout = '',
-        stderr = '',
-        bytes = 0,
-        truncated = false,
-        timedOut = false;
-      /**
-       * 完整stdout交给流解析器，而返回捕获按stdout/stderr共享字节预算截取；输出超限仍继续消费管道。
-       * EN: Forwards full stdout to the stream parser while bounding returned stdout and stderr with one shared byte budget; pipes continue draining after truncation.
-       */
-      const record = (value: Buffer, target: 'stdout' | 'stderr') => {
-        if (target === 'stdout') options.onStdout?.(decoder.write(value));
-        const remaining = Math.max(0, (options.outputLimit ?? 20000) - bytes);
-        bytes += value.length;
-        const text = value.subarray(0, remaining).toString('utf8');
-        if (target === 'stdout') stdout += text;
-        else stderr += text;
-        truncated ||= bytes > (options.outputLimit ?? 20000);
-      };
-      child.stdout.on('data', (value: Buffer) => record(value, 'stdout'));
-      child.stderr.on('data', (value: Buffer) => record(value, 'stderr'));
-      /**
-       * 中止本次Docker CLI子进程；容器生命周期不能由这个进程退出结果推断。
-       * EN: Stops this Docker CLI child process; its exit does not establish the container's lifecycle state.
-       */
-      const abort = () => child.kill();
-      const timer = setTimeout(() => {
-        timedOut = true;
-        abort();
-      }, options.timeoutMs ?? 12000);
-      options.signal?.addEventListener('abort', abort, { once: true });
-      /**
-       * 在启动错误和关闭回调中统一释放超时器及取消监听，避免结束后仍响应旧信号。
-       * EN: Releases the timer and abort listener from both startup-error and close paths so finished commands do not react to old signals.
-       */
-      const cleanup = () => {
-        clearTimeout(timer);
-        options.signal?.removeEventListener('abort', abort);
-      };
-      child.on('error', () => {
-        cleanup();
-        reject(
-          new AppError('DOCKER_CLI_MISSING', '未找到 Docker CLI，请安装 Docker Desktop 并启动 Linux 引擎'),
-        );
-      });
-      child.on('close', (exitCode) => {
-        cleanup();
-        const tail = decoder.end();
-        if (tail) options.onStdout?.(tail);
-        resolve({ exitCode, stdout, stderr, truncated, timedOut });
-      });
-      /**
-       * 容器可能在读完stdin前退出，这不应使服务崩溃。
-       * EN: A container that exits before consuming stdin must not crash the service.
-       */
-      child.stdin.on('error', () => {});
-      child.stdin.end(options.input ?? '');
-    });
-  }
-}
-
-/**
- * 生成受支持 CLI 的非交互命令；这些参数只在隔离容器内使用，不代替宿主授权检查。
- * EN: Builds supported non-interactive CLI commands for isolated containers; their flags do not replace host-side authorization checks.
- */
-export const defaultAgentCommand = (agent: AgentTerminalProfile['agent']): string[] => {
-  if (agent === 'codex')
-    return [
-      'codex',
-      'exec',
-      '--json',
-      '--skip-git-repo-check',
-      '--dangerously-bypass-approvals-and-sandbox',
-      '--ignore-user-config',
-      '-',
-    ];
-  if (agent === 'claude') return claudeTerminalCommand();
-  if (agent === 'antigravity') return antigravityTerminalCommand();
-  if (agent === 'dsh') return ['dsh', '--profile', 'headless', '--json', '-'];
-  if (agent === 'gemini')
-    return [
-      'gemini',
-      '-p',
-      'Complete the task supplied through standard input.',
-      '--output-format',
-      'stream-json',
-      '--approval-mode',
-      'yolo',
-    ];
-  return [];
-};
-
-/**
- * 仅持久化公开文本和粗粒度工具活动，不保留私有思考或供应商原始stderr。 将终端输出解析并投影为可展示的文本。
- * EN: Persist only public text and coarse tool activity, never private thinking or raw vendor stderr. Parses terminal output into displayable public text.
- */
-export class TerminalProjection {
-  private pending = '';
-  private redactionPending = '';
-  private output = '';
-  private bytes = 0;
-  private hasResponseText = false;
-  private lastClaudeResponseHash?: string;
-  malformed = false;
-  failed = false;
-  completed = false;
-  truncated = false;
-  sessionId?: string;
-  summary = '';
-  /**
-   * 冻结协议、公开输出预算、待脱敏值和增量回调；私有字段由协议解析白名单排除。
-   * EN: Captures the protocol, public-output budget, redaction values, and delta callback; protocol allowlists exclude private fields.
-   */
-  constructor(
-    private protocol: AgentTerminalProfile['protocol'],
-    private limit: number,
-    private secrets: string[] = [],
-    private onText?: (text: string) => void,
-  ) {}
-  /**
-   * 暂存足够长的尾部以识别跨数据块的敏感值，替换后才发送到展示与持久日志。
-   * EN: Retains a sufficiently long tail to recognize secrets split across chunks, then redacts before display and durable logging.
-   */
-  private append(text: string) {
-    this.redactionPending += text;
-    for (const secret of this.secrets.filter(Boolean))
-      this.redactionPending = this.redactionPending.split(secret).join('[已隐藏]');
-    const hold = Math.max(0, ...this.secrets.map((secret) => secret.length - 1));
-    const boundary = Math.max(0, this.redactionPending.length - hold);
-    this.emit(this.redactionPending.slice(0, boundary));
-    this.redactionPending = this.redactionPending.slice(boundary);
-  }
-  /**
-   * 按脱敏后文本的 UTF-8 字节预算截取公开输出，超限标记截断并停止扩充持久展示文本。
-   * EN: Clips public output against a UTF-8 budget after redaction; marks truncation and stops growing persisted display text at the limit.
-   */
-  private emit(text: string) {
-    const remaining = Math.max(0, this.limit - this.bytes);
-    const data = Buffer.from(text);
-    this.bytes += data.length;
-    const part = data.subarray(0, remaining).toString('utf8');
-    this.output += part;
-    this.truncated ||= data.length > remaining;
-    if (part) this.onText?.(part);
-  }
-  /**
-   * 文本协议直接投影；结构化协议按行解析，单行超限标记为 malformed 而不猜测内容。
-   * EN: Text protocols project directly; structured protocols parse complete lines and mark oversized lines malformed instead of guessing content.
-   */
-  write(text: string) {
-    if (this.protocol === 'text') {
-      this.append(text);
-      return;
-    }
-    this.pending += text;
-    let newline: number;
-    while ((newline = this.pending.indexOf('\n')) >= 0) {
-      const line = this.pending.slice(0, newline);
-      this.pending = this.pending.slice(newline + 1);
-      this.line(line);
-    }
-    if (Buffer.byteLength(this.pending) > 256000) {
-      this.malformed = true;
-      this.pending = '';
-    }
-  }
-  /**
-   * 仅采纳各协议明确的公开回复和粗粒度工具事件，不把任意 JSON 字段作为助手正文。
-   * EN: Accepts only protocol-defined public replies and coarse tool events, never arbitrary JSON fields as assistant text.
-   */
-  private line(line: string) {
-    if (!line.trim()) return;
-    if (Buffer.byteLength(line) > 256000) {
-      this.malformed = true;
-      return;
-    }
-    let event: any;
-    try {
-      event = JSON.parse(line);
-    } catch {
-      this.malformed = true;
-      return;
-    }
-    if (
-      !event ||
-      typeof event !== 'object' ||
-      typeof event[this.protocol === 'antigravity-stream-json' ? 'event' : 'type'] !== 'string'
-    ) {
-      this.malformed = true;
-      return;
-    }
-    if (this.protocol === 'codex-jsonl') {
-      if (event.type === 'thread.started' && typeof event.thread_id === 'string')
-        this.sessionId = event.thread_id;
-      if (event.type === 'turn.completed') this.completed = true;
-      if (['error', 'turn.failed'].includes(event.type)) this.failed = true;
-      if (
-        event.type === 'item.completed' &&
-        event.item?.type === 'agent_message' &&
-        typeof event.item.text === 'string'
-      ) {
-        this.summary = event.item.text;
-        this.append(event.item.text);
-      } else if (
-        event.type === 'item.completed' &&
-        ['command_execution', 'file_change', 'mcp_tool_call'].includes(event.item?.type)
-      )
-        this.append(`[${event.item.type} · ${event.item.status ?? '已记录'}]\n`);
-    } else if (this.protocol === 'antigravity-stream-json') {
-      if (event.event === 'init' && typeof event.conversation_id === 'string')
-        this.sessionId = event.conversation_id;
-      if (event.event === 'step_update') {
-        const step = event.step_update;
-        if (!step || typeof step !== 'object') {
-          this.malformed = true;
-          return;
-        }
-        // 仅接收公开回复增量；工具详情、子代理和思考内容不投影。
-        // EN: Accept only public response deltas, excluding tool details, subagents and thinking.
-        if (step.step_type === 'agent_response' && typeof step.text_delta === 'string') {
-          this.hasResponseText ||= !!step.text_delta;
-          this.append(step.text_delta);
-        } else if (step.step_type === 'tool' && step.state === 'DONE') {
-          this.append(
-            `[tool · ${typeof step.tool_name === 'string' ? step.tool_name.slice(0, 100) : '已记录'}]\n`,
-          );
-        }
-      }
-      if (event.event === 'result') {
-        const result = event.result;
-        if (!result || typeof result !== 'object' || typeof result.status !== 'string') {
-          this.malformed = true;
-          return;
-        }
-        this.completed = result.status === 'SUCCESS';
-        this.failed ||= !this.completed;
-        if (typeof result.response === 'string') {
-          this.summary = result.response;
-          if (!this.hasResponseText) this.append(result.response);
-        }
-      }
-    } else if (this.protocol === 'claude-stream-json') {
-      if (event.type === 'system' && typeof event.session_id === 'string') this.sessionId = event.session_id;
-      if (event.type === 'assistant') {
-        if (!Array.isArray(event.message?.content)) {
-          this.malformed = true;
-          return;
-        }
-        const response = event.message.content
-          .filter((part: any) => part?.type === 'text' && typeof part.text === 'string')
-          .map((part: any) => part.text)
-          .join('');
-        if (response) this.lastClaudeResponseHash = createHash('sha256').update(response).digest('hex');
-        for (const part of event.message?.content ?? []) {
-          if (part?.type === 'text' && typeof part.text === 'string') {
-            this.hasResponseText ||= !!part.text;
-            this.append(part.text);
-          } else if (part?.type === 'tool_use')
-            this.append(`[tool · ${typeof part.name === 'string' ? part.name.slice(0, 100) : '已记录'}]\n`);
-        }
-      }
-      if (event.type === 'result') {
-        this.completed = event.subtype === 'success' && event.is_error !== true;
-        this.failed ||= !this.completed;
-        if (typeof event.result === 'string') {
-          this.summary = event.result;
-          if (createHash('sha256').update(event.result).digest('hex') !== this.lastClaudeResponseHash)
-            this.append(event.result + '\n');
-        }
-      }
-    } else if (this.protocol === 'gemini-stream-json') {
-      if (event.type === 'init' && typeof event.session_id === 'string') this.sessionId = event.session_id;
-      if (event.type === 'message' && event.role === 'assistant' && typeof event.content === 'string')
-        this.append(event.content);
-      if (event.type === 'tool_use')
-        this.append(
-          `[tool · ${typeof event.tool_name === 'string' ? event.tool_name.slice(0, 100) : '已记录'}]\n`,
-        );
-      if (event.type === 'result') {
-        this.completed = event.status === 'success';
-        this.failed ||= !this.completed;
-        this.summary = this.output + this.redactionPending;
-      }
-      if (event.type === 'error' && event.severity !== 'warning') this.failed = true;
-    } else {
-      if (event.type === 'session' && typeof event.sessionId === 'string') this.sessionId = event.sessionId;
-      if (event.type === 'text' && typeof event.text === 'string') this.append(event.text);
-      if (event.type === 'final' && typeof event.text === 'string') {
-        this.completed = true;
-        this.summary = event.text;
-        this.append(event.text + '\n');
-      }
-      if (
-        event.type === 'error' ||
-        (event.type === 'status' && event.phase === 'turn_end' && event.reason !== 'completed')
-      )
-        this.failed = true;
-      if (event.type === 'tool_call')
-        this.append(`[tool · ${typeof event.tool === 'string' ? event.tool.slice(0, 100) : '已记录'}]\n`);
-    }
-  }
-  /**
-   * 排空最后一行和脱敏缓冲，校验可保存的 sessionId，并限制摘要长度。
-   * EN: Drains the final line and redaction tail, validates a persistable session ID, and bounds the summary length.
-   */
-  finish() {
-    if (this.protocol !== 'text' && this.pending.trim()) this.line(this.pending);
-    this.pending = '';
-    this.emit(this.redactionPending);
-    this.redactionPending = '';
-    if (this.protocol === 'text') {
-      this.completed = !!this.output.trim();
-      this.summary = this.output;
-    }
-    for (const secret of this.secrets.filter(Boolean))
-      this.summary = this.summary.split(secret).join('[已隐藏]');
-    if (
-      this.sessionId &&
-      (!/^[A-Za-z0-9_.:-]{1,200}$/.test(this.sessionId) ||
-        this.secrets.some((secret) => secret && this.sessionId!.includes(secret)))
-    )
-      this.sessionId = undefined;
-    this.summary = this.summary.slice(0, 8000);
-    return this.output;
-  }
-}
+import {
+  DockerCliTransport,
+  type DockerCommandOptions,
+  type DockerCommandResult,
+  type DockerTransport,
+} from './docker-transport.js';
+import { TerminalProjection } from './terminal-projection.js';
+import { contained, workspaceManifest, workspaceManifestSync } from './terminal-workspace-manifest.js';
+export {
+  DockerCliTransport,
+  defaultAgentCommand,
+  type DockerCommandOptions,
+  type DockerCommandResult,
+  type DockerTransport,
+} from './docker-transport.js';
+export { TerminalProjection } from './terminal-projection.js';
 
 type TerminalResult = {
   operationId: string;
@@ -451,49 +76,6 @@ type TerminalResult = {
   exitCode: number | null;
   sessionId?: string;
   truncated: boolean;
-};
-const excludedDirectories = new Set([
-  '.git',
-  'node_modules',
-  '.elysia-runtime',
-  '.local-qa',
-  '.local-tests',
-  '.tmp',
-  '.cache',
-  '__pycache__',
-]);
-/**
- * 排除本地.env凭据文件，但保留可作为项目说明的.env.example模板。
- * EN: Excludes local .env credential files while retaining .env.example templates as project inputs.
- */
-const excludedFile = (name: string) =>
-  name === '.env' || (name.startsWith('.env.') && name !== '.env.example');
-const SNAPSHOT_FILES = 5000,
-  SNAPSHOT_BYTES = 256 * 1024 * 1024;
-type ManifestFile = { path: string; size: number; hash: string };
-type WorkspaceManifest = {
-  version: 1;
-  excludedDirectories: string[];
-  excludesLocalEnvironment: true;
-  files: ManifestFile[];
-};
-/**
- * 按英文路径序形成稳定文件清单，并记录排除规则，供复制前后和验收阶段复核同一业务字节集合。
- * EN: Builds a stable path-sorted manifest with exclusion rules, allowing copies and acceptance to verify the same set of business bytes.
- */
-const manifest = (files: ManifestFile[]): WorkspaceManifest => ({
-  version: 1,
-  excludedDirectories: [...excludedDirectories].sort(),
-  excludesLocalEnvironment: true,
-  files: files.sort((a, b) => a.path.localeCompare(b.path, 'en')),
-});
-/**
- * 以相对路径判断目录包含关系，拒绝绝对回退或父目录逃逸，不依赖容易误判的字符串前缀。
- * EN: Checks containment using relative paths, rejecting absolute fallbacks and parent traversal rather than relying on ambiguous string prefixes.
- */
-const contained = (root: string, filename: string) => {
-  const relative = path.relative(root, filename);
-  return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
 };
 export interface DockerAgentCheck {
   available: boolean;
@@ -697,131 +279,6 @@ export class DockerAgentService {
     );
   }
   /**
-   * 对业务文件生成稳定摘要清单，排除凭据和内部目录并拒绝符号链接。 读取前后比较文件身份和时间，变化时拒绝生成证据；清单总量受文件数和字节上限约束。
-   * EN: Builds a stable digest manifest of business files, excluding credentials and internal directories and rejecting symlinks. File identity and timestamps are compared around reads; detected changes reject evidence. File count and total bytes are bounded.
-   */
-  private async workspaceManifest(directory: string, signal: AbortSignal): Promise<WorkspaceManifest> {
-    const root = await fs.realpath(directory),
-      files: ManifestFile[] = [];
-    let bytes = 0,
-      entries = 0;
-    /**
-     * 异步递归核验工作区目录和普通文件，按上限读取并计算摘要；链接、特殊文件或读取期间变化会拒绝清单。
-     * EN: Asynchronously traverses workspace directories and regular files, hashing within bounds; symlinks, special files, or detected read-time changes reject the manifest.
-     */
-    const visit = async (folder: string) => {
-      for (const entry of (await fs.readdir(folder, { withFileTypes: true })).sort((a, b) =>
-        a.name.localeCompare(b.name, 'en'),
-      )) {
-        signal.throwIfAborted();
-        if (excludedDirectories.has(entry.name) || excludedFile(entry.name)) continue;
-        invariant(++entries <= 10000, 'TERMINAL_SNAPSHOT_LIMIT', '初始资料或工作区目录过多，请缩小项目范围');
-        const filename = path.join(folder, entry.name),
-          before = await fs.lstat(filename);
-        invariant(
-          !before.isSymbolicLink() && contained(root, await fs.realpath(filename)),
-          'TERMINAL_SNAPSHOT_LINK',
-          'Agent 终端快照不支持符号链接，请移除链接或使用 API 执行',
-        );
-        if (before.isDirectory()) {
-          await visit(filename);
-          continue;
-        }
-        invariant(before.isFile(), 'TERMINAL_SNAPSHOT_FILE', 'Agent 终端快照仅支持普通文件和目录');
-        bytes += before.size;
-        invariant(
-          files.length < SNAPSHOT_FILES && bytes <= SNAPSHOT_BYTES,
-          'TERMINAL_SNAPSHOT_LIMIT',
-          'Agent 终端资料上限为 5000 文件、256 MiB，请缩小项目范围',
-        );
-        const digest = createHash('sha256');
-        for await (const chunk of createReadStream(filename, { highWaterMark: 65536, signal }))
-          digest.update(chunk);
-        const after = await fs.lstat(filename);
-        invariant(
-          before.size === after.size &&
-            before.mtimeMs === after.mtimeMs &&
-            before.ctimeMs === after.ctimeMs &&
-            before.ino === after.ino,
-          'TERMINAL_SNAPSHOT_CHANGED',
-          '项目文件正在变化，请等待保存完成后重试',
-        );
-        files.push({
-          path: path.relative(root, filename).split(path.sep).join('/'),
-          size: before.size,
-          hash: digest.digest('hex'),
-        });
-      }
-    };
-    await visit(root);
-    return manifest(files);
-  }
-  /**
-   * 同步验收阶段的文件清单核验，复用异步快照的忽略项/上限，保证最终事务内再次确认字节。
-   * EN: Synchronously verifies the file manifest during acceptance using the same exclusions and limits as asynchronous snapshots, checking bytes again inside the final transaction.
-   */
-  private workspaceManifestSync(directory: string): WorkspaceManifest {
-    const files: ManifestFile[] = [];
-    let bytes = 0,
-      entries = 0;
-    /**
-     * 同步执行验收所需的完整清单遍历，以相同排除规则和大小上限在最终事务中再次核对工作区。
-     * EN: Performs the complete synchronous acceptance scan with the same exclusions and size limits, rechecking the workspace inside the final transaction.
-     */
-    const visit = (folder: string) => {
-      for (const entry of readdirSync(folder, { withFileTypes: true }).sort((a, b) =>
-        a.name.localeCompare(b.name, 'en'),
-      )) {
-        if (excludedDirectories.has(entry.name) || excludedFile(entry.name)) continue;
-        invariant(++entries <= 10000, 'TERMINAL_SNAPSHOT_LIMIT', '工作区目录过多，请缩小项目范围');
-        const filename = path.join(folder, entry.name),
-          before = lstatSync(filename);
-        invariant(
-          !before.isSymbolicLink(),
-          'TERMINAL_SNAPSHOT_LINK',
-          '验收工作区包含符号链接，请使用实际文件',
-        );
-        if (before.isDirectory()) {
-          visit(filename);
-          continue;
-        }
-        invariant(before.isFile(), 'TERMINAL_SNAPSHOT_FILE', '验收工作区包含非普通文件');
-        bytes += before.size;
-        invariant(
-          files.length < SNAPSHOT_FILES && bytes <= SNAPSHOT_BYTES,
-          'TERMINAL_SNAPSHOT_LIMIT',
-          'Agent 终端资料上限为 5000 文件、256 MiB，请缩小项目范围',
-        );
-        const descriptor = openSync(filename, 'r'),
-          digest = createHash('sha256'),
-          buffer = Buffer.allocUnsafe(65536);
-        try {
-          let length: number;
-          while ((length = readSync(descriptor, buffer, 0, buffer.length, null)) > 0)
-            digest.update(buffer.subarray(0, length));
-        } finally {
-          closeSync(descriptor);
-        }
-        const after = lstatSync(filename);
-        invariant(
-          before.size === after.size &&
-            before.mtimeMs === after.mtimeMs &&
-            before.ctimeMs === after.ctimeMs &&
-            before.ino === after.ino,
-          'TERMINAL_SNAPSHOT_CHANGED',
-          '工作区正在变化，请等待保存完成后重试',
-        );
-        files.push({
-          path: path.relative(directory, filename).split(path.sep).join('/'),
-          size: before.size,
-          hash: digest.digest('hex'),
-        });
-      }
-    };
-    visit(directory);
-    return manifest(files);
-  }
-  /**
    * 无 Git 基线任务首次执行前复制项目资料到独占 staging，核对源/副本清单后才替换空工作区。 building/ready 标记区分中断与完成；已有内容或未知中断标记必须人工处理，不能覆盖成半份快照。
    * EN: Before the first run without a Git baseline, copies project inputs into exclusive staging and compares source and copy manifests before replacing the empty workspace. Building and ready markers distinguish interruption from completion; existing content or unknown crash markers require manual handling rather than accepting a partial snapshot.
    */
@@ -879,7 +336,7 @@ export class DockerAgentService {
     await fs.mkdir(staging, { mode: 0o700 });
     let published = false;
     try {
-      const initial = await this.workspaceManifest(source, signal);
+      const initial = await workspaceManifest(source, signal);
       for (const file of initial.files) {
         signal.throwIfAborted();
         const sourceFile = path.join(source, file.path),
@@ -892,8 +349,8 @@ export class DockerAgentService {
         await fs.mkdir(path.dirname(target), { recursive: true });
         await fs.copyFile(sourceFile, target);
       }
-      const copied = await this.workspaceManifest(staging, signal),
-        currentSource = await this.workspaceManifest(source, signal);
+      const copied = await workspaceManifest(staging, signal),
+        currentSource = await workspaceManifest(source, signal);
       invariant(
         stable(initial) === stable(copied) && stable(initial) === stable(currentSource),
         'TERMINAL_SNAPSHOT_CHANGED',
@@ -997,7 +454,7 @@ export class DockerAgentService {
       return hash(stable([staged, unstaged, untracked]));
     }
     try {
-      const actual = hash(stable(this.workspaceManifestSync(task.workspace)));
+      const actual = hash(stable(workspaceManifestSync(task.workspace)));
       invariant(
         !evidenceHash || actual === evidenceHash,
         'TERMINAL_WORKSPACE_CHANGED',
@@ -2517,7 +1974,7 @@ export class DockerAgentService {
       );
       if (task.baseline) terminalResult.diffArtifactId = (await this.gateway.diff(task, signal)).id;
       else {
-        const files = await this.workspaceManifest(task.workspace!, signal);
+        const files = await workspaceManifest(task.workspace!, signal);
         invariant(
           files.files.length > 0,
           'TERMINAL_WORKSPACE_EMPTY',
@@ -2741,7 +2198,7 @@ export class DockerAgentService {
         'TERMINAL_WORKSPACE_EVIDENCE',
         '无 Git 任务缺少实际文件清单，不能只凭终端日志验收',
       );
-      const files = await this.workspaceManifest(task.workspace!, new AbortController().signal);
+      const files = await workspaceManifest(task.workspace!, new AbortController().signal);
       invariant(
         hash(stable(files)) ===
           this.store.require<Artifact>('artifacts', result.workspaceManifestArtifactId).hash,
@@ -2913,7 +2370,7 @@ export class DockerAgentService {
         truncated: previous?.truncated ?? false,
       };
       if (!task.baseline) {
-        const files = await this.workspaceManifest(task.workspace!, new AbortController().signal);
+        const files = await workspaceManifest(task.workspace!, new AbortController().signal);
         invariant(
           files.files.length > 0,
           'TERMINAL_WORKSPACE_EMPTY',
