@@ -3,6 +3,7 @@
  * 对完整项目请求账本统计并维护派生 epoch/快照，批次可取消且隔离坏记录；预留量不冒充实测，币种和未知费用分别保留。
  * EN: Aggregates project usage and registers read endpoints. Aggregates complete project ledgers with derived epochs/snapshots, cancellable batches and damage isolation; reservations are not observations and currencies/unknown costs remain separate.
  */
+import { addCurrencyCost } from '../../../packages/contracts/src/usage-costs.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { AppError, Status, type Project, type RequestRecord } from '../../../packages/contracts/src/index.js';
@@ -105,27 +106,13 @@ function add(totals: ProjectUsageTotals, row?: Ledger) {
     totals.tokenUnknownCount++;
     totals.tokenComplete = false;
   }
-  if (
-    row.status === 'SETTLED' &&
-    row.usage?.cost != null &&
-    ['USD', 'CNY'].includes(row.priceCurrency ?? '')
-  ) {
-    const currency = row.priceCurrency as 'USD' | 'CNY';
-    let fee = totals.costs.find((value) => value.currency === currency);
-    if (!fee) {
-      fee = { currency, amount: 0, requestCount: 0 };
-      totals.costs.push(fee);
-    }
-    fee.amount += row.usage.cost;
-    fee.requestCount++;
-  } else {
+  const fee =
+    row.status === 'SETTLED' ? addCurrencyCost(totals.costs, row.priceCurrency, row.usage?.cost) : 'unknown';
+  if (fee === 'unknown') {
     totals.costUnknownCount++;
     totals.costComplete = false;
   }
-  if (
-    !Number.isFinite(totals.inputTokens + totals.outputTokens) ||
-    totals.costs.some((fee) => !Number.isFinite(fee.amount))
-  )
+  if (!Number.isFinite(totals.inputTokens + totals.outputTokens) || fee === 'overflow')
     throw new AppError(
       'PROJECT_USAGE_METRIC_LIMIT',
       '统计数值超出支持范围，请检查请求记录后刷新',

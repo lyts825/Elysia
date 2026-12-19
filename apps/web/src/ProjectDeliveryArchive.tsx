@@ -565,7 +565,7 @@ export function ProjectDeliveryArchive({
   revision?: number;
   onSaved?: () => void;
 }) {
-  const { api, apiUrl } = useSurfaceClient();
+  const { api } = useSurfaceClient();
   const [archive, setArchive] = useState<Archive | null>(),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');

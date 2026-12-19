@@ -12,7 +12,6 @@ import { Pagination } from './Pagination';
 import { StatusBadge, statusTone, runStatusLabels } from './StatusBadge';
 import { OverflowMenu } from './OverflowMenu';
 import { Notice, NoticeStack } from './Notice';
-import { ToolReviewPanel } from './ToolReviewPanel';
 import React, { Activity, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
@@ -111,7 +110,10 @@ import {
   replyReceiptPayload,
   type ReplyReceipt,
 } from './ReplyReceipt';
-import { RecordHistory } from './RecordHistory';
+const RunArtifactsPanel = deferredPanel(
+  () => import('./RunArtifactsPanel').then((module) => module.RunArtifactsPanel),
+  '产物与核验',
+);
 import { taskCenterDestination, type TaskCenterTarget } from './TaskCenterNavigation';
 import type { RecordPage, RunListItem } from '../../../packages/contracts/src/run-reads';
 const TerminalRuntimePanel = deferredPanel(
@@ -143,8 +145,6 @@ import type {
   ContextSnapshot,
 } from '../../../packages/contracts/src/index';
 import { Icon } from './Icon';
-import { EmptyArtwork } from './Brand';
-import { EmptyState } from './EmptyState';
 import { Modal, ModalErrorContext } from './Modal';
 import { WorkspaceHome } from './WorkspaceHome';
 import { projectBoardKey, readProjectBoardDraft, writeProjectBoardDraft } from './ProjectBoardDraft';
@@ -211,7 +211,6 @@ const ModelSwitchModal = deferredPanel(
 import { ComposerModelControl } from './ComposerModelControl';
 import { useContextPreview } from './useContextPreview';
 import { PlanAlignmentLoader } from './PlanAlignmentLoader';
-const ContextMeter = deferredPanel(() => import('./ContextWindow').then((m) => m.ContextMeter), '上下文');
 const ContextWindowModal = deferredPanel(
   () => import('./ContextWindow').then((m) => m.ContextWindowModal),
   '上下文设置',
@@ -226,22 +225,17 @@ const ReadinessPanel = deferredPanel(
 );
 import { contextPolicyLabel } from './ContextLabel';
 import { validContextPolicy } from './ContextPolicyEditor';
-const TaskGraph = deferredPanel(() => import('./TaskGraph').then((m) => m.TaskGraph), '任务图');
-const PeerReviewPanel = deferredPanel(
-  () => import('./PeerReviewPanel').then((m) => m.PeerReviewPanel),
-  '模型评审',
+const RunParticipants = deferredPanel(
+  () => import('./RunParticipants').then((m) => m.RunParticipants),
+  '任务与代理',
 );
-const TaskRecovery = deferredPanel(() => import('./TaskRecovery').then((m) => m.TaskRecovery), '分支恢复');
-import { agentOrder } from './agentOrder';
 import {
   archiveFeedback,
   currentQuestions,
   currentQuestionsReadNotice,
   getRunFeedback,
   hasRunRateWait,
-  rateWaitText,
 } from './RunFeedback';
-import { getTaskReadIndex, taskProgress } from './TaskReadIndex';
 import { detailReadReason, type RunDetail as Detail } from './DetailReadState';
 import { DetailReadNotice } from './DetailReadNotice';
 import type { RunStopCurrentResult } from '../../../packages/contracts/src/run-reads';
@@ -274,21 +268,6 @@ function readIssueFor(error: unknown, request: number, runId?: string): ReadIssu
     runId,
   };
 }
-const reasons: Record<string, string> = {
-  subscription_limit: 'ChatGPT 订阅额度受限，请在模型设置中管理用量',
-  plan: '等待接受计划',
-  user: '等待你的回答',
-  children: '等待子任务',
-  paused: '已暂停',
-  interrupted: '服务中断，等待恢复',
-  verification: '副作用待核验',
-  limit: '达到运行上限',
-  peer_review_limit: '评审轮次已用完，查看意见并新建任务继续',
-  rate_limit: '等待账号额度',
-  background_job: '后台命令执行中',
-  dependency_failed: '依赖受阻，请查看来源分支',
-  no_progress: '相同工具错误重复发生，已暂停此代理',
-};
 /**
  * 一个原生或终端入口的完整工作台。客户端由 Context 固定，导航、草稿、分页与流状态
  * 均属于该入口；外层 Activity 隐藏入口时保留 React 状态，读取 effect 会停止并在返回后恢复。
@@ -721,12 +700,18 @@ function App({
    * 汇总副作用核验的只读原因；只有未结束、未归档且仍 UNCERTAIN 的操作可提交。
    * EN: Collect verification read-only reasons; submit only for non-ended/non-archived runs with an operation still UNCERTAIN.
    */
+  const verificationDisabledReason =
+    detailReadOnlyReason ||
+    (legacyTerminal
+      ? '旧终端记录仅供查看，请在 Agent 终端入口创建新任务。'
+      : archived
+        ? '请先恢复归档记录，再提交核验决定。'
+        : ['DONE', 'CANCELLED'].includes(detail?.run.status || '')
+          ? '任务已结束，核验记录仅供查看。'
+          : '');
   const decisionDisabledReason = (operation: Operation) => {
-    if (detailReadOnlyReason) return detailReadOnlyReason;
-    if (legacyTerminal) return '旧终端记录仅供查看，请在 Agent 终端入口创建新任务。';
-    if (archived) return '请先恢复归档记录，再提交核验决定。';
+    if (verificationDisabledReason) return verificationDisabledReason;
     if (
-      ['DONE', 'CANCELLED'].includes(detail?.run.status || '') ||
       ['DONE', 'CANCELLED'].includes(detail?.tasks.find((task) => task.id === operation.taskId)?.status || '')
     )
       return '任务已结束，核验记录仅供查看。';
@@ -2499,11 +2484,12 @@ function App({
    */
   const feedbackAction = () => {
     switch (feedback?.action) {
+      case 'usage':
       case 'artifacts':
         setPreviewOpen(false);
         setDetailsCollapsed(false);
         setDetailsDrawerOpen(true);
-        setTab('artifacts');
+        setTab(feedback.action);
         void loadDetailedSummary();
         break;
       case 'plan':
@@ -3294,6 +3280,7 @@ function App({
                     />
                     {
                       {
+                        usage: '核验请求用量',
                         artifacts: detail.run.status === 'DONE' ? '查看产物' : '查看待核验操作',
                         plan: '查看计划',
                         reply: '补充回答',
@@ -4512,331 +4499,65 @@ function App({
                     }}
                   />
                   <MotionContent className="detail-content" motionKey={tab}>
-                    {(tab === 'tasks' || tab === 'agents') && detail.taskPage && (
-                      <Pagination
-                        label="代理分页"
-                        busy={agentPaging}
-                        summary={
-                          <>
-                            本页 {detail.agents.length} · 共 {detail.taskPage.total} 个代理（含总代理和上级）
-                          </>
-                        }
-                      >
-                        <button
-                          className="secondary"
-                          disabled={agentPaging || !detail.taskPage.after}
-                          onClick={() => void changeAgentPage(detail.taskPage!.previousCursor ?? '')}
-                        >
-                          上一页
-                        </button>
-                        <button
-                          className="secondary"
-                          disabled={agentPaging || !detail.taskPage.nextCursor}
-                          onClick={() => void changeAgentPage(detail.taskPage!.nextCursor!)}
-                        >
-                          下一页
-                        </button>
-                      </Pagination>
-                    )}
-                    {tab === 'tasks' && (
-                      <>
-                        {detail.run.contract.peerReview && <PeerReviewPanel run={detail.run} />}
-                        <ToolReviewPanel run={detail.run} events={detail.events} />
-                        <div className="panel-heading">
-                          <h3>执行拓扑</h3>
-                          <span>{taskProgress(detail)}</span>
-                        </div>
-                        <TaskGraph
-                          detail={detail}
-                          archived={archived || legacyTerminal}
-                          selectTask={openTaskDetails}
-                        />
-                        <div className="panel-heading">
-                          <h3>任务列表</h3>
-                          <span>按任务查看进度与结果</span>
-                        </div>
-                        {detail.tasks.map((t) => (
-                          <div
-                            className="task-detail"
-                            key={t.id}
-                            tabIndex={-1}
-                            ref={(element) => {
-                              if (!element) taskDetailRefs.current.delete(t.id);
-                              else {
-                                taskDetailRefs.current.set(t.id, element);
-                                focusPendingTask(t.id, element);
-                              }
-                            }}
-                          >
-                            <div>
-                              <strong>{t.spec.title}</strong>
-                              <StatusBadge
-                                tone={statusTone(t.status)}
-                                label={runStatusLabels[t.status] || t.status}
-                              />
-                            </div>
-                            <p>
-                              {t.waitReason === 'rate_limit'
-                                ? rateWaitText(
-                                    t,
-                                    !archived &&
-                                      (detail.run.limits.scheduling !== 'async' ||
-                                        t.contractVersion === detail.run.contract.version) &&
-                                      (['READY', 'RUNNING'].includes(detail.run.status) ||
-                                        detail.run.reason === 'rate_limit'),
-                                    feedbackTime,
-                                    getTaskReadIndex(detail).dependencyReadiness(t.id),
-                                  )
-                                : t.waitReason
-                                  ? reasons[t.waitReason] || t.waitReason
-                                  : t.spec.objective}
-                            </p>
-                            {t.status === 'FAILED' &&
-                              typeof t.result === 'object' &&
-                              t.result !== null &&
-                              'error' in t.result &&
-                              typeof t.result.error === 'string' && (
-                                <p className="task-failure" role="alert">
-                                  {t.result.error}
-                                </p>
-                              )}
-                            {(modelTaskCanContinue(t) || t.waitReason === 'dependency_failed') && (
-                              <TaskRecovery
-                                task={t}
-                                detail={detail}
-                                archived={runReadOnly}
-                                busy={busy}
-                                locate={openTaskDetails}
-                                resume={(id) => void runAction('resume_task', id)}
-                              />
-                            )}
-                            <small>
-                              {t.spec.providerId} · 深度 {t.depth}
-                            </small>
-                            {t.baseline && <code title={t.baseline}>基线 {t.baseline.slice(0, 10)}</code>}
-                            <button
-                              className="agent-preview-button"
-                              onClick={() => {
-                                setArtifactView(null);
-                                setPreviewTaskId(t.id);
-                                setPreviewOpen(true);
-                              }}
-                            >
-                              预览此代理的工作 ↗
-                            </button>
-                            {t.workspace && (
-                              <p className="path-text" title={t.workspace}>
-                                {t.workspace}
-                              </p>
-                            )}
-                            {Boolean(t.result) && (
-                              <details>
-                                <summary>查看结果</summary>
-                                <pre>{JSON.stringify(t.result, null, 2)}</pre>
-                              </details>
-                            )}
-                          </div>
-                        ))}
-                      </>
-                    )}
-                    {tab === 'agents' && (
-                      <>
-                        <div className="panel-heading">
-                          <h3>{isChat ? '会话模型' : '代理责任树'}</h3>
-                          <span>
-                            {detail.taskPage?.total ?? detail.agents.length}/
-                            {detail.run.limits.maxAgents ?? '不限'}
-                          </span>
-                        </div>
-                        {agentOrder(detail.agents).map((a) => {
-                          const task = detail.tasks.find((t) => t.id === a.taskId);
-                          const switchReason = legacyTerminal
-                            ? '旧终端记录仅供查看。'
-                            : modelSwitchReason(detail, archived, a.taskId);
-                          const continueReason = legacyTerminal
-                            ? '旧终端记录仅供查看。'
-                            : taskResumeReason(detail, archived, a.taskId);
-                          return (
-                            <div
-                              className="agent-card"
-                              key={a.id}
-                              style={{ marginLeft: (task?.depth || 0) * 14 }}
-                            >
-                              <div className="agent-avatar">
-                                <Icon name={task?.spec.role === 'coordinator' ? 'spark' : 'tree'} size={18} />
-                              </div>
-                              <div>
-                                <strong>
-                                  {task?.spec.role === 'coordinator'
-                                    ? isChat
-                                      ? '助手'
-                                      : '总代理'
-                                    : task?.spec.title ||
-                                      (detail.detailCoverage?.tasks.complete === false
-                                        ? '任务记录暂不可读'
-                                        : '代理')}
-                                </strong>
-                                <p>
-                                  {a.providerBinding.label} · {a.providerBinding.model}
-                                  {a.providerBinding.reasoningEffort
-                                    ? ` · ${a.providerBinding.reasoningEffort}`
-                                    : ''}
-                                </p>
-                                <small>独立会话 {a.sessionId.slice(0, 8)}</small>
-                                <ContextMeter
-                                  projection={detail.contexts?.find((item) => item.agentId === a.id)}
-                                  disabled={busy || runReadOnly || summaryLoading}
-                                  open={() => void openContext(a.id)}
-                                />
-                                <button
-                                  className="agent-preview-button"
-                                  disabled={busy || !!switchReason}
-                                  title={switchReason || '为此代理选择模型'}
-                                  onClick={() => setModal('model:' + a.id)}
-                                >
-                                  切换模型
-                                </button>
-                                {task && modelTaskCanContinue(task) && (
-                                  <button
-                                    className="agent-preview-button"
-                                    disabled={
-                                      busy ||
-                                      !!continueReason ||
-                                      (!detail.run.authorized && task.phase !== 'planning')
-                                    }
-                                    onClick={() => void runAction('resume_task', task.id)}
-                                    title={continueReason || '仅恢复此代理，累计预算保持'}
-                                  >
-                                    继续此代理
-                                  </button>
-                                )}
-                                {switchReason && <small className="model-switch-help">{switchReason}</small>}
-                                {!isChat && (
-                                  <button
-                                    className="agent-preview-button"
-                                    onClick={() => {
-                                      setArtifactView(null);
-                                      setPreviewTaskId(a.taskId);
-                                      setPreviewOpen(true);
-                                    }}
-                                  >
-                                    查看工作预览 ↗
-                                  </button>
-                                )}
-                              </div>
-                              <span className={'status-dot ' + a.status.toLowerCase()} />
-                            </div>
-                          );
-                        })}
-                        <div className="info-note">
-                          {isChat
-                            ? '独立会话不绑定项目；后续回复使用当前会话模型。'
-                            : '每个实例独立保存会话、工具操作和工作目录。'}
-                          {detail.run.execution?.kind === 'docker-agent'
-                            ? 'Docker 终端使用冻结的配置和独立容器。'
-                            : '账号共享并发与速率额度。'}
-                        </div>
-                      </>
+                    {(tab === 'tasks' || tab === 'agents') && (
+                      <RunParticipants
+                        detail={detail}
+                        tab={tab}
+                        archived={archived}
+                        legacyTerminal={legacyTerminal}
+                        runReadOnly={runReadOnly}
+                        busy={busy}
+                        summaryLoading={summaryLoading}
+                        agentPaging={agentPaging}
+                        changeAgentPage={changeAgentPage}
+                        feedbackTime={feedbackTime}
+                        openTaskDetails={openTaskDetails}
+                        registerTask={(id, element) => {
+                          if (!element) taskDetailRefs.current.delete(id);
+                          else {
+                            taskDetailRefs.current.set(id, element);
+                            focusPendingTask(id, element);
+                          }
+                        }}
+                        openContext={openContext}
+                        switchModel={(id) => setModal('model:' + id)}
+                        resume={(id) => void runAction('resume_task', id)}
+                        preview={(id) => {
+                          setArtifactView(null);
+                          setPreviewTaskId(id);
+                          setPreviewOpen(true);
+                        }}
+                      />
                     )}
                     {tab === 'artifacts' && (
-                      <>
-                        <div className="panel-heading">
-                          <h3>版本化产物</h3>
-                          <span>
-                            {detail.summaryDeferred || detail.recordCounts?.artifacts == null
-                              ? `已读 ${detail.artifacts.length} 个`
-                              : `共 ${detail.recordCounts.artifacts} 个`}
-                          </span>
-                        </div>
-                        {!terminalSurface && !legacyTerminal && !isChat && (
-                          <button className="quiet-button" onClick={() => setModal('delivery')}>
-                            查看交付与验收
-                          </button>
-                        )}
-                        {detail.artifacts.map((a) => (
-                          <button className="artifact-card" key={a.id} onClick={() => void openArtifact(a)}>
-                            <span className="artifact-icon">
-                              <Icon name={a.name.endsWith('.diff') ? 'code' : 'file'} size={21} />
-                            </span>
-                            <div>
-                              <strong>{a.name}</strong>
-                              <p>
-                                v{a.version} · {a.verified ? '证据已核验' : '待验收'}
-                              </p>
-                              <small className="artifact-checksum">SHA-256 {a.hash}</small>
-                            </div>
-                            <Icon name="arrow" size={14} />
-                          </button>
-                        ))}
-                        {!detail.artifacts.length && (
-                          <EmptyState
-                            artwork={<EmptyArtwork kind="delivery" />}
-                            title="产物将在这里交付"
-                            description="报告、附件和 Git diff 会保留版本与来源。"
-                          />
-                        )}
-                        {detail.recordsLimited && !detail.summaryDeferred && (
-                          <RecordHistory
-                            runId={detail.run.id}
-                            kind="artifacts"
-                            label="全部产物"
-                            version={detail.recordVersions?.artifacts ?? detail.run.revision}
-                            total={detail.recordCounts?.artifacts}
-                            render={(artifact: Artifact) => (
-                              <button
-                                className="secondary"
-                                type="button"
-                                onClick={() => openArtifact(artifact)}
-                              >
-                                {artifact.name} · v{artifact.version}
-                              </button>
-                            )}
-                          />
-                        )}
-                        <div className="panel-heading">
-                          <h3>待核验操作</h3>
-                        </div>
-                        {detail.operations
-                          .filter((o) => o.status === 'UNCERTAIN')
-                          .map((o) => (
-                            <div className="decision-card" key={o.id}>
-                              <strong>{o.name}</strong>
-                              <p>{o.error || '操作 intent 已记录，结果未确定。请核验本机证据。'}</p>
-                              <pre>{JSON.stringify(o.evidence || o.args, null, 2)}</pre>
-                              {decisionDisabledReason(o) && (
-                                <p className="field-help">{decisionDisabledReason(o)}</p>
-                              )}
-                              <button
-                                className="secondary"
-                                disabled={busy || !!decisionDisabledReason(o)}
-                                onClick={() => openVerification(o, detail.run.id)}
-                              >
-                                提交核验决定
-                              </button>
-                            </div>
-                          ))}
-                        {!detail.operations.some((o) => o.status === 'UNCERTAIN') && (
-                          <p className="muted small">
-                            {detail.detailCoverage?.operations.complete === false
-                              ? '操作记录不完整，无法判断是否还有待核验副作用。'
-                              : '当前没有待核验副作用'}
-                          </p>
-                        )}
-                        {detail.recordsLimited && !detail.summaryDeferred && (
-                          <RecordHistory
-                            runId={detail.run.id}
-                            kind="operations"
-                            label="全部操作记录"
-                            version={detail.recordVersions?.operations ?? detail.run.revision}
-                            total={detail.recordCounts?.operations}
-                          />
-                        )}
-                      </>
+                      <RunArtifactsPanel
+                        detail={detail}
+                        busy={busy}
+                        openArtifact={openArtifact}
+                        openVerification={openVerification}
+                        decisionDisabledReason={decisionDisabledReason}
+                        openDelivery={
+                          !terminalSurface && !legacyTerminal && !isChat
+                            ? () => setModal('delivery')
+                            : undefined
+                        }
+                      />
                     )}
                     {tab === 'usage' && (
                       <UsagePanel
                         detail={detail}
                         totalTokens={totalTokens}
+                        verification={{
+                          busy,
+                          disabledReason: verificationDisabledReason,
+                          submit: (body) =>
+                            act(() =>
+                              mutation('/runs/' + detail.run.id + '/decisions', {
+                                ...body,
+                                expectedRevision: detail.run.revision,
+                              }),
+                            ),
+                        }}
                         summaryLoading={summaryLoading}
                         loadSummary={() => void loadDetailedSummary()}
                         configureContext={(projection) => setModal('context:' + projection.agentId)}

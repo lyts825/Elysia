@@ -3,6 +3,8 @@
  * 提供列表、详情、历史及执行检查的小投影，按需展开旧记录；分页范围、完整统计和坏记录覆盖明确区分，缺必要资料则禁止执行写入。
  * EN: Reads runs, tasks and related projections and registers endpoints. Provides compact list/detail/history/execution projections with lazy legacy reads, explicit page/totals/damage scope and execution-write rejection on missing prerequisites.
  */
+import type { RequestLedgerRow } from '../../../packages/contracts/src/persistence.js';
+import { summarizeRunCosts } from '../../../packages/contracts/src/usage-costs.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import {
@@ -39,7 +41,7 @@ import {
 } from '../../../packages/storage/src/projection-reads.js';
 
 type Table = 'runs' | 'requests' | 'tool_operations';
-type Metadata = { id: string; revision: number; rowid: number; value: any };
+type UsageRecord = Pick<RequestLedgerRow, 'providerId' | 'status' | 'usage' | 'priceCurrency'>;
 const tableNames = { requests: 'requests', operations: 'tool_operations', artifacts: 'artifacts' } as const;
 const pageQuery = z
   .object({
@@ -328,60 +330,46 @@ export class RunReads {
       .all(runId);
     return hash(JSON.stringify(rows));
   }
-  /**
-   * 同步补齐指定表/运行的旧版小投影，避免后续元数据查询反复展开正文。
-   * EN: Synchronously warms legacy compact projections for a table/run to avoid repeated body expansion in metadata queries.
-   */
-  private warmReadModels(table: Table, runId?: string) {
-    this.projections.warmSync(table, runId);
-  }
-  /**
-   * 先补齐旧投影，再读取可用记录的小元数据；缺少投影时按类型从权威记录派生必要字段，坏记录跳过并保留覆盖率。
-   * EN: Warms old projections then reads compact metadata from available rows, deriving required fields from authoritative records when needed and retaining coverage for skipped damage.
-   */
-  private metadata(table: Table, runId?: string): Metadata[] {
-    this.warmReadModels(table, runId);
+  /** 冻结币种来自同一请求的账本。流式追加可提升行版本，旧数据缺少账本时从原记录补齐。
+   * EN: Use the request's frozen currency. Streaming may advance the row beyond its ledger revision. */
+  private usageRecords(runId: string): UsageRecord[] {
+    this.projections.warmSync('requests', runId);
+    const dirty = this.store.db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_usage_dirty_v1'")
+      .get()
+      ? 'EXISTS(SELECT 1 FROM project_usage_dirty_v1 d WHERE d.record_id=requests.id)'
+      : '0';
     const rows = this.store.db
       .prepare(
-        `SELECT id,revision,rowid,json_extract(data,'$.readModel') model FROM ${table} WHERE ${this.projections.available(table)}${runId ? ' AND run_id=?' : ''} ORDER BY rowid DESC`,
+        `SELECT id,revision,data,${dirty} dirty FROM requests WHERE run_id=? AND ${this.projections.available('requests')} ORDER BY rowid DESC`,
       )
-      .all(...(runId ? [runId] : [])) as {
-      id: string;
-      revision: number;
-      rowid: number;
-      model: string | null;
-    }[];
-    return rows.flatMap((row) => {
-      const { model, ...identity } = row;
-      if (model) return [{ ...identity, value: JSON.parse(model) }];
-      const entity = this.projections.read<any>(table, row.id);
-      if (!entity) return [];
-      const value =
-        table === 'runs'
-          ? sidebarRun(entity)
-          : table === 'tool_operations'
-            ? {
-                taskId: entity.taskId,
-                toolCallId: entity.toolCallId,
-                name: entity.name,
-                status: entity.status,
-              }
-            : {
-                taskId: entity.taskId,
-                status: entity.status,
-                providerId: entity.providerId,
-                usage: entity.usage
-                  ? {
-                      inputTotal: entity.usage.inputTotal,
-                      outputTotal: entity.usage.outputTotal,
-                      cost: entity.usage.cost,
-                      cacheRead: entity.usage.cacheRead,
-                      ttftMs: entity.usage.ttftMs,
-                    }
-                  : null,
-              };
-      this.store.refreshReadProjection(table, entity);
-      return [{ ...identity, value }];
+      .all(runId) as { id: string; revision: number; data: string; dirty: number }[];
+    return rows.flatMap(({ id, revision, data, dirty }): UsageRecord[] => {
+      const projection = JSON.parse(data);
+      const ledger: RequestLedgerRow | undefined = projection.requestLedger;
+      if (
+        !dirty &&
+        projection.requestLedgerVersion === 2 &&
+        projection.revision === revision &&
+        ledger?.id === id &&
+        ledger.runId === runId &&
+        Number.isSafeInteger(ledger.revision) &&
+        ledger.revision >= 0 &&
+        ledger.revision <= revision &&
+        ledger.status === projection.readModel?.status
+      )
+        return [ledger];
+      const request = this.projections.read<RequestRecord>('requests', id, true);
+      return request
+        ? [
+            {
+              providerId: request.providerId,
+              status: request.status,
+              usage: request.usage,
+              priceCurrency: request.providerBinding?.prices?.currency,
+            },
+          ]
+        : [];
     });
   }
   /**
@@ -389,19 +377,17 @@ export class RunReads {
    * EN: Aggregates usage across all requests independently of conversation pages. Missing costs/cache observations stay unknown; unreadable rows clear costKnown so partial statistics are not presented as a full bill.
    */
   usage(runId: string): RunUsageSummary {
-    const rows = this.metadata('requests', runId);
+    const rows = this.usageRecords(runId);
     const readCoverage = this.projections.coverage('requests', runId);
-    const settled = rows.filter((r) => r.value.status === 'SETTLED');
+    const settled = rows.filter((r) => r.status === 'SETTLED');
     const provider = new Map<
       string,
       { input: number; cache: number; cacheKnown: boolean; ttft: number; count: number }
     >();
-    let totalTokens = 0,
-      cost = 0;
-    for (const { value: row } of rows) {
+    let totalTokens = 0;
+    for (const row of rows) {
       const usage = row.usage;
       totalTokens += (usage?.inputTotal ?? 0) + (usage?.outputTotal ?? 0);
-      if (row.status === 'SETTLED') cost += usage?.cost ?? 0;
       if (!usage) continue;
       const data = provider.get(row.providerId) ?? {
         input: 0,
@@ -423,13 +409,9 @@ export class RunReads {
       requestCount: this.count('requests', runId),
       readCoverage,
       settledCount: settled.length,
-      unknownCount: rows.filter((r) => r.value.status === 'UNKNOWN').length,
+      unknownCount: rows.filter((r) => r.status === 'UNKNOWN').length,
       totalTokens,
-      cost,
-      costKnown:
-        readCoverage.complete &&
-        settled.length > 0 &&
-        settled.every((r) => typeof r.value.usage?.cost === 'number'),
+      ...summarizeRunCosts(rows, readCoverage.complete),
       providers: [...provider].map(([providerId, data]) => ({
         providerId,
         input: data.input,
@@ -475,7 +457,11 @@ export class RunReads {
         )
         .all(run.id, run.id, JSON.stringify([...linked]), JSON.stringify(statuses)) as { id: string }[];
     };
-    const selectedRequests = select('requests', requestIds, ['RESERVED']);
+    const selectedRequests = select(
+      'requests',
+      requestIds,
+      deferred ? ['RESERVED'] : ['RESERVED', 'UNKNOWN'],
+    );
     const retainedReasoning = this.store.db
       .prepare(
         `SELECT s.request_id id FROM reasoning_streams_v1 s
@@ -507,8 +493,20 @@ export class RunReads {
      * EN: Usage may discover a damaged older request outside the visible conversation page.
      */
     const usageSummary = deferred ? undefined : this.usage(run.id);
+    // 独立会话没有任务分页汇总。首屏只数待核验请求，不为历史条目解压正文。
+    // EN: Unpaged chats need an off-page count, without expanding historical request bodies.
+    const unknownRequestCount =
+      usageSummary?.unknownCount ??
+      Number(
+        this.store.db
+          .prepare(
+            `SELECT COUNT(*) n FROM requests WHERE run_id=? AND COALESCE(json_extract(data,'$.status'),json_extract(data,'$.readModel.status'))='UNKNOWN'`,
+          )
+          .get(run.id)!.n,
+      );
     return {
       requests,
+      unknownRequestCount,
       operations,
       readCoverage: this.projections.coverage(undefined, run.id),
       artifacts: artifacts.items.reverse(),

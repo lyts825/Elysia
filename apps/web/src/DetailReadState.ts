@@ -63,6 +63,7 @@ export type RunDetail = DetailReadState & {
   edges: { taskId: string; dependencyId: string }[];
   contexts: ContextProjection[];
   usageSummary?: RunUsageSummary;
+  unknownRequestCount?: number;
   recordCounts?: { requests: number; operations: number; artifacts: number };
   recordsLimited?: boolean;
   summaryDeferred?: boolean;

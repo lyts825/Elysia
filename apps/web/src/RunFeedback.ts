@@ -14,6 +14,7 @@ type FeedbackDetail = DetailReadState & {
   tasks: Task[];
   operations: Operation[];
   requests?: RequestRecord[];
+  unknownRequestCount?: number;
   events: Event[];
   currentQuestions?: RunCurrentQuestions;
   edges?: { taskId: string; dependencyId: string }[];
@@ -21,7 +22,17 @@ type FeedbackDetail = DetailReadState & {
 export type RunFeedback = {
   text: string;
   displayStatus?: 'WAITING';
-  action?: 'artifacts' | 'plan' | 'reply' | 'questions' | 'archive' | 'limits' | 'settings' | 'new' | 'tasks';
+  action?:
+    | 'usage'
+    | 'artifacts'
+    | 'plan'
+    | 'reply'
+    | 'questions'
+    | 'archive'
+    | 'limits'
+    | 'settings'
+    | 'new'
+    | 'tasks';
   control?: 'pause' | 'resume' | 'retry';
   resumeTaskId?: string;
   blockedTaskId?: string;
@@ -252,7 +263,8 @@ function summarizeUnpagedTasks(detail: FeedbackDetail): TaskPageSummary {
     operations: operationCounts,
     requests: {
       unknownTaskIds: [],
-      unknown: requests?.filter((record) => record.status === 'UNKNOWN').length ?? 0,
+      unknown:
+        detail.unknownRequestCount ?? requests?.filter((record) => record.status === 'UNKNOWN').length ?? 0,
       reserved: requests?.filter((record) => record.status === 'RESERVED').length ?? 0,
     },
   };
@@ -308,12 +320,15 @@ export function getRunFeedback(detail: FeedbackDetail, archived: boolean, now = 
   const active = running || !!statusCounts.VERIFYING;
   const pauseAllowed = ['READY', 'RUNNING'].includes(run.status);
   const blockedTask = blocked.stale ?? blocked.noProgress ?? blocked.dependency;
-  const unverified = !!taskPage && !!(requests.unknown || operations.uncertainActive);
+  const unverified = !!(requests.unknown || operations.uncertainActive);
   if (run.reason === 'peer_review_limit' || waitingCounts.peer_review_limit)
     return { text: '评审轮次已用完，查看意见并新建任务继续；恢复不会重置轮次', action: 'tasks' };
   if (detail.localExecutionStopped || detail.executionHold) {
     if (requests.unknown || operations.uncertain)
-      return { text: '本机调度已停止；请先核验未确定的请求或操作，再恢复执行', action: 'artifacts' };
+      return {
+        text: '本机调度已停止；请先核验未确定的请求或操作，再恢复执行',
+        action: operations.uncertain ? 'artifacts' : 'usage',
+      };
     if (run.reason === 'plan') return { text: '本机调度已停止；请先核对待接受的计划', action: 'plan' };
     if (blocked.local)
       return {
@@ -397,8 +412,12 @@ export function getRunFeedback(detail: FeedbackDetail, archived: boolean, now = 
             ? '部分上限原因暂不可确认，请核对各任务的限制记录后重试。'
             : '恢复前请核对实际用量、资料范围与模型上下文；重新检查不会增加已授权预算，上限未解除时仍会等待。';
     return {
-      text: uncertain ? `${uncertain} 项副作用待核验；${message}` : message,
-      action: uncertain ? 'artifacts' : 'limits',
+      text: uncertain
+        ? `${uncertain} 项副作用待核验；${message}`
+        : requests.unknown
+          ? `${requests.unknown} 项请求待核验。${message}`
+          : message,
+      action: uncertain ? 'artifacts' : requests.unknown ? 'usage' : 'limits',
       control: chatTime && !unverified ? 'resume' : pauseAllowed && running ? 'pause' : undefined,
       limit: {
         code,
@@ -446,8 +465,8 @@ export function getRunFeedback(detail: FeedbackDetail, archived: boolean, now = 
       action: 'artifacts',
       control,
     };
-  if (taskPage && requests.unknown)
-    return { text: `${requests.unknown} 项请求待核验，请检查本机证据`, action: 'artifacts', control };
+  if (requests.unknown)
+    return { text: `${requests.unknown} 项请求待核验，请对照服务商用量记录`, action: 'usage', control };
   if (blockedTask) {
     const { stale, noProgress, dependency } = blocked;
     const activeNote = active ? '，其他分支仍在推进' : '';
@@ -504,6 +523,13 @@ export function getRunFeedback(detail: FeedbackDetail, archived: boolean, now = 
           action: 'reply',
         };
       case 'verification':
+        if (
+          (taskPage || detail.unknownRequestCount === 0) &&
+          !requests.reserved &&
+          !operations.intent &&
+          !operations.uncertain
+        )
+          return { text: '已无待核验记录，检查后可恢复执行', control: 'resume' };
         return { text: '副作用待核验，请检查本机证据', action: 'artifacts' };
       case 'paused':
         return { text: '已暂停，检查点与记录已保留', control };

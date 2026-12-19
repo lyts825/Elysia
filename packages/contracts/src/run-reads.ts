@@ -88,17 +88,17 @@ export type RecordPage = {
   hasMore: boolean;
   nextBefore: string | null;
 };
-/**
- * 完整账本的独立汇总，costKnown=false 时 cost 仅含已知金额，不能视为完整费用。
- *
- * EN: An independent full-ledger summary; if costKnown is false, cost contains known amounts only, not the complete cost.
- */
+import type { CurrencyCost } from './usage-costs.js';
+/** costs 按原币种列出已知金额。只有 costKnown 为真时才能使用兼容字段 cost。
+ * EN: Use grouped costs. The legacy scalar is valid only for a complete single-currency ledger. */
 export type RunUsageSummary = {
   readCoverage?: ProjectionReadCoverage;
   requestCount: number;
   settledCount: number;
   unknownCount: number;
   totalTokens: number;
+  costs?: CurrencyCost[];
+  costComplete?: boolean;
   costKnown: boolean;
   cost: number;
   providers: { providerId: string; input: number; cacheRead: number | null; ttftMs: number | null }[];

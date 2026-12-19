@@ -22,7 +22,7 @@ export class BoundedEventStream {
    */
   constructor(
     private stream: ServerResponse,
-    private runId: string,
+    runId: string,
   ) {
     stream.on('close', () => this.dispose());
     stream.on('drain', () => {

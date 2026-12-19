@@ -2,6 +2,7 @@
  * 只读项目交付质量，以分页任务和有限证据给出可复核的观测结果。
  * EN: Read-only project delivery quality, based on a paged run sample and bounded evidence.
  */
+import { addCurrencyCost } from '../../../packages/contracts/src/usage-costs.js';
 import { gunzipSync } from 'node:zlib';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -26,7 +27,6 @@ const querySchema = z
 const minimumRateSamples = 3;
 const agentGroups = ['1', '2', '3', '4', '5', '6', '7', '8', '9+', 'unknown'] as const;
 const reviewGroups = ['enabled', 'disabled', 'unknown'] as const;
-const supportedCurrency = z.enum(['USD', 'CNY']);
 const runKind =
   "CASE WHEN json_valid(r.data) THEN COALESCE(json_extract(r.data,'$.readModel.kind'),json_extract(r.data,'$.kind')) END";
 const ownership = `CASE WHEN ${runProjectKnown('r.data')} THEN ${runProjectId('r.data')} ELSE '' END`;
@@ -158,29 +158,11 @@ function readCost(rows: CostRow[]): ProjectQualityCost {
       result.unknownRequests++;
       continue;
     }
-    const currency = supportedCurrency.safeParse(ledger.priceCurrency);
-    const cost = object(ledger.usage)?.cost;
     if (
       ledger.status !== 'SETTLED' ||
-      !currency.success ||
-      typeof cost !== 'number' ||
-      !Number.isFinite(cost) ||
-      cost < 0
-    ) {
+      addCurrencyCost(result.estimated, ledger.priceCurrency, object(ledger.usage)?.cost) !== 'known'
+    )
       result.unknownRequests++;
-      continue;
-    }
-    let estimate = result.estimated.find((item) => item.currency === currency.data);
-    if (!estimate) {
-      estimate = { currency: currency.data, amount: 0, requestCount: 0 };
-      result.estimated.push(estimate);
-    }
-    if (!Number.isFinite(estimate.amount + cost)) {
-      result.unknownRequests++;
-      continue;
-    }
-    estimate.amount += cost;
-    estimate.requestCount++;
   }
   if (result.unknownRequests) result.incompleteRuns = 1;
   return result;
@@ -273,18 +255,10 @@ function addCost(result: ProjectQualityCost, cost: ProjectQualityCost) {
   result.unreadableRequests += cost.unreadableRequests;
   result.incompleteRuns += cost.incompleteRuns;
   for (const item of cost.estimated) {
-    let estimate = result.estimated.find(({ currency }) => currency === item.currency);
-    if (!estimate) {
-      estimate = { currency: item.currency, amount: 0, requestCount: 0 };
-      result.estimated.push(estimate);
-    }
-    if (!Number.isFinite(estimate.amount + item.amount)) {
+    if (addCurrencyCost(result.estimated, item.currency, item.amount, item.requestCount) !== 'known') {
       result.unknownRequests += item.requestCount;
       if (!cost.incompleteRuns) result.incompleteRuns++;
-      continue;
     }
-    estimate.amount += item.amount;
-    estimate.requestCount += item.requestCount;
   }
 }
 

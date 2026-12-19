@@ -1,3 +1,5 @@
+import { RequestReconciliation, type UsageVerification } from './RequestReconciliation';
+import { summarizeRunCosts } from '../../../packages/contracts/src/usage-costs';
 import { terminalResourceRequirement, type ContextProjection } from '../../../packages/contracts/src/index';
 import type { RunDetail } from './DetailReadState';
 import { manageUsage } from './desktop';
@@ -22,12 +24,14 @@ export function UsagePanel({
   configureContext,
   summaryLoading,
   loadSummary,
+  verification,
 }: {
   detail: RunDetail;
   totalTokens: number;
   configureContext: (projection: ContextProjection) => void;
   summaryLoading: boolean;
   loadSummary: () => void;
+  verification: UsageVerification;
 }) {
   if (detail.run.execution?.kind === 'docker-agent') {
     const resources = terminalResourceRequirement(detail.run.execution.profile.resourcePreset);
@@ -56,16 +60,21 @@ export function UsagePanel({
         </button>
       </div>
     );
-  const settled = detail.requests.filter((r) => r.status === 'SETTLED'),
-    unknown = detail.requests.filter((r) => r.status === 'UNKNOWN');
-  /**
-   * 当前列表只在每条已结算记录都有费用值时展示合计；服务端汇总可覆盖分页限制。
-   * EN: Sum visible records only when all settled records have cost; full server summary can span pagination.
-   */
-  const totalCostKnown = settled.length && settled.every((r) => r.usage?.cost !== null);
-  const costs = settled.reduce((sum, r) => sum + (r.usage?.cost || 0), 0);
+  const unknown = detail.requests.filter((r) => r.status === 'UNKNOWN');
   const summary = detail.usageSummary;
   const requestCount = summary?.requestCount ?? detail.requests.length;
+  const { costs, costComplete } = summary?.costs
+    ? summary
+    : summarizeRunCosts(
+        detail.requests.map((row) => ({
+          status: row.status,
+          usage: row.usage,
+          priceCurrency: row.providerBinding?.prices?.currency,
+        })),
+        !detail.recordsLimited &&
+          requestCount === detail.requests.length &&
+          summary?.readCoverage?.complete !== false,
+      );
   const providerMetrics =
     summary?.providers ??
     [...new Set(detail.requests.map((r) => r.providerId))].map((providerId) => {
@@ -83,6 +92,20 @@ export function UsagePanel({
     });
   return (
     <>
+      {unknown.length > 0 && (
+        <>
+          <div className="panel-heading">
+            <h3>待核验请求</h3>
+            <span>共 {unknown.length} 条</span>
+          </div>
+          {unknown.map((request) => (
+            <RequestReconciliation key={request.id} request={request} verification={verification} />
+          ))}
+        </>
+      )}
+      {(summary?.unknownCount ?? 0) > unknown.length && (
+        <p className="field-error">部分待核验请求尚未读取，请刷新完整统计后再核对。</p>
+      )}
       <ContextOverview
         contexts={detail.contexts || []}
         titleFor={(projection) =>
@@ -108,9 +131,16 @@ export function UsagePanel({
         </div>
         <div>
           <span>已知成本</span>
-          <strong>
-            {(summary?.costKnown ?? totalCostKnown) ? (summary?.cost ?? costs).toFixed(4) : '—'}
-          </strong>
+          {costs?.length ? (
+            costs.map(({ currency, amount }) => (
+              <strong className="currency-cost" key={currency}>
+                {currency} {amount.toFixed(4)}
+              </strong>
+            ))
+          ) : (
+            <strong>—</strong>
+          )}
+          {!!costs?.length && !costComplete && <small>部分费用未知</small>}
         </div>
         <div>
           <span>待核验调用</span>
@@ -158,11 +188,7 @@ export function UsagePanel({
       <div className="info-note">
         资料快照复用、厂商 Prompt 缓存和会话续接分别记录。未返回用量的请求保留预算预留；成本需要有效价格配置。
       </div>
-      {(summary?.unknownCount ?? unknown.length) > 0 && (
-        <p className="info-note">
-          部分模型调用尚未确认实际用量。请结合服务商记录核对下方请求清单；预算预留仍保留，打开此页不会恢复执行。
-        </p>
-      )}
+
       {detail.agents.some((a) => ['chatgpt', 'codex'].includes(a.providerBinding.authMode || '')) && (
         <div className="info-note">
           此任务使用 ChatGPT 订阅；API 单价不适用于订阅调用。
