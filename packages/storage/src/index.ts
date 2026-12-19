@@ -28,6 +28,7 @@ import { SearchWork, searchCancelled } from './search-work.js';
 import { REQUEST_STREAM_FORMAT, RequestStreams } from './request-stream.js';
 import { ReasoningStreams } from './reasoning-stream.js';
 import { StatementCache } from './statement-cache.js';
+import { readSchedulerRuns } from './scheduler-runs.js';
 import { SchedulingBodyCache } from './scheduling-body-cache.js';
 import {
   completedReasoning,
@@ -52,69 +53,14 @@ import { ObjectReferenceProjection } from './object-reference-projection.js';
 import { initializeBackgroundJobs } from './background-jobs.js';
 import { initializeAutomationSchema, automationObjectReferences } from './automation.js';
 import { automationReferenceClosure } from './automation-object-references.js';
-import {
-  ArtifactDeliveryMetadataReads,
-  serializeDeliveryArtifactMetadata,
-} from './artifact-delivery-metadata.js';
-export type ConversationMessageLinks = {
-  requestId?: string;
-  callId?: string;
-  calls?: { id: string }[];
-};
-/**
- * 抽取会话配对所需的标识，不将工具参数和完整回复复制到查询投影。
- * EN: Extract conversation-pairing identifiers without copying tool arguments or full replies into
- * query projections.
- */
-function conversationLinks(message: ConversationMessageLinks): ConversationMessageLinks {
-  return {
-    ...(message.requestId ? { requestId: message.requestId } : {}),
-    ...(message.callId ? { callId: message.callId } : {}),
-    ...(message.calls?.length ? { calls: message.calls.map((call) => ({ id: call.id })) } : {}),
-  };
-}
+import { ArtifactDeliveryMetadataReads } from './artifact-delivery-metadata.js';
+import { projection, conversationLinks, type ConversationMessageLinks } from './record-projection.js';
+export type { ConversationMessageLinks } from './record-projection.js';
 export const STORAGE_SCHEMA_VERSION = 13;
 export const STORAGE_MIN_READER_VERSION = '1.30.0';
 import type { RequestLedgerRow } from '../../contracts/src/persistence.js';
 export type { RequestLedgerRow } from '../../contracts/src/persistence.js';
-/**
- * 从权威请求记录生成轻量账本。预算、账号调度和用量统计只需这些字段，
- * 因此查询时无需解压模型输入清单或流式正文；缺少用量时明确保存 null。
- * EN: Build a lightweight ledger from the authoritative request. Budget, account scheduling, and
- * usage reads use these fields without expanding input manifests or stream text. Store null
- * explicitly when usage is unavailable.
- */
-function ledgerProjection(entity: RequestRecord): RequestLedgerRow {
-  return {
-    id: entity.id,
-    revision: entity.revision,
-    runId: entity.runId,
-    taskId: entity.taskId,
-    attemptId: entity.attemptId,
-    logicalId: entity.logicalId,
-    providerId: entity.providerId,
-    purpose: entity.purpose,
-    status: entity.status,
-    startedAt: entity.startedAt,
-    reservedTokens: entity.reservedTokens,
-    reservedCost: entity.reservedCost,
-    account: entity.providerBinding?.account,
-    priceCurrency: entity.providerBinding?.prices?.currency,
-    providerKind: entity.providerBinding?.kind,
-    authMode: entity.providerBinding ? (entity.providerBinding.authMode ?? 'apiKey') : undefined,
-    model: entity.providerBinding?.model,
-    providerLabel: entity.providerBinding?.label,
-    usage: entity.usage
-      ? {
-          inputTotal: entity.usage.inputTotal,
-          outputTotal: entity.usage.outputTotal,
-          cost: entity.usage.cost,
-          cacheRead: entity.usage.cacheRead,
-          ttftMs: entity.usage.ttftMs,
-        }
-      : null,
-  };
-}
+
 /**
  * 优先采用 ELYSIA_DATA_DIR，否则按平台用户数据目录返回绝对路径；此函数不创建目录。
  * EN: Prefer ELYSIA_DATA_DIR; otherwise return an absolute platform-user data path. This function
@@ -141,141 +87,7 @@ const compress = (value: unknown) => gzipSync(Buffer.from(stable(value)), { leve
  * EN: Expand a compressed body into a JSON value, propagating malformed-data errors.
  */
 const expand = (value: Uint8Array) => JSON.parse(gunzipSync(value).toString('utf8'));
-/**
- * 兼容旧任务 result.resumeAt；显式存在新版 rateLimit 字段时不再读取旧字段。
- * EN: Support legacy result.resumeAt only when the newer rateLimit field is absent.
- */
-function rateResumeAt(task: Task) {
-  const value =
-    task.rateLimit === undefined
-      ? (task.result as { resumeAt?: unknown } | undefined)?.resumeAt
-      : task.rateLimit?.resumeAt;
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
-}
-/**
- * 为实体生成可用 SQLite JSON 索引读取的投影，完整实体仍以压缩正文为准。
- * 各类版本标记供读取器识别缺失投影；交付语义哈希只覆盖影响交付判断的字段，
- * 使无关字段变化不必重建整个交付视图。
- * EN: Generate SQLite JSON-indexable entity projections while retaining the compressed body as
- * authoritative. Version markers reveal missing projections. Delivery semantic hashes cover only
- * fields affecting delivery decisions, avoiding full view rebuilds for unrelated changes.
- */
-function projection(table: Table, entity: any) {
-  const readModel =
-    table === 'runs'
-      ? {
-          id: entity.id,
-          revision: entity.revision,
-          title: entity.title,
-          objective: entity.objective.slice(0, 240),
-          kind: entity.kind,
-          projectId: entity.projectId,
-          rootTaskId: entity.rootTaskId,
-          status: entity.status,
-          reason: entity.reason,
-          archived: entity.archived,
-          createdAt: entity.createdAt,
-          ...(entity.execution?.kind === 'docker-agent' ? { execution: { kind: 'docker-agent' } } : {}),
-        }
-      : table === 'tasks'
-        ? {
-            status: entity.status,
-            waitReason: entity.waitReason,
-            parentTaskId: entity.parentTaskId,
-            waitingFor: entity.waitingFor,
-            dependencyNeedsDecision:
-              entity.waitReason === 'dependency_failed'
-                ? entity.dependencyBlock?.causes.length !== 0
-                : undefined,
-            rateResumeAt: rateResumeAt(entity),
-            taskPageVersion: 1,
-            title: typeof entity.spec?.title === 'string' ? entity.spec.title.slice(0, 240) : undefined,
-            staleDependency:
-              Array.isArray(entity.dependencyBlock?.causes) &&
-              entity.dependencyBlock.causes.some(
-                (cause: { reason?: string } | null) => cause?.reason === 'stale_contract',
-              ),
-            rateSource: entity.rateLimit?.source,
-          }
-        : table === 'tool_operations'
-          ? { taskId: entity.taskId, toolCallId: entity.toolCallId, name: entity.name, status: entity.status }
-          : table === 'requests'
-            ? {
-                taskId: entity.taskId,
-                status: entity.status,
-                providerId: entity.providerId,
-                usage: entity.usage
-                  ? {
-                      inputTotal: entity.usage.inputTotal,
-                      outputTotal: entity.usage.outputTotal,
-                      cost: entity.usage.cost,
-                      cacheRead: entity.usage.cacheRead,
-                      ttftMs: entity.usage.ttftMs,
-                    }
-                  : null,
-              }
-            : undefined;
-  return stable({
-    id: entity.id,
-    runId: entity.runId,
-    revision: entity.revision,
-    ...(['runs', 'tasks', 'requests', 'tool_operations', 'inbox'].includes(table)
-      ? { status: entity.status }
-      : {}),
-    ...(table === 'tasks'
-      ? {
-          schedulerVersion: 1,
-          deliverySemanticHash: hash(
-            stable({
-              id: entity.id,
-              status: entity.status,
-              deliverables: entity.spec?.deliverables,
-              acceptanceCriteria: entity.spec?.acceptanceCriteria,
-              result: entity.result ?? null,
-            }),
-          ),
-        }
-      : {}),
-    ...(table === 'artifacts'
-      ? {
-          deliverySemanticHash: hash(serializeDeliveryArtifactMetadata(entity)),
-        }
-      : {}),
-    ...(table === 'runs' ? { archived: entity.archived } : {}),
-    ...(table === 'runs' ? { sourceRunId: entity.source?.runId } : {}),
-    ...(table === 'runs'
-      ? {
-          deliveryProjectionVersion: 1,
-          deliveryReview: entity.deliveryReview
-            ? {
-                decision: entity.deliveryReview.decision,
-                fingerprint: entity.deliveryReview.fingerprint,
-                reviewedAt: entity.deliveryReview.reviewedAt,
-              }
-            : null,
-        }
-      : {}),
-    ...(table === 'requests'
-      ? {
-          requestLedgerVersion: 2,
-          requestLedger: ledgerProjection(entity),
-          partialStreamRef:
-            typeof entity.manifest?.partialStreamRef === 'string' ? entity.manifest.partialStreamRef : null,
-        }
-      : {}),
-    ...(table === 'attempts' ? { taskId: entity.taskId, status: entity.status } : {}),
-    ...(table === 'messages'
-      ? {
-          sessionId: entity.sessionId,
-          ordinal: entity.ordinal,
-          role: entity.role,
-          reasoningDisplay: completedReasoning(entity.reasoningContent) ?? null,
-          conversationLinks: conversationLinks(entity),
-        }
-      : {}),
-    ...(readModel ? { readModelVersion: 1, readModel } : {}),
-  });
-}
+
 /**
  * 递归收集以 Ref 结尾字段中的合法存储引用，避免把正文中的相似字符串当成对象根。
  * EN: Recursively collect valid storage references only from fields ending in Ref, rather than
@@ -763,23 +575,45 @@ export class Store {
     return row && this.decodeRow(table, row, true, key);
   }
   /**
-   * 批量读取调用方选定的主键。同一批只展开一次正文，缺失项不进入结果，解码失败沿用 get 的行为。
-   * EN: Hydrate each selected key once. Missing rows are absent and decoding failures propagate as in get.
+   * 批量读取调用方选定的主键。同一批只展开一次正文，缺失项不进入结果，调用方可以逐条复核并隔离失败，默认抛错。
+   * EN: Hydrate each selected key once. Skip missing rows. Optional per-row validation and isolation run only when requested.
    */
-  getMany<T>(table: Table, keys: readonly string[]): Map<string, T> {
+  getMany<T>(
+    table: Table,
+    keys: readonly string[],
+    options?: {
+      validate: (row: { id: string; revision: number; run_id: string | null }, value: T) => void;
+      onReadFailure: (id: string, error: unknown) => void;
+    },
+  ): Map<string, T> {
     const values = new Map<string, T>();
     if (!keys.length) return values;
     const distinct = new Set(keys);
     const previous = this.schedulingBodies.beginBatch(table, distinct);
     const rows = this.statements
-      .prepare(`SELECT t.id,t.data,t.content FROM json_each(?) k CROSS JOIN ${table} t ON t.id=k.value`)
+      .prepare(
+        `SELECT t.id,t.revision,t.run_id,t.data,t.content FROM json_each(?) k CROSS JOIN ${table} t ON t.id=k.value`,
+      )
       .iterate(JSON.stringify([...distinct])) as Iterable<{
+      revision: number;
+      run_id: string | null;
       id: string;
       data: string;
       content: Uint8Array;
     }>;
-    for (const row of rows)
-      values.set(row.id, this.decodeRow(table, row, true, previous?.has(row.id) ? row.id : undefined));
+    // 关闭只读游标后再登记损坏项，避免在迭代中写库。普通调用继续抛出首个错误。
+    const failures: { id: string; error: unknown }[] = [];
+    for (const row of rows) {
+      try {
+        const value = this.decodeRow(table, row, true, previous?.has(row.id) ? row.id : undefined);
+        options?.validate(row, value);
+        values.set(row.id, value);
+      } catch (error) {
+        if (!options) throw error;
+        failures.push({ id: row.id, error });
+      }
+    }
+    if (options) for (const failure of failures) options.onReadFailure(failure.id, failure.error);
     return values;
   }
   /** 与单条读取共用旧任务的解码规则。 EN: Apply the same legacy hydration as an individual task read. */
@@ -1592,76 +1426,12 @@ export class Store {
       tasks: this.stateCandidates<Task>('tasks', ['READY']),
     };
   }
-  /**
-   * 找出需要调度维护的运行：包括活动任务、待处理收件箱、已结束子任务和到期限流等。
-   * 先排除持久暂停、归档和调用方已处理的运行，再还原正文；SQL 只筛选候选，
-   * 不在这里改变任务状态或启动执行，以免扫描闲置历史产生副作用。
-   * EN: Select runs requiring scheduler maintenance, including active tasks, pending inbox items,
-   * finished children, or expired rate waits. Exclude durable holds, archives, and caller-excluded
-   * runs before expanding bodies. SQL only selects candidates; this scan neither changes task status
-   * nor starts execution.
-   */
-  schedulerRunCandidates(at = Date.now(), excludeRunIds: readonly string[] = []): Run[] {
-    /**
-     * 为固定查询别名生成兼容新旧投影的状态SQL表达式。
-     * EN: Build a state SQL expression supporting old and current projections for a fixed query alias.
-     */
-    const status = (alias: string) =>
-      `COALESCE(json_extract(${alias}.data,'$.status'),json_extract(${alias}.data,'$.readModel.status'))`;
-    const reason =
-      "COALESCE(json_extract(t.data,'$.readModel.waitReason'),json_extract(t.data,'$.waitReason'))";
-    const waitingFor =
-      "COALESCE(json_extract(t.data,'$.readModel.waitingFor'),json_extract(t.data,'$.waitingFor'))";
-    /**
-     * 识别失败、取消或需人工决定的等待状态，供调度维护挑选阻塞来源。
-     * EN: Identify failed, cancelled, or decision-requiring waits when selecting blocked scheduler work.
-     */
-    const needsDecision = (alias: string) =>
-      `(${status(alias)} IN ('FAILED','CANCELLED') OR (${status(alias)}='WAITING' AND
-        (COALESCE(json_extract(${alias}.data,'$.readModel.waitReason'),json_extract(${alias}.data,'$.waitReason'))='no_progress' OR
-          (COALESCE(json_extract(${alias}.data,'$.readModel.waitReason'),json_extract(${alias}.data,'$.waitReason'))='dependency_failed' AND
-            json_extract(${alias}.data,'$.readModel.dependencyNeedsDecision') IS NOT 0))))`;
-    const rows = this.db
-      .prepare(
-        `SELECT r.id,json_extract(r.data,'$.readModelVersion') projection_version FROM runs r WHERE
-        NOT EXISTS(SELECT 1 FROM execution_holds_v1 h WHERE h.run_id=r.id) AND
-        COALESCE(json_extract(r.data,'$.archived'),json_extract(r.data,'$.readModel.archived'),0)=0
-        AND (${status('r')} IS NULL OR (${status('r')} NOT IN ('DONE','CANCELLED') AND (
-          (${status('r')} IN ('READY','RUNNING') AND EXISTS(SELECT 1 FROM tasks t WHERE t.run_id=r.id
-            AND (${status('t')} IS NULL OR ${status('t')} IN ('READY','RUNNING','VERIFYING'))))
-          OR EXISTS(SELECT 1 FROM inbox i WHERE i.run_id=r.id AND (json_extract(i.data,'$.status') IS NULL OR json_extract(i.data,'$.status')='PENDING'))
-          OR EXISTS(SELECT 1 FROM tasks t JOIN task_edges e ON e.task_id=t.id JOIN tasks d ON d.id=e.dependency_id
-            WHERE t.run_id=r.id AND ${status('t')}='READY' AND ${needsDecision('d')})
-          OR EXISTS(SELECT 1 FROM tasks t WHERE t.run_id=r.id AND (
-            ${status('t')} IS NULL OR (${status('t')}='WAITING' AND (
-              (${reason}='children' AND (json_extract(t.data,'$.schedulerVersion') IS NOT 1 OR
-                EXISTS(SELECT 1 FROM json_each(${waitingFor}) w JOIN tasks c ON c.id=w.value WHERE ${needsDecision('c')}) OR
-                NOT EXISTS(SELECT 1 FROM json_each(${waitingFor}) w LEFT JOIN tasks c ON c.id=w.value
-                  WHERE c.id IS NULL OR ${status('c')} IS NULL OR ${status('c')} NOT IN ('DONE','FAILED','CANCELLED'))))
-              OR (${reason}='dependency_failed' AND NOT EXISTS(
-                SELECT 1 FROM task_edges e LEFT JOIN tasks d ON d.id=e.dependency_id
-                WHERE e.task_id=t.id AND (d.id IS NULL OR ${status('d')} IS NULL OR ${status('d')}<>'DONE')))
-              OR (${reason}='rate_limit' AND (json_extract(t.data,'$.schedulerVersion') IS NOT 1
-                OR json_extract(t.data,'$.readModel.rateResumeAt')<=?))
-              OR (${reason} IS NULL AND json_extract(t.data,'$.schedulerVersion') IS NOT 1)
-            )) OR (${status('t')}='READY' AND (
-              json_extract(t.data,'$.readModel.rateResumeAt')<=? OR
-              (json_extract(t.data,'$.schedulerVersion') IS NOT 1 AND
-                COALESCE(json_extract(r.data,'$.readModel.reason'),json_extract(r.data,'$.reason'))='rate_limit')
-            ))
-          ))
-        ))) ${excludeRunIds.length ? 'AND r.id NOT IN (SELECT value FROM json_each(?))' : ''} ORDER BY r.rowid`,
-      )
-      .all(at, at, ...(excludeRunIds.length ? [JSON.stringify(excludeRunIds)] : [])) as {
-      id: string;
-      projection_version: number | null;
-    }[];
-    return rows.flatMap(({ id: key, projection_version }) => {
-      const run = this.get<Run>('runs', key);
-      if (!run) return [];
-      if (projection_version !== 1) this.refreshReadProjection('runs', run);
-      return !run.archived && !['DONE', 'CANCELLED'].includes(run.status) ? [run] : [];
-    });
+  schedulerRunCandidates(
+    at = Date.now(),
+    excludeRunIds: readonly string[] = [],
+    onReadFailure?: (runId: string, error: unknown) => void,
+  ): Run[] {
+    return readSchedulerRuns(this, at, excludeRunIds, onReadFailure);
   }
   /**
    * 旧投影缺少 status 时也视作待检查；由后续收件箱处理核实实际状态。

@@ -17,7 +17,7 @@ import {
   type Artifact,
   type Snapshot,
 } from '../../contracts/src/index.js';
-import { hash, id, stable } from '../../contracts/src/identity.js';
+import { hash, stable } from '../../contracts/src/identity.js';
 import type { ToolGateway } from '../../tools/src/index.js';
 import { toolRecovery } from './tool-recovery.js';
 import { delay } from './async.js';

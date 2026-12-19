@@ -120,6 +120,17 @@ export class ProjectionReads {
    */
   read<T extends Entity>(table: ProjectionTable, id: string, refresh = false, retry = false): T | undefined {
     if (!retry && this.has(table, id)) return;
+    // 单条刷新也要先进入 Store 事务，再建保存点，避免刷新逻辑重复 BEGIN。
+    // EN: Enter the store transaction before a savepoint, even for a single projection refresh.
+    const read = () => this.readOne<T>(table, id, refresh, retry);
+    return refresh ? this.store.tx(read) : read();
+  }
+  private readOne<T extends Entity>(
+    table: ProjectionTable,
+    id: string,
+    refresh: boolean,
+    retry: boolean,
+  ): T | undefined {
     // 单条记录失败只回滚自身的刷新，不撤销外围批次中的其他记录。
     // EN: A failed item rolls back only its own refresh, not other items in the surrounding batch.
     this.store.db.exec('SAVEPOINT projection_read_item');

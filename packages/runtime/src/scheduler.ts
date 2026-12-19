@@ -18,11 +18,9 @@ import {
   type Task,
   type Run,
   type Attempt,
-  type RequestRecord,
-  type Operation,
   type Project,
 } from '../../contracts/src/index.js';
-import { id, stable } from '../../contracts/src/identity.js';
+import { stable } from '../../contracts/src/identity.js';
 import type {
   ExecutorRuntimeSnapshot,
   RuntimeQueueEntry,
@@ -37,7 +35,12 @@ import {
   MAX_RESIDENT_BYTES,
   preferDownstream,
 } from './adaptive-capacity.js';
+import { assertExecutionFields } from '../../storage/src/execution-recovery.js';
 import type { SchedulingAccountUsage } from '../../storage/src/async-scheduling.js';
+
+// SQLite 连接和查询错误没有单条业务记录归属，继续向上传递。
+const isDatabaseError = (error: unknown) =>
+  String((error as NodeJS.ErrnoException)?.code).startsWith('ERR_SQLITE');
 
 interface DispatchCandidate {
   task: Task;
@@ -202,6 +205,19 @@ export class ExecutionScheduler implements RunControl {
         ...active.map(([, value]) => value.promise),
       ]);
       const interrupted = stopped.every((result) => result.status === 'fulfilled');
+      // 停止信号本身不能证明工作已收束。仅在宿主确认退出后复用重启恢复逻辑，
+      // 把失去执行者的任务和尝试转成可核验、可显式恢复的状态。持久停止仍然生效。
+      if (
+        interrupted &&
+        (active.length ||
+          this.kernel.store.recovery.candidates('tasks', ['RUNNING', 'VERIFYING'], runId).length ||
+          this.kernel.store.recovery.candidates('requests', ['RESERVED'], runId).length) &&
+        !this.services.backgroundWork?.().some((entry) => entry.runId === runId)
+      ) {
+        this.kernel.store.recovery.apply<Run>('runs', runId, (run) => {
+          if (run.execution?.kind !== 'docker-agent') this.kernel.recover(runId);
+        });
+      }
       return {
         runId,
         interrupted,
@@ -223,14 +239,39 @@ export class ExecutionScheduler implements RunControl {
    * 本轮批读可执行候选。入口归属和暂停检查先于通道解析。
    * EN: Read runnable candidates in batches, checking surface ownership and holds before resolving channels.
    */
-  private loadCandidates(ids: readonly string[]): DispatchCandidate[] {
+  private loadCandidates(ids: readonly string[], blocked?: Set<string>): DispatchCandidate[] {
     const store = this.kernel.store;
-    const tasks = store.getMany<Task>('tasks', ids);
+    // 诊断快照只跳过坏记录。真正派发时用权威归属复核坏行，持久暂停所属运行。
+    const batch = <T>(table: 'tasks' | 'agents' | 'runs', keys: readonly string[]) =>
+      store.getMany<T>(table, keys, {
+        validate: (row, value) => assertExecutionFields(table, row.id, row, value),
+        onReadFailure: (key, error) => {
+          if (isDatabaseError(error)) throw error;
+          if (blocked) store.recovery.apply(table, key, () => {}, true);
+        },
+      });
+    const tasks = batch<Task>('tasks', ids);
     const runIds = [...new Set([...tasks.values()].map((task) => task.runId))];
-    const runs = store.getMany<Run>('runs', runIds);
-    const projects = store.getMany<Project>('projects', [
-      ...new Set([...runs.values()].flatMap((run) => (run.projectId ? [run.projectId] : []))),
-    ]);
+    const runs = batch<Run>('runs', runIds);
+    const projects = store.getMany<Project>(
+      'projects',
+      [...new Set([...runs.values()].flatMap((run) => (run.projectId ? [run.projectId] : [])))],
+      {
+        validate: (row, project) => {
+          if (project.id !== row.id || project.revision !== row.revision)
+            throw new Error('项目记录归属不一致');
+        },
+        onReadFailure: (projectId, error) => {
+          if (isDatabaseError(error)) throw error;
+          if (blocked)
+            for (const run of runs.values())
+              if (run.projectId === projectId) {
+                store.recovery.hold(run.id, 'recovery_unreadable');
+                blocked.add(run.id);
+              }
+        },
+      },
+    );
     const holds = store.getExecutionHolds(runIds);
     const available = new Map(
       [...runs].filter(
@@ -238,6 +279,7 @@ export class ExecutionScheduler implements RunControl {
           this.services.acceptRun(run) &&
           !this.locallyStopped.has(key) &&
           !holds.has(key) &&
+          !blocked?.has(key) &&
           !run.archived &&
           ['READY', 'RUNNING'].includes(run.status) &&
           (!run.projectId || projects.get(run.projectId)?.archived === false),
@@ -249,14 +291,24 @@ export class ExecutionScheduler implements RunControl {
       const run = available.get(task.runId);
       return run ? [{ task, run }] : [];
     });
-    const agents = store.getMany<Agent>('agents', [...new Set(ready.map(({ task }) => task.agentId))]);
+    const agents = batch<Agent>('agents', [...new Set(ready.map(({ task }) => task.agentId))]);
+    const missingAgentRuns = new Set<string>();
+    for (const { task, run } of ready) {
+      const agent = agents.get(task.agentId);
+      if (agent && agent.taskId === task.id && agent.runId === run.id) continue;
+      missingAgentRuns.add(run.id);
+      if (blocked) {
+        blocked.add(run.id);
+        store.recovery.apply('tasks', task.id, () => {}, true);
+      }
+    }
     const details = new Map(
       store.scheduling.candidateDetails(ready.map(({ task }) => task.id)).map((item) => [item.taskId, item]),
     );
     const candidates = ready.flatMap(({ task, run }) => {
       const agent = agents.get(task.agentId);
       const detail = details.get(task.id);
-      if (!agent || !detail) return [];
+      if (!agent || !detail || missingAgentRuns.has(run.id)) return [];
       const stage = detail.stage;
       const asynchronous = run.limits.scheduling === 'async' && run.execution?.kind !== 'docker-agent';
       return [
@@ -616,54 +668,62 @@ export class ExecutionScheduler implements RunControl {
       await this.services.maintainBackgroundWork?.();
       if (this.stopped) return;
       this.adaptive.observe();
+      const blocked = new Set<string>();
+      const isolate = (runId: string, error: unknown) => {
+        if (isDatabaseError(error)) throw error;
+        blocked.add(runId);
+        // 维护阶段也可能读到损坏的依赖或待办。只对能复核的损坏登记持久暂停。
+        try {
+          this.kernel.store.recovery.assertReadable(runId);
+        } catch (failure) {
+          if (failure instanceof AppError && failure.code === 'RECOVERY_UNREADABLE') return;
+          throw failure;
+        }
+        console.error('运行维护失败：', runId, error instanceof Error ? error.message : error);
+      };
       for (let run of this.kernel.store
-        .schedulerRunCandidates(Date.now(), [...this.locallyStopped])
+        .schedulerRunCandidates(Date.now(), [...this.locallyStopped], isolate)
         .filter(
           (r) => this.services.acceptRun(r) && !r.archived && !['DONE', 'CANCELLED'].includes(r.status),
         )) {
         if (this.isLocallyStopped(run.id)) continue;
-        if (run.projectId && this.kernel.store.require<Project>('projects', run.projectId).archived) continue;
-        if (
-          this.kernel.store.hasPendingInbox(run.id) &&
-          ![...this.active.values()].some((a) => a.runId === run.id) &&
-          (run.kind === 'chat' ||
-            (!this.kernel.store
-              .stateCandidates<Task>('tasks', ['VERIFYING', 'WAITING'], { runId: run.id })
-              .some(
-                (t) =>
-                  t.status === 'VERIFYING' || (t.status === 'WAITING' && t.waitReason === 'verification'),
-              ) &&
-              !this.kernel.store
-                .stateCandidates<RequestRecord>('requests', ['RESERVED', 'UNKNOWN'], { runId: run.id })
-                .some((r) => ['RESERVED', 'UNKNOWN'].includes(r.status)) &&
-              !this.kernel.store
-                .stateCandidates<Operation>('tool_operations', ['INTENT', 'UNCERTAIN'], { runId: run.id })
-                .some(
-                  (o) =>
-                    ['INTENT', 'UNCERTAIN'].includes(o.status) &&
-                    !this.kernel.backgroundJobs?.isActiveOperation(o),
-                )))
-        ) {
-          /**
-           * 先应用安全的项目反馈，再检查保持累计的时间预算。
-           * EN: Apply safe project feedback before checking its unchanged cumulative time budget.
-           */
-          this.kernel.applyInbox(run.id);
+        try {
+          if (run.projectId) {
+            try {
+              if (this.kernel.store.require<Project>('projects', run.projectId).archived) continue;
+            } catch (error) {
+              if (isDatabaseError(error)) throw error;
+              this.kernel.store.recovery.hold(run.id, 'recovery_unreadable');
+              blocked.add(run.id);
+              continue;
+            }
+          }
+          if (
+            this.kernel.store.hasPendingInbox(run.id) &&
+            ![...this.active.values()].some((a) => a.runId === run.id)
+          ) {
+            /**
+             * 先应用安全的项目反馈，再检查保持累计的时间预算。
+             * EN: Apply safe project feedback before checking its unchanged cumulative time budget.
+             */
+            this.kernel.applyInbox(run.id);
+            run = this.kernel.store.require<Run>('runs', run.id);
+          }
+          this.resumeRateLimited(run.id);
           run = this.kernel.store.require<Run>('runs', run.id);
-        }
-        this.resumeRateLimited(run.id);
-        run = this.kernel.store.require<Run>('runs', run.id);
-        if (
-          run.startedAt &&
-          Date.now() - run.startedAt >= run.limits.maxMinutes * 60000 &&
-          ['READY', 'RUNNING'].includes(run.status)
-        ) {
-          for (const t of this.kernel.store
-            .stateCandidates<Task>('tasks', ['READY', 'RUNNING'], { runId: run.id })
-            .filter((t) => ['READY', 'RUNNING'].includes(t.status)))
-            this.waitAtLimit(t, 'TIME_BUDGET', '运行时间达到上限');
-          await this.interrupt(run.id);
-          continue;
+          if (
+            run.startedAt &&
+            Date.now() - run.startedAt >= run.limits.maxMinutes * 60000 &&
+            ['READY', 'RUNNING'].includes(run.status)
+          ) {
+            for (const t of this.kernel.store
+              .stateCandidates<Task>('tasks', ['READY', 'RUNNING'], { runId: run.id })
+              .filter((t) => ['READY', 'RUNNING'].includes(t.status)))
+              this.waitAtLimit(t, 'TIME_BUDGET', '运行时间达到上限');
+            await this.interrupt(run.id);
+          }
+        } catch (error) {
+          isolate(run.id, error);
         }
       }
       const reservedTurns = [this.legacyTurn, this.memoryTurn].filter((id): id is string => !!id);
@@ -675,7 +735,7 @@ export class ExecutionScheduler implements RunControl {
       for (const taskId of this.dispatchOrder.keys())
         if (!candidates.has(taskId) && !this.active.has(taskId)) this.dispatchOrder.delete(taskId);
       const background = this.services.backgroundWork?.() ?? [];
-      const initial = this.loadCandidates(ids);
+      const initial = this.loadCandidates(ids, blocked);
       const admissions = new Set<ExecutionAdmission>();
       for (const { admission } of initial) if (admission) admissions.add(admission);
       const dispatched = new Set<string>();
@@ -689,7 +749,10 @@ export class ExecutionScheduler implements RunControl {
        */
       const dispatch = () => {
         const currentBackground = this.services.backgroundWork?.() ?? [];
-        const current = this.loadCandidates(ids.filter((key) => !dispatched.has(key)));
+        const current = this.loadCandidates(
+          ids.filter((key) => !dispatched.has(key)),
+          blocked,
+        );
         this.dispatchReady(current, currentBackground, dispatched);
       };
       const preparing = this.admissions.prepare(

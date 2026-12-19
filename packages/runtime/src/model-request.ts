@@ -1,3 +1,4 @@
+import { stageAllowed } from './native-stage.js';
 import type { WorkLease } from '../../contracts/src/async-scheduling.js';
 /**
  * 执行模型请求并发布上下文运行指标。
@@ -333,14 +334,7 @@ export class ModelRequestRunner {
      */
     const assistantMessage = store.tx(() => {
       this.kernel.settle(successfulRequestId!, completed.usage);
-      if (
-        lease &&
-        (signal.aborted ||
-          !store.scheduling.owns(lease) ||
-          store.getExecutionHold(task.runId) ||
-          store.require<Task>('tasks', task.id).status !== 'RUNNING' ||
-          !['READY', 'RUNNING'].includes(store.require<Run>('runs', task.runId).status))
-      ) {
+      if (lease && !stageAllowed(store, task, lease, signal, 'commit')) {
         const record = store.require<RequestRecord>('requests', successfulRequestId!);
         const saved = store.object(
           stable({ text: completed.text, calls: completed.calls, usage: completed.usage }),

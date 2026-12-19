@@ -26,6 +26,47 @@ const states: Record<RecoveryTable, readonly string[]> = {
  * EN: Accept only non-null, non-array objects when validating recovery-required fields.
  */
 const object = (value: unknown) => value !== null && typeof value === 'object' && !Array.isArray(value);
+/** 调度批读与单条恢复统一核验标识、归属和关键字段，不额外展开关联正文。 */
+export function assertExecutionFields(
+  table: RecoveryTable,
+  id: string,
+  metadata: { revision: number; run_id: string | null } | undefined,
+  value: any,
+) {
+  if (
+    !value ||
+    !metadata ||
+    value.id !== id ||
+    value.revision !== metadata.revision ||
+    (value.runId ?? null) !== metadata.run_id ||
+    !states[table].includes(value.status) ||
+    (table === 'runs' &&
+      (!object(value.limits) ||
+        typeof value.rootTaskId !== 'string' ||
+        typeof value.objective !== 'string')) ||
+    (table === 'tasks' &&
+      (!object(value.spec) ||
+        typeof value.spec.key !== 'string' ||
+        typeof value.spec.role !== 'string' ||
+        !Number.isSafeInteger(value.contractVersion) ||
+        value.contractVersion < 1 ||
+        typeof value.agentId !== 'string' ||
+        !Array.isArray(value.waitingFor))) ||
+    (table === 'agents' &&
+      (!object(value.providerBinding) ||
+        typeof value.sessionId !== 'string' ||
+        typeof value.taskId !== 'string')) ||
+    (table === 'attempts' && (typeof value.taskId !== 'string' || typeof value.agentId !== 'string')) ||
+    (table === 'requests' &&
+      (!object(value.manifest) ||
+        typeof value.taskId !== 'string' ||
+        !Number.isFinite(value.reservedTokens))) ||
+    (table === 'tool_operations' &&
+      (typeof value.taskId !== 'string' || typeof value.name !== 'string' || !object(value.args)))
+  )
+    throw new Error('Invalid execution fields');
+}
+
 type HoldRow = Omit<ExecutionHold, 'message'>;
 /**
  * 单项与批量读取共用暂停说明，不根据业务正文推断暂停状态。
@@ -201,38 +242,7 @@ export class ExecutionRecovery {
         | { revision: number; run_id: string | null }
         | undefined;
       const value = this.store.get<any>(table, id);
-      if (
-        !value ||
-        !metadata ||
-        value.id !== id ||
-        value.revision !== metadata.revision ||
-        (value.runId ?? null) !== metadata.run_id ||
-        !states[table].includes(value.status) ||
-        (table === 'runs' &&
-          (!object(value.limits) ||
-            typeof value.rootTaskId !== 'string' ||
-            typeof value.objective !== 'string')) ||
-        (table === 'tasks' &&
-          (!object(value.spec) ||
-            typeof value.spec.key !== 'string' ||
-            typeof value.spec.role !== 'string' ||
-            !Number.isSafeInteger(value.contractVersion) ||
-            value.contractVersion < 1 ||
-            typeof value.agentId !== 'string' ||
-            !Array.isArray(value.waitingFor))) ||
-        (table === 'agents' &&
-          (!object(value.providerBinding) ||
-            typeof value.sessionId !== 'string' ||
-            typeof value.taskId !== 'string')) ||
-        (table === 'attempts' && (typeof value.taskId !== 'string' || typeof value.agentId !== 'string')) ||
-        (table === 'requests' &&
-          (!object(value.manifest) ||
-            typeof value.taskId !== 'string' ||
-            !Number.isFinite(value.reservedTokens))) ||
-        (table === 'tool_operations' &&
-          (typeof value.taskId !== 'string' || typeof value.name !== 'string' || !object(value.args)))
-      )
-        throw new Error('Invalid execution fields');
+      assertExecutionFields(table, id, metadata, value);
       if (checkScope) this.assertScope(table, value, retry);
       return value;
     } catch (error) {

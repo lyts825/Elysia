@@ -1,3 +1,4 @@
+import { stageAllowed } from './native-stage.js';
 /**
  * 执行原生代理的单步循环，协调上下文、模型和工具。
  * 单步串联未决调用恢复、上下文、模型及有序工具意图；调度、预算和权限由对应服务掌管，未知副作用不盲目重放。
@@ -173,12 +174,15 @@ export class NativeAgentLoop {
       });
       released = true;
     };
-    const live = () =>
-      !signal.aborted &&
-      store.scheduling.owns(lease) &&
-      !store.getExecutionHold(task.runId) &&
-      store.require<Task>('tasks', task.id).status === 'RUNNING' &&
-      ['READY', 'RUNNING'].includes(store.require<Run>('runs', task.runId).status);
+    const live = () => stageAllowed(store, task, lease, signal, 'start');
+    const prepared = () => {
+      if (live()) return true;
+      // 主任务可能在准备期间转为等待。当前步骤尚未执行，保留阶段供下次派发。
+      // EN: A coordinator wait during preparation should requeue this unstarted stage.
+      if (stageAllowed(store, task, lease, signal, 'commit'))
+        commitStage(() => this.finishStage(task.id, attempt.id));
+      return false;
+    };
     try {
       if (!live()) return;
       if (lease.stage === 'finish') {
@@ -215,7 +219,7 @@ export class NativeAgentLoop {
         return;
       }
       task = await this.gateway.prepare(store.require('tasks', task.id), signal);
-      if (!live()) return;
+      if (!prepared()) return;
       if (lease.stage === 'tools') {
         await this.tools.replayPending(task, attempt, signal, 1);
         commitStage(() => {
@@ -233,7 +237,7 @@ export class NativeAgentLoop {
         return;
       }
       const definitions = await this.gateway.prepareDefinitions(task, signal);
-      if (!live()) return;
+      if (!prepared()) return;
       this.kernel.flushRuntimeNotices(task);
       task = store.require<Task>('tasks', task.id);
       const agent = store.require<Agent>('agents', task.agentId);
@@ -256,7 +260,8 @@ export class NativeAgentLoop {
         ContextRuntimeMetrics.parse(context.manifest.contextWindow),
       );
       const response = await this.requests.run(task, attempt, agent, context, metrics, signal, lease);
-      if (response && live()) commitStage(() => this.finishStage(task.id, attempt.id));
+      if (response && stageAllowed(store, task, lease, signal, 'commit'))
+        commitStage(() => this.finishStage(task.id, attempt.id));
     } finally {
       if (!released) store.scheduling.release(lease);
     }

@@ -3,6 +3,7 @@
  * 把事务内领域状态修改与提交后宿主停止/唤醒分开，核对版本、hold 和活动请求；模型切换不得接纳旧请求响应。
  * EN: Coordinates run actions and application services. Separates transactional state changes from post-commit host stop/wake with revision/hold/activity checks; switches cannot admit old responses.
  */
+import { runNeedsVerification } from '../../../packages/kernel/src/execution-state.js';
 import {
   invariant,
   type Run,
@@ -116,9 +117,23 @@ export class RunApplicationService {
           'BACKGROUND_JOB_UNSETTLED',
           '后台命令尚未结束或结果未核验，请先处理后台作业，再恢复执行',
         );
-        if (store.getExecutionHold(run.id)) {
+        const hold = store.getExecutionHold(run.id);
+        if (hold) {
           invariant(!this.hasActive(run.id), 'STOP_IN_PROGRESS', '当前执行尚未停止，请稍后再恢复');
-          if (store.getExecutionHold(run.id)?.reason === 'recovery_unreadable') kernel.recover(run.id);
+          // 兼容旧版已停止但仍记录为运行中的原生任务。核验前不解除整项停止。
+          const native = run.execution?.kind !== 'docker-agent';
+          if (
+            hold.reason === 'recovery_unreadable' ||
+            (native &&
+              store.stateCandidates<Task>('tasks', ['RUNNING', 'VERIFYING'], { runId, limit: 1 }).length)
+          )
+            kernel.recover(run.id);
+          if (native)
+            invariant(
+              !runNeedsVerification(kernel, runId),
+              'TASK_VERIFICATION_REQUIRED',
+              '请先核验本次运行的请求用量和操作结果，再恢复本机调度',
+            );
         }
         /**
          * 解除 hold 与获准动作必须一同提交或一同回滚。
