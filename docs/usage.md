@@ -4,6 +4,7 @@
 
 - [启动](#启动)
 - [项目与交付](#项目与交付)
+  - [核验请求用量](#核验请求用量)
   - [交付质量评估](#交付质量评估)
   - [默认配置与任务恢复](#默认配置与任务恢复)
 - [代理工作预览](#代理工作预览)
@@ -21,7 +22,7 @@
 
 源码维护者可在已安装锁定依赖的 Windows x64 环境运行 `pnpm package:windows`，并传入 `--verification-bundle 包目录 --verification-report 报告路径`。打包器使用本机 Node 运行时、对应版本的许可证和已安装的生产依赖。默认输出在 `.elysia-runtime/releases/`，包括程序目录、`Elysia-1.34.0-win-x64.zip` 和同名的 `.zip.sha256` 文件。命令及复验步骤见 [验收包与本地交付](VERIFICATION.md)。
 
-打包中断后，保留输出目录中的 `.publish-Elysia-1.34.0-win-x64/` 收据和已有产物。使用相同的源码、运行环境、验收输入、输出路径和归档选项，重新运行原命令。遇到归属不明的同名文件时，保留原件，用 `--output` 指定另一目录。收到便携包后，完整解压并运行 `Verify-Elysia.cmd`，核对清单所列文件的内容。
+打包中断后，保留输出目录中的 `.publish-Elysia-1.34.0-win-x64/` 收据和已有产物。使用相同的源码、运行环境、验收输入、输出路径和归档选项，重新运行原命令。遇到归属不明的同名文件时，保留原件，用 `--output` 指定另一目录。收到便携包后，完整解压并运行 `Verify-Elysia.cmd`，核对清单所列文件的内容。如果解压工具提示跳过文件或文件名无法读取，请改用[验收说明中的解压步骤](VERIFICATION.md#解压和检查便携包)，并选择新的空目录。
 
 需要 Node.js 24.15 或更高的 24 LTS。首次使用先执行 `pnpm install --frozen-lockfile` 安装锁定依赖，需要 pnpm 11；已配置 Corepack 时可用 `corepack pnpm install --frozen-lockfile`。**随后双击根目录 `Start-Elysia.vbs` 即可打开 Elysia 独立桌面窗口**。已安装依赖时直接用当前 Node 构建，不要求系统 PATH 中有 pnpm。对话和分屏预览均在 Elysia 桌面窗口内；ChatGPT 登录按官方要求在系统浏览器中完成授权后返回。`Start-Elysia.cmd` 是保留终端输出的备用入口。
 

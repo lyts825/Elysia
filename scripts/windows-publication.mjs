@@ -21,6 +21,7 @@ const entry = (file) => fs.lstatSync(file, { bigint: true, throwIfNoEntry: false
 const fileId = (stat) => stat.dev + '/' + stat.ino;
 const receiptLimit = 8192;
 const powershell = () => path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+const zipWriter = fileURLToPath(new URL('./write-windows-archive.ps1', import.meta.url));
 const zipVerifier = fileURLToPath(new URL('./verify-windows-archive.ps1', import.meta.url));
 
 function plain(file, directory = false) {
@@ -118,22 +119,18 @@ function trustedProgram(directory, identity, trustedFiles, archive) {
   return { manifest, sha256, archivePlan };
 }
 
-function archiveCommand(args) {
-  const tar = path.join(process.env.SystemRoot, 'System32/tar.exe');
-  const result = spawnSync(tar, args, { windowsHide: true });
-  if (result.error || result.status !== 0)
-    throw result.error || new Error('发行归档失败：' + result.stderr.toString().trim());
-}
-
-function verifyArchive(file, name, plan) {
-  const result = spawnSync(powershell(), ['-NoProfile', '-NonInteractive', '-File', zipVerifier], {
+function archiveCommand(script, file, name, plan) {
+  const result = spawnSync(powershell(), ['-NoProfile', '-NonInteractive', '-File', script], {
     env: { ...process.env, ELYSIA_ZIP_FILE: file, ELYSIA_ZIP_ROOT: name },
     input: plan,
     encoding: 'utf8',
     windowsHide: true,
   });
-  if (result.error || result.status !== 0)
-    throw result.error || new Error('ZIP 内容与已核验程序不匹配：' + result.stderr.trim());
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    const action = script === zipWriter ? '发行归档失败' : 'ZIP 内容与已核验程序不匹配';
+    throw new Error(`${action}（退出码 ${result.status}）：${result.stderr.trim()}`);
+  }
 }
 
 // 同一收据中的每项只能位于私有来源或公开目标之一；二者同时存在时绝不按内容认领。
@@ -224,7 +221,7 @@ export function publishWindows({ output, archive, identity, trustedFiles, buildP
             privateProof.zip !== actual ||
             privateProof.plan !== digest(program.archivePlan)
           )
-            verifyArchive(file, name, program.archivePlan);
+            archiveCommand(zipVerifier, file, name, program.archivePlan);
         } else {
           const bytes = smallFile(file, 512);
           if (bytes.toString() !== record.parts[zip].sha256 + '  ' + zip + '\n')
@@ -276,11 +273,11 @@ export function publishWindows({ output, archive, identity, trustedFiles, buildP
     let privateProof;
     if (archive) {
       const file = path.join(stage, zip);
-      // Windows 默认代码页会把部分文件名写成问号。明确写入 UTF-8 名称及 ZIP 编码标记。
-      // EN: Write UTF-8 names and the ZIP language flag so the Windows code page cannot replace characters.
-      archiveCommand(['-a', '-cf', file, '-C', stage, '--options', 'zip:hdrcharset=UTF-8', name]);
+      // 按已核验清单写入 UTF-8 名称，避免原生归档工具按系统代码页转换路径。
+      // EN: Stream the verified plan with UTF-8 entry names, independently of the system code page.
+      archiveCommand(zipWriter, file, name, verified.archivePlan);
       const sum = sha256File(file);
-      verifyArchive(file, name, verified.archivePlan);
+      archiveCommand(zipVerifier, file, name, verified.archivePlan);
       if (sha256File(file) !== sum) throw new Error('ZIP 在核验期间发生变化');
       const bytes = Buffer.from(sum + '  ' + zip + '\n');
       privateProof = { token, zip: sum, plan: digest(verified.archivePlan) };
