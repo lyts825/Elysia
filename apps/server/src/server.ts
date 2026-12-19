@@ -577,7 +577,10 @@ export function createServer(
       { ...page, signal: fileRequestSignal(request, reply) },
     );
   });
-  app.get<{ Params: { token: string; '*': string } }>('/preview/:token/*', async (request, reply) => {
+  app.get<{
+    Params: { token: string; '*': string };
+    Querystring: { encoding?: unknown; version?: unknown };
+  }>('/preview/:token/*', async (request, reply) => {
     const base = `http://${request.headers.host}${prefix}/preview/${encodeURIComponent(request.params.token)}/`;
     reply
       .header('Cache-Control', 'no-store')
@@ -592,15 +595,8 @@ export function createServer(
       ['iframe', 'document'].includes(String(request.headers['sec-fetch-dest'] || '')),
       {
         range: request.headers.range,
-        encoding: z
-          .enum(projectTextEncodings)
-          .optional()
-          .parse((request.query as { encoding?: string }).encoding),
-        version: z
-          .string()
-          .regex(/^[a-f0-9]{64}$/)
-          .optional()
-          .parse((request.query as { version?: string }).version),
+        encoding: request.query.encoding,
+        version: request.query.version,
         signal: fileRequestSignal(request, reply),
       },
     );

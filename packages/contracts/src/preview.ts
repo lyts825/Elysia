@@ -49,6 +49,7 @@ export type PreviewSnapshot = {
 export type PreviewFile = {
   path: string;
   text: string | null;
+  /** HTML 分页时无整页摘要，渲染与更新使用 page.version。 */
   hash: string | null;
   mediaType: string;
   kind: 'html' | 'markdown' | 'image' | 'text' | 'binary';

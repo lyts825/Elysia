@@ -5,7 +5,8 @@
  */
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
+import { z } from 'zod';
 import { AppError, invariant, type Run, type Task } from '../../../packages/contracts/src/index.js';
 import type {
   PreviewEntry,
@@ -16,6 +17,7 @@ import type {
 import {
   fileMediaType,
   isBinaryFile,
+  textFileEncodings,
   type TextFileEncoding,
   type TextPageOptions,
 } from '../../../packages/contracts/src/files.js';
@@ -29,6 +31,11 @@ import type { FileLocationOptions } from '../../../packages/contracts/src/file-l
 
 const textLimit = 1024 * 1024,
   listLimit = 1500;
+const resourceVersionQuery = z
+  .string()
+  .regex(/^[a-f0-9]{64}$/)
+  .optional();
+const renderEncodingQuery = z.enum(textFileEncodings).optional();
 const excluded = new Set(['.git', 'node_modules', '.local-tests', '.local-qa', '.tmp', '.elysia-runtime']);
 /**
  * 按路径段识别内部目录、环境文件和常见私钥后缀，供列举及路径校验共用。
@@ -538,7 +545,6 @@ export class PreviewService {
     const ext = path.extname(name).toLowerCase(),
       mediaType = fileMediaType(name);
     let bytes: Buffer | null = null,
-      contentHash: string | null = null,
       deleted = false,
       page: PreviewFile['page'] = null,
       resolvedEncoding: PreviewFile['encoding'] = null,
@@ -580,16 +586,6 @@ export class PreviewService {
           page = null;
           resolvedEncoding = null;
           encodingSource = null;
-        } else if (['.html', '.htm'].includes(ext)) {
-          /**
-           * iframe渲染完整文档，因此更新键必须包括， 来源页之外的字节；流读取绑定同一文件版本。
-           * EN: The iframe renders the whole document, so its update key must include bytes beyond the source page. Stream against the same file version.
-           */
-          const resource = await streamFile(filename, mediaType, { version, signal: options.signal });
-          const digest = createHash('sha256');
-          for await (const chunk of resource.stream) digest.update(chunk);
-          options.signal?.throwIfAborted();
-          contentHash = digest.digest('hex');
         }
       }
     } catch (error) {
@@ -666,7 +662,9 @@ export class PreviewService {
     return {
       path: name,
       text,
-      hash: contentHash ?? (bytes ? hash(bytes) : null),
+      // HTML 渲染地址已绑定完整文件版本。翻页只读源码片段，不能将其当作整页摘要。
+      // EN: The render URL carries the file version. A source slice is not a document digest.
+      hash: bytes && !(kind === 'html' && page?.paged) ? hash(bytes) : null,
       mediaType,
       kind,
       diff,
@@ -679,7 +677,7 @@ export class PreviewService {
       resourceUrl,
       renderUrl:
         kind === 'html' && !deleted
-          ? `${this.prefix}/preview/${this.capability(runId, taskId, scope, name)}/${encodeURIComponent(path.posix.basename(name))}?encoding=${resolvedEncoding || 'auto'}`
+          ? `${this.prefix}/preview/${this.capability(runId, taskId, scope, name)}/${encodeURIComponent(path.posix.basename(name))}?encoding=${resolvedEncoding || 'auto'}&version=${version}`
           : null,
     };
   }
@@ -691,7 +689,7 @@ export class PreviewService {
     token: string,
     input: string,
     document = false,
-    options: { range?: string; version?: string; encoding?: TextFileEncoding; signal?: AbortSignal } = {},
+    options: { range?: string; version?: unknown; encoding?: unknown; signal?: AbortSignal } = {},
   ) {
     const capability = this.capabilities.get(token);
     invariant(
@@ -704,13 +702,22 @@ export class PreviewService {
     let name = '',
       version = '';
     let filename: string;
+    let encoding: TextFileEncoding | undefined;
+    let expectedVersion: string | undefined;
     try {
       const relative = normalized(input || 'index.html');
       name = capability.scope ? capability.scope + '/' + relative : relative;
-      if (document && name === capability.page) {
-        capability.generation = observation;
-        capability.resources.clear();
-        capability.truncated = false;
+      // 原文件和主文档使用预览版本。沙箱子资源的同名参数由页面自行定义。
+      // EN: Only the raw download or main document owns these parameters. Assets can use their own query keys.
+      if (!capability.page || name === capability.page)
+        expectedVersion = resourceVersionQuery.parse(options.version);
+      if (name === capability.page) {
+        encoding = renderEncodingQuery.parse(options.encoding);
+        if (document) {
+          capability.generation = observation;
+          capability.resources.clear();
+          capability.truncated = false;
+        }
       }
       filename = await this.filename(task, name);
       const stat = await fs.stat(filename);
@@ -718,6 +725,7 @@ export class PreviewService {
       invariant(stat.isFile(), 'PREVIEW_NOT_FILE', '页面资源不是文件');
       if (capability.page) this.observe(capability, name, version, observation, false, null);
     } catch (error) {
+      if (error instanceof z.ZodError) throw error;
       const code = (error as NodeJS.ErrnoException).code;
       const reason: PreviewResourceIssue['reason'] =
         code === 'ENOENT'
@@ -748,18 +756,22 @@ export class PreviewService {
         ['EACCES', 'EPERM'].includes(code || '') ? 403 : 500,
       );
     }
+    const markUnreadable = () => {
+      if (capability.page) this.observe(capability, name, version, observation, false, 'unreadable');
+    };
     const result = await streamFile(filename, fileMediaType(filename), {
-      ...options,
-      // 手选编码属于当前主文档；独立子资源继续使用自己的 BOM 或默认编码。
-      // EN: A selected encoding belongs to the main document, not to independently encoded resources.
-      encoding: name === capability.page ? options.encoding : undefined,
+      range: options.range,
+      signal: options.signal,
+      version: expectedVersion,
+      encoding,
       rewritePrefix: `${this.prefix}/preview/${token}/`,
+    }).catch((error: unknown) => {
+      if (error instanceof AppError && error.code === 'FILE_ENCODING') markUnreadable();
+      throw error;
     });
     // 路径复核等待期间流可能已失败；先接住错误，复核后继续抛给 HTTP 层。
     // EN: Streams may fail while path validation awaits; observe errors now and propagate them afterward.
-    result.stream.once('error', () => {
-      if (capability.page) this.observe(capability, name, version, observation, false, 'unreadable');
-    });
+    result.stream.once('error', markUnreadable);
     try {
       invariant((await this.filename(task, name)) === filename, 'PREVIEW_PATH', '文件路径在读取时改变');
       if (result.stream.errored) throw result.stream.errored;

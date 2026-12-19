@@ -291,6 +291,7 @@ export function PreviewPanel({
     notice?: string;
   } | null>(null);
   const locationRequest = useRef<AbortController | null>(null);
+  const locationScope = useRef('');
   const locationKey =
     pendingAnchor?.taskId === taskId && pendingAnchor.path === selected && selectedEntry && current?.workspace
       ? JSON.stringify([pendingAnchor.requestId, readScope, position.encoding, locationCursor])
@@ -307,6 +308,7 @@ export function PreviewPanel({
   const cancelLocation = useCallback(() => {
     locationRequest.current?.abort();
     locationRequest.current = null;
+    locationScope.current = '';
     setPendingAnchor(null);
     setLocation(null);
     setLocationCursor('');
@@ -421,9 +423,15 @@ export function PreviewPanel({
    * EN: Resolve heading/line anchors to server byte pages. Continue batched scans via cursor; only current location identity may change pages. File changes require reopening the link rather than guessing its new position.
    */
   useEffect(() => {
-    if (!pendingAnchor || !locationKey) return;
+    if (!pendingAnchor) return;
+    if (locationScope.current && locationScope.current !== readScope) {
+      cancelLocation();
+      setFileNotice('文件已变化，请重新打开链接定位。');
+      return;
+    }
+    if (!locationKey || completedLocation.current === locationKey) return;
     const key = locationKey;
-    if (completedLocation.current === key) return;
+    locationScope.current = readScope;
     const controller = new AbortController();
     locationRequest.current = controller;
     const active = () => locationRequest.current === controller && !controller.signal.aborted;
@@ -489,7 +497,7 @@ export function PreviewPanel({
         setLocationStatus((old) => (old?.key === key ? { ...old, busy: false } : old));
       }
     };
-  }, [locationKey]);
+  }, [locationKey, readScope, cancelLocation]);
   /**
    * 目录快照按任务轮询；自动模式使用完成后定时，避免慢读取叠加并发请求。
    * EN: Poll directory snapshots per task and schedule after completion to avoid overlapping slow reads.
@@ -1276,7 +1284,13 @@ export function PreviewPanel({
                 <>
                   <div className="preview-format-note">
                     此 HTML 为 {formatFileBytes(htmlBytes)}，默认按片段显示源码。加载页面会读取整份文档。
-                    <button className="quiet-button" onClick={() => setHtmlPermission(htmlPermissionKey)}>
+                    <button
+                      className="quiet-button"
+                      onClick={() => {
+                        cancelLocation();
+                        setHtmlPermission(htmlPermissionKey);
+                      }}
+                    >
                       加载页面
                     </button>
                   </div>
