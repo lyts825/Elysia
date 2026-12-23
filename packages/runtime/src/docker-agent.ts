@@ -1,14 +1,5 @@
-/**
- * 管理 Docker 代理的执行、终端会话和状态投影。
- * 协调冻结配置、资源、CLI 输入输出、检查点和人工核验；内核提交状态，宿主按绑定注入凭据，中断/未知效果不能猜为成功或无副作用。
- * EN: Manages Docker-agent execution, terminal sessions, and runtime projections. Coordinates frozen settings/resources/CLI I/O/checkpoints/verification; kernel commits state and host injects bound credentials, preserving interrupted/unknown effects explicitly.
- */
 import type { Store } from '../../storage/src/index.js';
-import { execFileSync } from 'node:child_process';
-import { internalGitArgs } from '../../tools/src/internal-git.js';
-import { internalGitProtection } from '../../tools/src/git-policy.js';
-import { createHash } from 'node:crypto';
-import { closeSync, lstatSync, openSync, readSync, readdirSync, realpathSync, promises as fs } from 'node:fs';
+import { lstatSync, realpathSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import {
   AgentTerminalProfile,
@@ -17,7 +8,6 @@ import {
   type Artifact,
   type Attempt,
   type Operation,
-  type Project,
   type Run,
   type Task,
   type TerminalConnectionBinding,
@@ -25,7 +15,7 @@ import {
 import { Kernel } from '../../kernel/src/index.js';
 import { terminalHarnessPrompt } from '../../context/src/harness.js';
 import { hash, id, now, stable } from '../../storage/src/index.js';
-import { cleanEnv, ToolGateway } from '../../tools/src/index.js';
+import { ToolGateway } from '../../tools/src/index.js';
 import { DockerCliManager } from './cli-manager.js';
 import { TerminalResourcePool } from './terminal-resources.js';
 import {
@@ -47,8 +37,6 @@ import {
   type TerminalSessionView,
   type TerminalMaintenanceSnapshot,
 } from './terminal-session.js';
-export type { TerminalSessionView, TerminalContinuationMode } from './terminal-session.js';
-
 import {
   DockerCliTransport,
   type DockerCommandOptions,
@@ -56,7 +44,17 @@ import {
   type DockerTransport,
 } from './docker-transport.js';
 import { TerminalProjection } from './terminal-projection.js';
-import { contained, workspaceManifest, workspaceManifestSync } from './terminal-workspace-manifest.js';
+import { contained, workspaceManifest } from './terminal-workspace-manifest.js';
+import { prepareInitialSnapshot, computeWorkspaceSignature } from './terminal-workspace.js';
+import { rolloutHash, sessionHome, sessionSeal } from './terminal-session-files.js';
+/**
+ * 管理 Docker 代理的执行、终端会话和状态投影。
+ * 协调冻结配置、资源、CLI 输入输出、检查点和人工核验；内核提交状态，宿主按绑定注入凭据，中断/未知效果不能猜为成功或无副作用。
+ * EN: Manages Docker-agent execution, terminal sessions, and runtime projections. Coordinates frozen settings/resources/CLI I/O/checkpoints/verification; kernel commits state and host injects bound credentials, preserving interrupted/unknown effects explicitly.
+ */
+
+export type { TerminalSessionView, TerminalContinuationMode } from './terminal-session.js';
+
 export {
   DockerCliTransport,
   defaultAgentCommand,
@@ -278,194 +276,10 @@ export class DockerAgentService {
       await this.resolveConnection(profile.connection),
     );
   }
-  /**
-   * 无 Git 基线任务首次执行前复制项目资料到独占 staging，核对源/副本清单后才替换空工作区。 building/ready 标记区分中断与完成；已有内容或未知中断标记必须人工处理，不能覆盖成半份快照。
-   * EN: Before the first run without a Git baseline, copies project inputs into exclusive staging and compares source and copy manifests before replacing the empty workspace. Building and ready markers distinguish interruption from completion; existing content or unknown crash markers require manual handling rather than accepting a partial snapshot.
-   */
-  private async prepareInitialSnapshot(task: Task, signal: AbortSignal) {
-    if (
-      task.baseline ||
-      this.store
-        .all<Operation>('tool_operations', task.runId)
-        .some((operation) => operation.taskId === task.id && operation.name === 'terminal_agent')
-    )
-      return;
-    invariant(task.workspace, 'WORKSPACE_MISSING', '任务工作区不存在');
-    const state = path.join(this.store.directory, 'terminal-preparation');
-    await fs.mkdir(state, { recursive: true, mode: 0o700 });
-    invariant(
-      !(await fs.lstat(state)).isSymbolicLink() &&
-        contained(await fs.realpath(this.store.directory), await fs.realpath(state)),
-      'TERMINAL_STATE_SCOPE',
-      '终端准备目录超出应用数据范围',
-    );
-    const marker = path.join(state, task.id + '.json');
-    let prepared: { status: string } | undefined;
-    try {
-      prepared = JSON.parse(await fs.readFile(marker, 'utf8'));
-    } catch (error: any) {
-      if (error.code !== 'ENOENT')
-        throw new AppError('TERMINAL_SNAPSHOT_INCOMPLETE', '上次初始资料快照未完成，请重新创建任务');
-    }
-    if (prepared) {
-      invariant(
-        prepared.status === 'ready',
-        'TERMINAL_SNAPSHOT_INCOMPLETE',
-        '上次初始资料快照未完成，请重新创建任务；不会使用部分资料',
-      );
-      return;
-    }
-    invariant(
-      (await fs.readdir(task.workspace)).length === 0,
-      'TERMINAL_SNAPSHOT_INCOMPLETE',
-      '任务目录已有内容，无法覆盖初始快照；请保留文件并重新创建任务',
-    );
-    const run = this.store.require<Run>('runs', task.runId),
-      project = this.store.require<Project>('projects', run.projectId!);
-    const source = await fs.realpath(project.workspaceRoot),
-      workspace = await fs.realpath(task.workspace),
-      storage = await fs.realpath(this.store.directory);
-    invariant(
-      contained(storage, workspace) && !contained(source, workspace),
-      'TERMINAL_SNAPSHOT_SCOPE',
-      '任务目录与项目来源重叠，无法创建安全快照',
-    );
-    const staging = path.join(path.dirname(workspace), `.terminal-initial-${task.id}-${id()}`);
-    invariant(contained(storage, staging), 'TERMINAL_SNAPSHOT_SCOPE', '快照准备目录超出本应用数据范围');
-    await fs.writeFile(marker, stable({ status: 'building', staging }), { mode: 0o600 });
-    await fs.mkdir(staging, { mode: 0o700 });
-    let published = false;
-    try {
-      const initial = await workspaceManifest(source, signal);
-      for (const file of initial.files) {
-        signal.throwIfAborted();
-        const sourceFile = path.join(source, file.path),
-          target = path.join(staging, file.path);
-        invariant(
-          contained(source, await fs.realpath(sourceFile)) && contained(staging, target),
-          'TERMINAL_SNAPSHOT_SCOPE',
-          '快照文件超出项目目录',
-        );
-        await fs.mkdir(path.dirname(target), { recursive: true });
-        await fs.copyFile(sourceFile, target);
-      }
-      const copied = await workspaceManifest(staging, signal),
-        currentSource = await workspaceManifest(source, signal);
-      invariant(
-        stable(initial) === stable(copied) && stable(initial) === stable(currentSource),
-        'TERMINAL_SNAPSHOT_CHANGED',
-        '复制期间项目资料发生变化，请等待保存完成后重试',
-      );
-      signal.throwIfAborted();
-      invariant(
-        (await fs.readdir(workspace)).length === 0,
-        'TERMINAL_SNAPSHOT_CHANGED',
-        '准备期间任务目录已变化，请保留文件并重新创建任务',
-      );
-      await fs.rmdir(workspace);
-      await fs.rename(staging, workspace);
-      published = true;
-      await fs.writeFile(marker, stable({ status: 'ready', manifest: initial }), { mode: 0o600 });
-    } finally {
-      if (!published) {
-        await fs.rm(staging, { recursive: true, force: true });
-        /**
-         * 正常取消或复制失败会保留未修改的空工作区。 崩溃标记继续可见，不能把部分副本当成完整快照接受。
-         * EN: A normal cancelled/failed copy leaves the untouched empty workspace. Crash markers remain visible instead of accepting a partial snapshot.
-         */
-        try {
-          if ((await fs.readdir(workspace)).length === 0) await fs.rm(marker, { force: true });
-        } catch {}
-      }
-    }
-  }
-  /**
-   * 验收准备/提交之间的同步变化签名；Git 同时覆盖暂存、未暂存及未跟踪文件，非 Git 使用完整清单。
-   * EN: Computes a synchronous change signature between acceptance preparation and commit. Git covers staged, unstaged, and untracked files; non-Git workspaces use the complete manifest.
-   */
   private workspaceSignature(task: Task, evidenceHash?: string) {
-    invariant(task.workspace, 'WORKSPACE_MISSING', '任务工作区不存在');
-    if (task.baseline) {
-      // Keep the driver checks synchronous with the acceptance transaction.
-      const queries = internalGitProtection(task.workspace, { kind: 'clean' });
-      let next = queries.next();
-      while (!next.done) {
-        const query = next.value;
-        let bytes: Buffer;
-        try {
-          bytes = execFileSync(
-            'git',
-            internalGitArgs(['--no-optional-locks', '-C', task.workspace, ...query.args]),
-            { env: cleanEnv(), windowsHide: true, timeout: 10000, maxBuffer: query.limit },
-          );
-        } catch (error) {
-          const failed = error as { status?: number; signal?: string; code?: string; stdout?: Buffer };
-          if (
-            query.allowNoMatch &&
-            failed.status === 1 &&
-            !failed.signal &&
-            !failed.code &&
-            Buffer.isBuffer(failed.stdout) &&
-            failed.stdout.length === 0
-          ) {
-            bytes = failed.stdout;
-          } else {
-            throw new AppError('GIT_DRIVER_POLICY', '无法安全核对工作区的 Git 外部驱动，请检查 Git 后重试');
-          }
-        }
-        next = queries.next(bytes);
-      }
-      const protection = next.value;
-      /**
-       * 同步运行有界Git状态读取，拒绝非零退出或截断结果，避免生成缺少文件变化的工作区签名。
-       * EN: Runs bounded synchronous Git reads, rejecting nonzero exits or truncation so workspace signatures cannot omit changes.
-       */
-      const readGit = (args: string[]) => {
-        try {
-          return execFileSync(
-            'git',
-            internalGitArgs([...protection, '--no-optional-locks', '-C', task.workspace!, ...args]),
-            {
-              env: cleanEnv(),
-              windowsHide: true,
-              timeout: 10000,
-              maxBuffer: 300000,
-            },
-          ).toString('utf8');
-        } catch {
-          throw new AppError('TERMINAL_WORKSPACE_CHECK', '无法读取工作区差异，请检查 Git 后重试');
-        }
-      };
-      const staged = readGit([
-        'diff',
-        '--no-ext-diff',
-        '--no-textconv',
-        '--cached',
-        task.baseline,
-        '--binary',
-      ]);
-      const unstaged = readGit(['diff', '--no-ext-diff', '--no-textconv', '--binary']);
-      const untracked = readGit(['ls-files', '--others', '--exclude-standard', '-z']);
-      invariant(
-        !evidenceHash || (hash(staged) === evidenceHash && !unstaged && !untracked),
-        'TERMINAL_WORKSPACE_CHANGED',
-        '工作区已变化，当前文件与验收差异不一致，请重新核验',
-      );
-      return hash(stable([staged, unstaged, untracked]));
-    }
-    try {
-      const actual = hash(stable(workspaceManifestSync(task.workspace)));
-      invariant(
-        !evidenceHash || actual === evidenceHash,
-        'TERMINAL_WORKSPACE_CHANGED',
-        '工作区文件已变化，当前内容与验收清单不一致，请重新核验',
-      );
-      return actual;
-    } catch (error) {
-      if (error instanceof AppError) throw error;
-      throw new AppError('TERMINAL_WORKSPACE_CHECK', '工作区正在变化，请等待文件写入完成后重试');
-    }
+    return computeWorkspaceSignature(task, evidenceHash);
   }
+
   /**
    * 检查 Docker Linux 引擎；有 profile 时进一步探测冻结镜像、CLI 与本地凭据可读性。 sponsorId 让探测计入对应资源预约，避免已占资源任务被自己的检测再次排队。 结果按阶段保留失败位置，不向外部 API 发认证请求，因此 available 不代表认证已成功。
    * EN: Checks the Docker Linux engine and, when a profile is supplied, its pinned image, CLI, and locally readable credentials. sponsorId charges probes to the related reservation so an admitted task does not queue behind its own probe. Stage failures are preserved; no external API authentication request is sent, so available does not mean authentication succeeded.
@@ -1059,7 +873,7 @@ export class DockerAgentService {
       'TERMINAL_MAINTENANCE_UNSUPPORTED',
       '仅支持已可靠停止且有一致性记录的 Codex 会话',
     );
-    const home = this.sessionHome(record);
+    const home = sessionHome(this.store, record);
     const relativePath = record.state.path;
     invariant(
       /^\.codex\/sessions\//.test(relativePath) &&
@@ -1083,14 +897,14 @@ export class DockerAgentService {
           '会话文件路径包含链接或超出受管目录',
         );
       }
-      actualHash = this.rolloutHash(rolloutPath);
+      actualHash = rolloutHash(rolloutPath);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       exists = false;
     }
     let consistent = false;
     try {
-      consistent = stable(this.sessionSeal(record)) === stable(record.state);
+      consistent = stable(sessionSeal(this.store, record)) === stable(record.state);
     } catch (error) {
       if (error instanceof AppError && error.code === 'TERMINAL_SESSION_SCOPE') throw error;
       /**
@@ -1169,132 +983,6 @@ export class DockerAgentService {
     }
   }
   /**
-   * 核对 HOME 所属操作及实际目录链；需要续接时还必须通过 sessionSeal 与已保存私有状态匹配。
-   * EN: Checks private HOME ownership and its real directory chain; continuation additionally requires the session seal to match persisted private state.
-   */
-  private sessionHome(record: TerminalSessionRecord, requireSession = false) {
-    const source = this.store.require<Operation>('tool_operations', record.homeOperationId);
-    invariant(
-      source.runId === record.runId && source.taskId === record.taskId && source.name === 'terminal_agent',
-      'TERMINAL_SESSION_SCOPE',
-      '会话目录不属于当前任务',
-    );
-    const root = path.resolve(this.store.directory, 'terminal-state'),
-      folder = path.join(root, record.homeOperationId),
-      home = path.join(folder, 'home');
-    for (const item of [root, folder, home])
-      invariant(
-        !lstatSync(item).isSymbolicLink() &&
-          contained(realpathSync(this.store.directory), realpathSync(item)),
-        'TERMINAL_SESSION_SCOPE',
-        '会话目录出现链接或超出应用数据范围',
-      );
-    if (requireSession) {
-      invariant(
-        record.ready && record.state,
-        'TERMINAL_SESSION_MISSING',
-        '当前任务没有可靠的会话一致性记录；可开启新会话',
-      );
-      invariant(
-        stable(this.sessionSeal(record)) === stable(record.state),
-        'TERMINAL_SESSION_CHANGED',
-        '会话文件与任务记录不一致，可能曾恢复备份或被修改；请开启新会话',
-      );
-    }
-    return home;
-  }
-  /**
-   * 有界扫描 HOME/.codex/sessions，要求 sessionId 唯一命中一个普通 JSONL 后仅保存路径和摘要。 私有 CLI 正文不进入业务数据库或公开日志；多命中、链接和异常层级均拒绝续接。
-   * EN: Scans HOME/.codex/sessions within bounds and requires exactly one regular JSONL match for sessionId, saving only path and digest. Private CLI text never enters the business database or public log; duplicate matches, symlinks, and unexpected depth reject continuation.
-   */
-  private sessionSeal(record: TerminalSessionRecord) {
-    invariant(
-      typeof record.sessionId === 'string' &&
-        /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(record.sessionId),
-      'TERMINAL_SESSION_MISSING',
-      '当前任务没有可靠的 Codex 会话标识',
-    );
-    const home = this.sessionHome(record),
-      codex = path.join(home, '.codex'),
-      sessions = path.join(codex, 'sessions');
-    for (const item of [codex, sessions])
-      invariant(
-        !lstatSync(item).isSymbolicLink() && contained(realpathSync(home), realpathSync(item)),
-        'TERMINAL_SESSION_SCOPE',
-        'Codex 会话目录无效',
-      );
-    let count = 0;
-    const matches: string[] = [];
-    /**
-     * 在私有会话目录限定深度内查找普通JSONL，拒绝链接及不合规目录链，并收集唯一sessionId候选。
-     * EN: Searches regular JSONL files within the private-session depth limit, rejecting links and invalid directory chains while collecting a unique sessionId candidate.
-     */
-    const visit = (directory: string, depth: number) => {
-      invariant(depth <= 5, 'TERMINAL_SESSION_SCOPE', 'Codex 会话目录层级异常');
-      for (const entry of readdirSync(directory, { withFileTypes: true })) {
-        invariant(++count <= 4000, 'TERMINAL_SESSION_SCOPE', 'Codex 会话文件过多，请创建新会话');
-        const filename = path.join(directory, entry.name),
-          stat = lstatSync(filename);
-        invariant(
-          !stat.isSymbolicLink() && contained(realpathSync(home), realpathSync(filename)),
-          'TERMINAL_SESSION_SCOPE',
-          'Codex 会话文件包含链接',
-        );
-        if (stat.isDirectory()) visit(filename, depth + 1);
-        else if (
-          stat.isFile() &&
-          stat.size > 0 &&
-          entry.name.endsWith('.jsonl') &&
-          entry.name.includes(record.sessionId!)
-        )
-          matches.push(filename);
-      }
-    };
-    visit(sessions, 0);
-    invariant(matches.length === 1, 'TERMINAL_SESSION_MISSING', '未找到唯一的 Codex 会话文件；请开启新会话');
-    const filename = matches[0];
-    return {
-      path: path.relative(home, filename).split(path.sep).join('/'),
-      hash: this.rolloutHash(filename),
-    };
-  }
-  /**
-   * 分块计算最多 64 MiB 的私有会话摘要，并核对读取前后大小、时间和文件身份。
-   * EN: Hashes a private session in chunks up to 64 MiB and checks size, timestamps, and file identity before and after reading.
-   */
-  private rolloutHash(filename: string) {
-    const before = lstatSync(filename),
-      descriptor = openSync(filename, 'r'),
-      digest = createHash('sha256'),
-      buffer = Buffer.allocUnsafe(65536);
-    try {
-      invariant(
-        before.isFile() && !before.isSymbolicLink() && before.size <= 64 * 1024 * 1024,
-        'TERMINAL_SESSION_LIMIT',
-        '会话文件超出续接上限；请开启新会话',
-      );
-      let length: number,
-        bytes = 0;
-      while ((length = readSync(descriptor, buffer, 0, buffer.length, null)) > 0) {
-        bytes += length;
-        invariant(bytes <= 64 * 1024 * 1024, 'TERMINAL_SESSION_LIMIT', '会话文件超出续接上限；请开启新会话');
-        digest.update(buffer.subarray(0, length));
-      }
-    } finally {
-      closeSync(descriptor);
-    }
-    const after = lstatSync(filename);
-    invariant(
-      before.size === after.size &&
-        before.mtimeMs === after.mtimeMs &&
-        before.ctimeMs === after.ctimeMs &&
-        before.ino === after.ino,
-      'TERMINAL_SESSION_CHANGED',
-      '会话文件正在变化，请稍后重试',
-    );
-    return digest.digest('hex');
-  }
-  /**
    * 读取续接能力并再次校验运行版本，生成终端会话可用性视图。
    * EN: Reads continuation capability and rechecks the run revision before producing the session availability view.
    */
@@ -1316,7 +1004,7 @@ export class DockerAgentService {
       if (capability.supported) {
         try {
           invariant(state.record, 'TERMINAL_SESSION_MISSING', '旧任务没有独立会话记录；可开启新会话');
-          this.sessionHome(state.record, true);
+          sessionHome(this.store, state.record, true);
           view.canResume = true;
         } catch (error) {
           view.reason = error instanceof AppError ? error.message : '会话目录已丢失；可开启新会话';
@@ -1389,7 +1077,7 @@ export class DockerAgentService {
       const capability = await this.cliManager.resumeCapability(state.profile, state.imageId);
       invariant(capability.supported, 'TERMINAL_RESUME_UNSUPPORTED', capability.reason);
       invariant(state.record, 'TERMINAL_SESSION_MISSING', '旧任务没有可靠会话记录，请开启新会话');
-      this.sessionHome(state.record, true);
+      sessionHome(this.store, state.record, true);
     } else {
       const check = await this.check({ ...state.profile, image: state.imageId });
       invariant(check.available, check.code ?? 'TERMINAL_UNAVAILABLE', check.message);
@@ -1413,7 +1101,7 @@ export class DockerAgentService {
           'TERMINAL_INBOX_CHANGED',
           '续接准备期间所选消息已变化，请刷新后重试',
         );
-        if (mode === 'resume') this.sessionHome(current.record!, true);
+        if (mode === 'resume') sessionHome(this.store, current.record!, true);
         const record: TerminalSessionRecord = current.record ?? {
           revision: 0,
           runId,
@@ -1577,7 +1265,7 @@ export class DockerAgentService {
       'TERMINAL_SESSION_CHANGED',
       '续接源操作已变化，请核验终端状态',
     );
-    if (pending?.mode === 'resume') this.sessionHome(session!, true);
+    if (pending?.mode === 'resume') sessionHome(this.store, session!, true);
     this.runtimePhase(task, 'preparing');
     const check = await this.check({ ...profile, image: session?.imageId ?? profile.image }, signal, task.id);
     signal.throwIfAborted();
@@ -1626,7 +1314,7 @@ export class DockerAgentService {
      * EN: Claim only after authorization and credential preparation succeed. Workspace preparation may still fail asynchronously; the operation ledger retains recovery evidence.
      */
     task = await this.gateway.prepare(this.store.require<Task>('tasks', task.id), signal);
-    await this.prepareInitialSnapshot(task, signal);
+    await prepareInitialSnapshot(this.store, task, signal);
     run = this.store.require<Run>('runs', task.runId);
     const operation: Operation = {
       id: id(),
@@ -1761,7 +1449,7 @@ export class DockerAgentService {
           await fs.mkdir(path.dirname(path.join(home, file.path)), { recursive: true, mode: 0o700 });
           await fs.writeFile(path.join(home, file.path), file.content, { mode: 0o600, flag: 'wx' });
         }
-      } else this.sessionHome(session!, true);
+      } else sessionHome(this.store, session!, true);
       await fs.writeFile(guard, 'gitdir: /elysia-hidden-git\n', { mode: 0o600 });
       /**
        * 任何临时凭据文件写入前，都已有持久化操作记录。
@@ -1998,7 +1686,7 @@ export class DockerAgentService {
       };
       if (profile.agent === 'codex') {
         try {
-          completedSession.state = this.sessionSeal(completedSession);
+          completedSession.state = sessionSeal(this.store, completedSession);
         } catch {
           /**
            * 可靠完成的一轮也可能没有可续接私有状态，此时仍允许显式新建会话。
@@ -2076,7 +1764,7 @@ export class DockerAgentService {
       let restorePending = false;
       if (pending && session && !uncertain && stopped && session.ready && session.state) {
         try {
-          this.sessionHome(session, true);
+          sessionHome(this.store, session, true);
           const currentSource = this.store.require<Operation>('tool_operations', pending.sourceOperationId);
           restorePending =
             currentSource.status === 'DONE' &&

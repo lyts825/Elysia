@@ -20,17 +20,17 @@
 
 使用已构建的 Windows 便携包时，将整个 ZIP 解压到独立目录，双击 `Elysia.exe`。应用数据继续保存在 `%LOCALAPPDATA%/Elysia`（或显式设置的 `ELYSIA_DATA_DIR`），程序目录中不存用户会话；日志在数据目录 `logs/desktop.log`。升级前关闭旧窗口，将新版解压到新目录再启动，保留原数据与升级前自动备份，不覆盖正在运行的程序。
 
-源码维护者可在已安装锁定依赖的 Windows x64 环境运行 `pnpm package:windows`，并传入 `--verification-bundle 包目录 --verification-report 报告路径`。打包器使用本机 Node 运行时、对应版本的许可证和已安装的生产依赖。默认输出在 `.elysia-runtime/releases/`，包括程序目录、`Elysia-1.34.0-win-x64.zip` 和同名的 `.zip.sha256` 文件。命令及复验步骤见 [验收包与本地交付](VERIFICATION.md)。
+源码维护者可在已安装锁定依赖的 Windows x64 环境运行 `pnpm package:windows`，并传入 `--verification-bundle 包目录 --verification-report 报告路径`。打包器使用本机 Node 运行时、对应版本的许可证和已安装的生产依赖。默认输出在 `.elysia-runtime/releases/`，包括程序目录、`Elysia-1.34.0-win-x64.zip` 和同名的 `.zip.sha256` 文件。命令及复验步骤见 [发行和验收指南](RELEASE.md)。
 
-打包中断后，保留输出目录中的 `.publish-Elysia-1.34.0-win-x64/` 收据和已有产物。使用相同的源码、运行环境、验收输入、输出路径和归档选项，重新运行原命令。遇到归属不明的同名文件时，保留原件，用 `--output` 指定另一目录。收到便携包后，完整解压并运行 `Verify-Elysia.cmd`，核对清单所列文件的内容。如果解压工具提示跳过文件或文件名无法读取，请改用[验收说明中的解压步骤](VERIFICATION.md#解压和检查便携包)，并选择新的空目录。
+打包中断后，保留输出目录中的 `.publish-Elysia-1.34.0-win-x64/` 收据和已有产物。使用相同的源码、运行环境、验收输入、输出路径和归档选项，重新运行原命令。遇到归属不明的同名文件时，保留原件，用 `--output` 指定另一目录。收到便携包后，完整解压并运行 `Verify-Elysia.cmd`，核对清单所列文件的内容。如果解压工具提示跳过文件或文件名无法读取，请改用[验收说明中的解压步骤](RELEASE.md#解压和检查便携包)，并选择新的空目录。
 
-需要 Node.js 24.15 或更高的 24 LTS。首次使用先执行 `pnpm install --frozen-lockfile` 安装锁定依赖，需要 pnpm 11；已配置 Corepack 时可用 `corepack pnpm install --frozen-lockfile`。**随后双击根目录 `Start-Elysia.vbs` 即可打开 Elysia 独立桌面窗口**。已安装依赖时直接用当前 Node 构建，不要求系统 PATH 中有 pnpm。对话和分屏预览均在 Elysia 桌面窗口内；ChatGPT 登录按官方要求在系统浏览器中完成授权后返回。`Start-Elysia.cmd` 是保留终端输出的备用入口。
+需要 Node.js 24.15 或更高的 24 LTS。首次使用先执行 `pnpm install --frozen-lockfile` 安装锁定依赖，需要 pnpm 11；已配置 Corepack 时可用 `corepack pnpm install --frozen-lockfile`。随后双击 `Start-Elysia.vbs`，打开 Elysia 桌面窗口。已安装依赖时直接用当前 Node 构建，不要求系统 PATH 中有 pnpm。对话和分屏预览均在 Elysia 桌面窗口内；ChatGPT 登录按官方要求在系统浏览器中完成授权后返回。`Start-Elysia.cmd` 是保留终端输出的备用入口。
 
 首次启动构建应用，需要升级数据库时先备份再迁移；以后仅在源代码变化时重新构建。首次安装 Electron 需要网络。关闭窗口会安全停止本轮服务；重复启动会聚焦已有窗口。启动错误会显示对话框，日志在 `.elysia-runtime/launcher.log` 和 `desktop.log`。
 
 服务正常启动后，桌面主进程独立监督后端。异常退出按 1、3、10 秒退避，5 分钟内最多重启 3 次，并在原窗口重新认证；窗口标题显示恢复或需处理状态。初始配置失败、关闭窗口及 `pnpm stop` 不触发重启。心跳超时只提示，不强制杀进程。恢复沿用原有持久停止、未知请求和副作用核验，不自动清除授权或恢复人工暂停。
 
-需要桌面快捷方式时，执行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/create-shortcut.ps1`。它创建或更新桌面的 `Elysia.lnk`，指向本项目入口并使用应用图标；已有本项目快捷方式也可运行此命令更新图标。移动项目后需重新创建。桌面进程异常日志另存 `.elysia-runtime/desktop-launch.log`。
+需要桌面快捷方式时，执行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/create-shortcut.ps1`。它创建或更新桌面的 `Elysia.lnk`，指向本项目入口并使用应用图标；可重新执行此命令更新本项目快捷方式的图标。移动项目后需重新创建。桌面进程异常日志另存 `.elysia-runtime/desktop-launch.log`。
 
 ```powershell
 pnpm start                 # 同一个独立桌面入口
@@ -479,7 +479,7 @@ pnpm cache:preview --keep 2
 
 左上角切换到 **Agent 终端**，在 **终端管理** 配置应用、API 连接、项目默认与高级模板。Codex CLI / DSH 预设可直接选择；“安装”在 Docker 中生成新镜像，完成后点击“应用已安装镜像”供新任务使用。打开项目、输入目标后点击“继续”，无需配置原生模型。计划模式固定关闭，创建时明确授予完整任务目录读、写、执行权限；项目主目录保持不变。镜像、命令、API 配置与凭据引用在创建时冻结。退出后查看右侧日志与差异，再确认验收；中断后须先核验副作用，不会自动重跑。API 请求、Token 和费用预算不覆盖外部 CLI 的内部调用。
 
-构建镜像、终端协议、恢复操作和实际验证边界见 [Agent 终端架构与使用](AGENT_TERMINALS.md)。既有验收记录中，真实容器与固定 CLI 镜像验证仍有未完成项；当前状态和恢复条件见 [项目状态与验收](EXECUTION.md)。
+构建镜像、终端协议、恢复操作和实际验证边界见 [Agent 终端架构与使用](AGENT_TERMINALS.md)。既有验收记录中，真实容器与固定 CLI 镜像验证仍有未完成项；复验条件见[发行和验收指南](RELEASE.md)。
 
 ## 验证与工程入口
 
@@ -495,7 +495,7 @@ pnpm verify:local --bundle .local-qa/acceptance-v1.34.0 --output .local-qa/windo
 
 `verify:local` 先独占创建报告目录，再导入缺失的验收材料。每次复验都应给 `--output` 指定新的末级目录。v1.34.0 的 Windows 完整离线验收先执行前后端类型检查和生产构建，再运行 64 个专项。检查范围包括跨页依赖、增量同步、调度限流、上下文回查、交付质量、停止恢复、存储升级和 Windows 打包。检查点恢复专项还会验证并发提问、用量核验、异常记录隔离、预览分页和终端文件处理。
 
-普通专项报告用 `pnpm verify:check` 核对。Windows 打包前用 `node scripts/verification.mjs check-windows` 核对发行资格。无参数的 `pnpm verify:local` 仍读取本地 `.local-tests/verify.ts`。完整命令见 [验收包与本地交付](VERIFICATION.md)。
+普通专项报告用 `pnpm verify:check` 核对。Windows 打包前用 `node scripts/verification.mjs check-windows` 核对发行资格。无参数的 `pnpm verify:local` 仍读取本地 `.local-tests/verify.ts`。完整命令见 [发行和验收指南](RELEASE.md)。
 
 ## 数据格式与升级
 

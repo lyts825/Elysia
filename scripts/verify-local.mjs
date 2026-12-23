@@ -24,7 +24,7 @@ const entry = '.local-tests/verify.ts';
 // reported as passed.
 if (!existsSync(entry)) {
   console.error(
-    '缺少本地验收材料 .local-tests/verify.ts。请按 docs/VERIFICATION.md 取得匹配当前源码的验收包，再运行 pnpm verify:local --bundle 包目录 --output 新报告目录；未执行验收。',
+    '缺少本地验收材料 .local-tests/verify.ts。请按 docs/RELEASE.md 取得匹配当前源码的验收包，再运行 pnpm verify:local --bundle 包目录 --output 新报告目录；未执行验收。',
   );
   process.exit(2);
 }

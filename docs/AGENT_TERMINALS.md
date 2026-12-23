@@ -164,6 +164,6 @@ pnpm exec tsx apps/server/src/maintenance.ts terminal-cleanup .tmp/cleanup-plan.
 
 既有本地验收使用隔离 SQLite、真实 Git worktree、假 Docker 传输和隐藏 Electron，验证创建、权限、调度、公开日志、暂停恢复及验收流程。当时本机 Docker Linux 引擎尚未就绪，用户选择稍后完成初始化；镜像构建、真实容器和真实模型验收仍待进行。
 
-v1.23.43 仅整理文档，未重新检查 Docker 环境或执行真实模型任务。各版本的验证范围以[执行文档](EXECUTION.md)为准；预览版标签不表示发布或完成实机验收。
+v1.23.43 仅整理文档，未重新检查 Docker 环境或执行真实模型任务。离线和便携包的复验步骤见[发行指南](RELEASE.md)。
 
 CLI 与生命周期依据：[DSH headless](https://github.com/deepseek-ai/deepseek-harness/blob/d743267388641bc76f17c45ce8b4c231aed1d32c/packages/bundle/headless/README.md)、[DSH 连接配置](https://github.com/deepseek-ai/deepseek-harness/blob/d743267388641bc76f17c45ce8b4c231aed1d32c/apps/cli/reference/README.md)、[Codex 非交互模式](https://learn.chatgpt.com/docs/non-interactive-mode)、[Codex 容器与沙箱边界](https://learn.chatgpt.com/docs/agent-approvals-security)、[Claude CLI](https://code.claude.com/docs/en/cli-reference)、[Gemini 输出协议](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/output/types.ts)、[Docker create](https://docs.docker.com/reference/cli/docker/container/create/)、[Docker stop](https://docs.docker.com/reference/cli/docker/container/stop/)。管理交互参考 [CC Switch](https://github.com/farion1231/cc-switch/blob/main/README.md)，本项目采用独立 Docker 配置。DeepSeek 型号与 Messages 端点依据：[官方更新记录](https://api-docs.deepseek.com/updates/)、[Anthropic API](https://api-docs.deepseek.com/guides/anthropic_api/)。DSH 的 Messages 协议不替换 Elysia 的 Chat Completions 适配器。
