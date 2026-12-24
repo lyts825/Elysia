@@ -97,8 +97,6 @@ export function captureBuildInputs(root) {
     '.npmrc',
     '.pnpmfile.cjs',
     'tsconfig.json',
-    'Start-Elysia.cmd',
-    'Start-Elysia.vbs',
   ])
     if (lstatSync(path.join(root, name), { throwIfNoEntry: false })) roots.push(name);
   const generated = (name) =>

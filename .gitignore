@@ -37,3 +37,11 @@ node_modules/
 # Preserve local execution ledgers.
 /docs/EXECUTION.md
 /docs/VERIFICATION.md
+
+# Local development documentation.
+/development-docs/
+/CHANGELOG.md
+/docs/**/*.md
+/docs/**/*.mdx
+/docs/**/*.rst
+/docs/**/*.adoc

@@ -8,15 +8,16 @@ param([string]$Destination = [Environment]::GetFolderPath('Desktop'))
 # EN: Stop on errors such as a missing icon or directory instead of saving an incomplete shortcut.
 $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$entry = Join-Path $projectRoot 'Start-Elysia.vbs'
+$entry = Join-Path $PSScriptRoot 'Start-Elysia.vbs'
+$previousEntry = Join-Path $projectRoot 'Start-Elysia.vbs'
 $icon = Join-Path $projectRoot 'assets\brand\app-icon.ico'
 if (-not (Test-Path -LiteralPath $icon)) { throw "Application icon is missing: $icon" }
 $target = Join-Path ([IO.Path]::GetFullPath($Destination)) 'Elysia.lnk'
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($target)
-# 只在参数指向本项目入口时复用现有快捷方式；此判断不依据显示名称推测归属。
-# EN: Reuse an existing shortcut only when its arguments target this entry; its display name alone is insufficient.
-if ((Test-Path -LiteralPath $target) -and $shortcut.Arguments -ne ('"' + $entry + '"')) {
+# EN: Update shortcuts that point to the current or previous launcher in this checkout.
+$checkoutArguments = @(('"' + $entry + '"'), ('"' + $previousEntry + '"'))
+if ((Test-Path -LiteralPath $target) -and $shortcut.Arguments -notin $checkoutArguments) {
     throw "Existing shortcut belongs to another application: $target"
 }
 # 使用系统 wscript.exe 调用 VBS，完整路径加引号以支持空格；工作目录固定为项目根目录。

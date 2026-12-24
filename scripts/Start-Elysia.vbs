@@ -6,7 +6,7 @@ Option Explicit
 Dim shell, fs, root, code
 Set shell = CreateObject("WScript.Shell")
 Set fs = CreateObject("Scripting.FileSystemObject")
-root = fs.GetParentFolderName(WScript.ScriptFullName)
+root = fs.GetParentFolderName(fs.GetParentFolderName(WScript.ScriptFullName))
 shell.CurrentDirectory = root
 ' 确保日志目录存在，路径来自当前 VBS 文件，支持从快捷方式或其他目录启动。
 ' EN: Ensure the log directory exists; derive paths from this VBS file to support shortcut and external-directory launches.
